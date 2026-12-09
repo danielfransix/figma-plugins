@@ -2,13 +2,11 @@
 
 const fs = require('fs');
 const path = require('path');
-const WebSocket = require('../link-server/node_modules/ws');
-const { randomUUID } = require('crypto');
+const lib = require('./lib/client');
 
 const TEMP_DIR = path.join(__dirname, '..', 'temp');
 
 // ─── Configuration constants ──────────────────────────────────────────────────
-const WS_URL                 = 'ws://localhost:9001';
 const BULK_BINDING_CHUNK     = 500;   // Max items per bulk_set_variable_binding call
 const STANDARDIZE_TIMEOUT_MS = 300000; // 5 min per frame
 const PAGE_CONCURRENCY       = 3;     // Max pages processed in parallel
@@ -16,88 +14,20 @@ const PAGE_CONCURRENCY       = 3;     // Max pages processed in parallel
 const COLOR_MAX_DIST         = 30;    // Max RGB Manhattan distance (0–765) to bind a color
 const FLOAT_MAX_DIFF         = 4;     // Max pixel difference to bind a spacing/radius value (generous enough for cadence snapping)
 
-// ─── Figma URL parser (mirrors figma.js) ─────────────────────────────────────
-
-function parseFigmaUrl(input) {
-  try {
-    const u = new URL(input);
-    if (!u.hostname.includes('figma.com')) return { fileKey: null, nodeId: null };
-    const parts = u.pathname.split('/').filter(Boolean);
-    const idx = parts.findIndex(p => p === 'design' || p === 'file' || p === 'proto');
-    const fileKey = idx !== -1 ? parts[idx + 1] : null;
-    let nodeId = u.searchParams.get('node-id');
-    if (nodeId) {
-      nodeId = decodeURIComponent(nodeId);
-      if (!nodeId.includes(':')) nodeId = nodeId.replace('-', ':');
-    }
-    return { fileKey, nodeId: nodeId || null };
-  } catch {
-    return { fileKey: null, nodeId: null };
-  }
-}
-
 // ─── --file flag parsing ──────────────────────────────────────────────────────
 
 let targetFileKey = null;
-const _fileIdx = process.argv.indexOf('--file');
-if (_fileIdx !== -1) {
-  const val = process.argv[_fileIdx + 1];
-  if (val) {
-    const parsed = parseFigmaUrl(val);
-    targetFileKey = parsed.fileKey || val;
-    process.argv.splice(_fileIdx, 2);
-  }
+try {
+  targetFileKey = lib.toFileKey(lib.takeFlag(process.argv, '--file'));
+} catch (e) {
+  console.error(e.message);
+  process.exit(1);
 }
 
-// ─── WebSocket helper ─────────────────────────────────────────────────────────
+// ─── Link server helper ───────────────────────────────────────────────────────
 
-async function sendCommand(command, params, timeoutMs = 180000, overrideFileKey = null) {
-    return new Promise((resolve, reject) => {
-        const ws = new WebSocket(WS_URL);
-        const id = randomUUID();
-
-        let done = false;
-        const timeout = setTimeout(() => {
-            if (!done) {
-                ws.close();
-                reject(new Error('Timeout — is the Figlink server running and plugin connected?'));
-            }
-        }, timeoutMs);
-
-        ws.on('open', () => {
-            const msg = { id, command, params };
-            const fileKey = overrideFileKey || targetFileKey;
-            if (fileKey) msg.fileKey = fileKey;
-            ws.send(JSON.stringify(msg));
-        });
-
-        ws.on('message', (raw) => {
-            let msg;
-            try {
-                msg = JSON.parse(raw.toString());
-            } catch (e) {
-                done = true;
-                clearTimeout(timeout);
-                reject(new Error('Malformed JSON from Figlink server'));
-                return;
-            }
-            if (msg.id !== id) return;
-            done = true;
-            clearTimeout(timeout);
-            ws.close();
-
-            if (msg.error) reject(new Error(msg.error));
-            else resolve(msg.result);
-        });
-
-        ws.on('error', (e) => {
-            if (!done) {
-                done = true;
-                clearTimeout(timeout);
-                reject(e);
-            }
-        });
-    });
+function sendCommand(command, params, timeoutMs = 180000, overrideFileKey = null) {
+  return lib.sendCommand(command, params, { fileKey: overrideFileKey || targetFileKey, timeoutMs });
 }
 
 module.exports = { sendCommand };
@@ -633,12 +563,13 @@ Commands:
             let cleaned = 0;
             for (const f of fs.readdirSync(TEMP_DIR)) {
                 if (f === '.gitignore') continue;
-                fs.rmSync(path.join(TEMP_DIR, f), { force: true });
+                fs.rmSync(path.join(TEMP_DIR, f), { recursive: true, force: true });
                 cleaned++;
             }
             console.log(`Cleaned ${cleaned} files from temp/.`);
         }
     } else {
         console.error(`Unknown command: ${cmd}`);
+        process.exit(1);
     }
 }

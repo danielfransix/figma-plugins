@@ -2,21 +2,29 @@
 // Export image-fill nodes from a Figma frame to disk.
 //
 // Usage:
-//   node tools/export.js <frameNodeId> <outputDir> [--format PNG|SVG] [--scale 2]
+//   node tools/export.js <frameNodeId> <outputDir> [--format PNG|JPG|SVG|PDF] [--scale 2] [--file <fileKey|figmaUrl>]
 //   node tools/export.js 93:5077 "C:/path/to/assets"
 //   node tools/export.js 93:5077 "C:/path/to/assets" --format SVG
+//
+// Note: image nodes are renamed in the Figma file to clean, unique slugs before they are exported.
 
-const WebSocket = require('../link-server/node_modules/ws');
-const { randomUUID } = require('crypto');
+const { sendCommand, takeFlag, toFileKey } = require('./lib/client');
 const fs = require('fs');
 const path = require('path');
 
 // ─── Args ─────────────────────────────────────────────────────────────────────
 
 const args = process.argv.slice(2);
+let fileKey = null;
+try {
+  fileKey = toFileKey(takeFlag(args, '--file'));
+} catch (e) {
+  console.error(e.message);
+  process.exit(1);
+}
 
 if (args.length < 2 || args[0] === '--help') {
-  console.error('Usage: node tools/export.js <frameNodeId> <outputDir> [--format PNG|SVG] [--scale 2]');
+  console.error('Usage: node tools/export.js <frameNodeId> <outputDir> [--format PNG|JPG|SVG|PDF] [--scale 2] [--file <fileKey|figmaUrl>]');
   process.exit(1);
 }
 
@@ -31,34 +39,13 @@ for (let i = 2; i < args.length; i++) {
   if (args[i] === '--scale'  && args[i + 1]) { scale  = parseFloat(args[++i]); }
 }
 
-const EXT = { PNG: 'png', JPG: 'jpg', SVG: 'svg', PDF: 'pdf' }[format] || 'png';
-
-// ─── WebSocket helper ─────────────────────────────────────────────────────────
-
-function send(command, params, timeoutMs = 60000) {
-  return new Promise((resolve, reject) => {
-    const ws = new WebSocket('ws://localhost:9001');
-    const id = randomUUID();
-    let done = false;
-
-    const timer = setTimeout(() => {
-      if (!done) { done = true; ws.close(); reject(new Error(`Timeout on command "${command}"`)); }
-    }, timeoutMs);
-
-    ws.on('open', () => ws.send(JSON.stringify({ id, command, params })));
-
-    ws.on('message', (raw) => {
-      const msg = JSON.parse(raw.toString());
-      if (msg.type === 'active_prompt') return; // skip system prompt injection
-      if (msg.id !== id) return;
-      done = true; clearTimeout(timer); ws.close();
-      if (msg.error) reject(new Error(msg.error));
-      else resolve(msg.result);
-    });
-
-    ws.on('error', (e) => { if (!done) { done = true; clearTimeout(timer); reject(e); } });
-  });
+const EXT = { PNG: 'png', JPG: 'jpg', SVG: 'svg', PDF: 'pdf' }[format];
+if (!EXT) {
+  console.error(`Unsupported format "${format}". Use PNG, JPG, SVG or PDF.`);
+  process.exit(1);
 }
+
+const send = (command, params, timeoutMs = 60000) => sendCommand(command, params, { fileKey, timeoutMs });
 
 // ─── Slug helper ─────────────────────────────────────────────────────────────
 
@@ -104,7 +91,7 @@ function toSlug(name) {
       .replace(/\s+\d+$/, '')
       .trim() || 'illustration';
 
-    let slug = toSlug(base);
+    let slug = toSlug(base) || 'illustration'; // names with no latin letters or digits would give an empty file name
     let candidate = slug;
     let counter = 1;
     while (seen.has(candidate)) { candidate = `${slug}-${++counter}`; }

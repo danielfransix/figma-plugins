@@ -42,13 +42,19 @@ if not exist "node_modules" (
 )
 
 :: -- 3. Start ngrok tunnel ---------------------------------------
+set "TUNNEL=0"
 where ngrok >nul 2>&1
 if %errorlevel% equ 0 (
+    set "TUNNEL=1"
+    rem A public tunnel needs an access token, otherwise anyone with the URL controls your Figma file.
+    if not defined FIGLINK_MCP_TOKEN (
+        for /f "usebackq delims=" %%i in (`node -p "require('crypto').randomBytes(24).toString('hex')"`) do set "FIGLINK_MCP_TOKEN=%%i"
+    )
     echo   Starting ngrok tunnel on port 39399...
-    start "ngrok Figlink" cmd /c "ngrok http 39399"
+    start "ngrok Figlink" cmd /c "ngrok http 127.0.0.1:39399"
 ) else (
     echo   ngrok not found in PATH -- skipping tunnel.
-    echo   Install from https://ngrok.com then run: ngrok http 39399
+    echo   Install from https://ngrok.com then run: ngrok http 127.0.0.1:39399
 )
 
 :: -- 4. Start MCP server -----------------------------------------
@@ -57,9 +63,18 @@ echo   Starting MCP server on http://localhost:39399
 echo.
 echo   ------------------------------------------------------------
 echo.
-echo   Copy the ngrok "Forwarding" URL (e.g. https://xxxx.ngrok-free.app)
-echo   from the ngrok terminal and paste it into your web AI's
-echo   MCP endpoint field.
+if "!TUNNEL!"=="1" (
+    echo   Copy the ngrok "Forwarding" URL (e.g. https://xxxx.ngrok-free.app)
+    echo   from the ngrok terminal, add this to the end, and paste the result
+    echo   into your web AI's MCP endpoint field:
+    echo.
+    echo       /?token=!FIGLINK_MCP_TOKEN!
+    echo.
+    echo   Anyone with that token can control your open Figma file. Keep it private.
+) else (
+    echo   The server accepts local connections only. To use it from a web AI,
+    echo   install ngrok and run this script again.
+)
 echo.
 echo   ------------------------------------------------------------
 echo.

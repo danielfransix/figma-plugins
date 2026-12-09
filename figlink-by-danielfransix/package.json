@@ -1,0 +1,10 @@
+{
+  "name": "figlink-workspace",
+  "private": true,
+  "description": "Test runner for Figlink. Runtime dependencies live in figlink-codebase/link-server and figma-mcp.",
+  "scripts": {
+    "install:all": "npm ci --prefix figlink-codebase/link-server && npm ci --prefix figma-mcp",
+    "test": "node --test \"tests/*.test.js\""
+  },
+  "engines": { "node": ">=18" }
+}

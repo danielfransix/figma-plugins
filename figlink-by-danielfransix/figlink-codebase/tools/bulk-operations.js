@@ -3,39 +3,25 @@
 // Consolidated generic Figma operations
 // Replaces 50+ one-off custom scripts with foundational, reusable actions.
 
-const WebSocket = require('../link-server/node_modules/ws');
-const { randomUUID } = require('crypto');
+const fs = require('fs');
+const lib = require('./lib/client');
 
-// ─── WebSocket helper ─────────────────────────────────────────────────────────
+// ─── Link server helper ───────────────────────────────────────────────────────
 
-function send(command, params, timeoutMs = 2400000) { // Default to 40 minutes globally
-  return new Promise((resolve, reject) => {
-    const ws = new WebSocket('ws://localhost:9001');
-    const id = randomUUID();
-    let done = false;
+let targetFileKey = null; // set by --file, or by an operation's own fileKey argument
 
-    const timer = setTimeout(() => {
-      if (!done) { done = true; ws.close(); reject(new Error(`Timeout on command "${command}"`)); }
-    }, timeoutMs);
-
-    ws.on('open', () => {
-      const msg = { id, command, params };
-      if (typeof targetFileKey !== 'undefined' && targetFileKey) msg.fileKey = targetFileKey;
-      ws.send(JSON.stringify(msg));
-    });
-
-    ws.on('message', (raw) => {
-      const msg = JSON.parse(raw.toString());
-      if (msg.type === 'active_prompt') return;
-      if (msg.id !== id) return;
-      done = true; clearTimeout(timer); ws.close();
-      if (msg.error) reject(new Error(msg.error));
-      else resolve(msg.result);
-    });
-
-    ws.on('error', (e) => { if (!done) { done = true; clearTimeout(timer); reject(e); } });
-  });
+// Operations that take a fileKey argument route their commands to that file.
+function useFileKey(fileKeyArg) {
+  if (fileKeyArg) targetFileKey = lib.toFileKey(fileKeyArg);
+  return targetFileKey;
 }
+
+// The link server drops requests it has waited 45 minutes for, so the default stays just under that.
+function send(command, params, timeoutMs = 2400000) {
+  return lib.sendCommand(command, params, { fileKey: targetFileKey, timeoutMs });
+}
+
+const csv = (value) => (value ? String(value).split(',').map((v) => v.trim()).filter(Boolean) : []);
 
 // ─── Core Runner ──────────────────────────────────────────────────────────────
 
@@ -316,7 +302,6 @@ const operations = {
    * Usage: node bulk-operations.js replace_text <json_map_path>
    */
   replace_text: async (jsonMapPath) => {
-    const fs = require('fs');
     if (!fs.existsSync(jsonMapPath)) throw new Error('File not found: ' + jsonMapPath);
     const map = JSON.parse(fs.readFileSync(jsonMapPath, 'utf8'));
     console.log(`Replacing text for ${Object.keys(map).length} nodes...`);
@@ -563,11 +548,13 @@ const operations = {
   },
 
   /**
-   * Update strokes across all pages.
-   * Usage: node bulk-operations.js update_all_strokes <fileKey>
+   * Bind 1px strokes on every page (skipping pages with "ignore" in the name) to a stroke-width variable.
+   * Usage: node bulk-operations.js update_all_strokes <fileKey> [pageNames] [variableKey]
+   *   pageNames    comma-separated page names to process (default: every page)
+   *   variableKey  library variable key (default: FIGLINK_STROKE_VARIABLE_KEY or the "border-width/1-4" key below)
    */
-  update_all_strokes: async (fileKeyArg) => {
-    const fileKey = fileKeyArg || targetFileKey;
+  update_all_strokes: async (fileKeyArg, pageNamesArg, variableKeyArg) => {
+    const fileKey = useFileKey(fileKeyArg);
     if (!fileKey) { console.error('Missing fileKey (use --file <fileKey> or pass as arg)'); return; }
     
   
@@ -608,21 +595,9 @@ const operations = {
 
   let totalModifiedInFile = 0;
 
-  const pagesToRetry = [
-    "recipient",
-    "earned wage access",
-    "send money",
-    "transaction history",
-    "loans",
-    "notification",
-    "settings",
-    "branch selection - dev"
-  ];
-
   for (const page of pages) {
-    const normalizedName = page.name.trim();
-    if (!pagesToRetry.includes(normalizedName)) {
-      console.log(`Skipping page (not in retry list): ${page.name}`);
+    if (onlyPages.length && !onlyPages.includes(page.name.trim().toLowerCase())) {
+      console.log(`Skipping page (not in the page list): ${page.name}`);
       continue;
     }
 
@@ -800,15 +775,15 @@ const operations = {
   },
 
   /**
-   * Update strokes in a specific frame.
-   * Usage: node bulk-operations.js update_frame_strokes <fileKey> <targetFrameId>
+   * Bind 1px strokes on the master components inside a frame to the stroke-width variable.
+   * Usage: node bulk-operations.js [--file <fileKey>] update_frame_strokes <targetFrameId> [fileKey]
    */
   update_frame_strokes: async (targetFrameId, fileKeyArg) => {
-    const fileKey = fileKeyArg || targetFileKey;
+    const fileKey = useFileKey(fileKeyArg);
     if (!fileKey || !targetFrameId) { console.error('Missing args (Usage: update_frame_strokes <targetFrameId> [--file <fileKey>])'); return; }
     
   
-  const variableKey = 'd1d6299a98d89fe0be1dcd5f4b0bdd242a7177a3'; // border-width/1-4 from mina ds
+  const variableKey = process.env.FIGLINK_STROKE_VARIABLE_KEY || 'd1d6299a98d89fe0be1dcd5f4b0bdd242a7177a3'; // border-width/1-4 from mina ds
 
   console.log('Fetching master components in frame...');
   
@@ -977,282 +952,162 @@ const operations = {
   },
 
   /**
-   * Relink instances across pages.
-   * Usage: node bulk-operations.js relink_instances
+   * Swap instances to library components, matched by the name of their current main component.
+   * Usage: node bulk-operations.js relink_instances <mappingJsonPath>
+   * Mapping file: { "sets": { "<component set name>": "<component set key>" },
+   *                 "singles": { "<component name>": "<component key>" } }
+   * Variants keep their variant name when the target set has a matching one, otherwise the default variant is used.
+   * Pages with "ignore" in the name (and "---") are skipped.
    */
-  relink_instances: async () => {
-    // Ported from temp/relink_pages.js
-    console.log('Relink instances running...');
-    for (const page of pages) {
-    if (page.name.toLowerCase().includes('ignore') || page.name === '---') {
-      console.log(`Skipping page: ${page.name}`);
-      continue;
+  relink_instances: async (mappingPath) => {
+    if (!mappingPath || !fs.existsSync(mappingPath)) {
+      console.error('Usage: relink_instances <mappingJsonPath>   (see the comment above this operation for the file format)');
+      return;
     }
-    
-    console.log(`\nProcessing page: ${page.name} (${page.id})`);
-    
-    // You can manually restrict which pages to run here if needed.
-    // We are now running on all valid pages.
-    
-    // Step 1: Identify all instances that need swapping
-    const identifyCode = `
-    (async () => {
-      const page = figma.getNodeById("${page.id}");
-      if (!page) return { error: "Page not found" };
-      
-      let allFrames = [];
-      let instancesFound = [];
-      
-      // Use an async queue to collect instances across the page to prevent freezing
-      const queue = [page];
-      
-      let count = 0;
-      while(queue.length > 0) {
-          count++;
-          if (count % 200 === 0) await new Promise(r => setTimeout(r, 10));
-          
-          const node = queue.shift();
-          if (node.type === 'INSTANCE') {
-              instancesFound.push(node.id);
-          }
-          if (node.children) {
-              for (const child of node.children) {
-                  queue.push(child);
-              }
-          }
-      }
-      
-      return { instancesFound: instancesFound.length, needsSwap: [], frames: instancesFound };
-    })()
-    `;
-    
-    try {
-      const identifyRes = await runFigmaCode('figma_execute', { code: identifyCode });
-      
-      if (!identifyRes || identifyRes.error) {
-        console.error(`  Error identifying frames: ${identifyRes?.error || 'Unknown error'}`);
+    const mapping = JSON.parse(fs.readFileSync(mappingPath, 'utf8'));
+    const dsSets = mapping.sets || {};
+    const dsSingles = mapping.singles || {};
+    console.log(`Relinking with ${Object.keys(dsSets).length} component sets and ${Object.keys(dsSingles).length} single components...`);
+
+    const pages = await send('get_pages', {}, 60000);
+
+    for (const page of pages) {
+      if (page.name.toLowerCase().includes('ignore') || page.name === '---') {
+        console.log(`Skipping page: ${page.name}`);
         continue;
       }
-      
-      const frames = identifyRes.frames || [];
-      console.log(`  Found ${frames.length} top-level containers. Extracting instances frame by frame...`);
-      
-      let allNeedsSwap = [];
-      let totalFound = 0;
-      let allInstanceIds = [];
-      
-      // Since evaluating on Figma side is hanging, just process directly if it's an instance,
-      // or we just process the top-level frames if they are not instances
-      for (let f = 0; f < frames.length; f++) {
-          const frameId = frames[f];
-          allInstanceIds.push(frameId);
+      console.log(`\nProcessing page: ${page.name} (${page.id})`);
+
+      // Step 1: list the instances on the page, yielding now and then so Figma stays responsive
+      const identifyCode = `
+      (async () => {
+        const page = figma.getNodeById(${JSON.stringify(page.id)});
+        if (!page) return { error: "Page not found" };
+        const instances = [];
+        const queue = [page];
+        for (let i = 0; i < queue.length; i++) {
+          if (i % 200 === 0) await new Promise(r => setTimeout(r, 10));
+          const node = queue[i];
+          if (node.type === 'INSTANCE') instances.push(node.id);
+          if (node.children) for (const child of node.children) queue.push(child);
+        }
+        return { instances };
+      })()`;
+
+      let identifyRes;
+      try {
+        identifyRes = await runFigmaCode(identifyCode);
+      } catch (err) {
+        console.error(`  Error: ${err.message}`);
+        continue;
       }
-      
-      // Let's use `findAllWithCriteria({ types: ['INSTANCE'] })` but per top-level frame instead of the whole page, which might not OOM.
-      console.log(`  Fetching properties for ${allInstanceIds.length} instances to evaluate locally...`);
-      
-      if (allInstanceIds.length === 0) continue;
-      
+      if (!identifyRes || identifyRes.error) {
+        console.error(`  Error identifying instances: ${(identifyRes && identifyRes.error) || 'Unknown error'}`);
+        continue;
+      }
+
+      const allInstanceIds = identifyRes.instances || [];
+      console.log(`  Found ${allInstanceIds.length} instances. Reading their main components...`);
+
+      // Step 2: read the main component of each instance, keep those that exist in the mapping
+      const needsSwap = [];
       const BATCH_SIZE = 100;
       for (let i = 0; i < allInstanceIds.length; i += BATCH_SIZE) {
-          const batch = allInstanceIds.slice(i, i + BATCH_SIZE);
-          console.log(`    evaluating batch ${Math.floor(i/BATCH_SIZE)+1} of ${Math.ceil(allInstanceIds.length/BATCH_SIZE)}...`);
-          
-          const evalCode = `
-          (async () => {
-              const batch = ${JSON.stringify(batch)};
-              const results = [];
-              
-              for (let i = 0; i < batch.length; i++) {
-                   const instId = batch[i];
-                   if (i % 20 === 0) await new Promise(r => setTimeout(r, 10));
-                   
-                   try {
-                       const inst = figma.getNodeById(instId);
-                       if (!inst || inst.type !== 'INSTANCE') continue;
-                       
-                       let master = null;
-                       try { master = inst.mainComponent; } catch (e) {}
-                       if (!master) continue;
-                       
-                       let masterParent = null;
-                       try { masterParent = master.parent; } catch (e) {}
-                       let masterName = null;
-                       try { masterName = master.name; } catch (e) {}
-                       
-                       let setName = null;
-                       let isSet = false;
-                       
-                       if (masterParent && masterParent.type === 'COMPONENT_SET') {
-                           try { setName = masterParent.name; } catch (e) {}
-                           isSet = true;
-                       }
-                       
-                       if (masterName || setName) {
-                           results.push({
-                               id: inst.id,
-                               setName,
-                               masterName,
-                               isSet
-                           });
-                       }
-                   } catch (err) {}
-              }
-              return { results };
-          })()
-          `;
-          
-          try {
-              const evalRes = await runFigmaCode('figma_execute', { code: evalCode });
-              if (evalRes && evalRes.results) {
-                  for (const r of evalRes.results) {
-                      let targetKey = null;
-                      let isVariant = false;
-                      
-                      if (r.isSet) {
-                          if (r.setName && dsSets[r.setName]) {
-                              targetKey = dsSets[r.setName];
-                              isVariant = true;
-                          }
-                      } else {
-                          const name = r.masterName;
-                          if (name && dsSingles[name]) {
-                              targetKey = dsSingles[name];
-                          }
-                      }
-                      
-                      if (targetKey) {
-                          allNeedsSwap.push({
-                              id: r.id,
-                              targetKey,
-                              isVariant,
-                              oldProps: r.masterName
-                          });
-                      }
-                  }
-              }
-          } catch(e) {
-              console.log(`  Failed eval batch: ${e.message}`);
+        const batch = allInstanceIds.slice(i, i + BATCH_SIZE);
+        const evalCode = `
+        (async () => {
+          const results = [];
+          const ids = ${JSON.stringify(batch)};
+          for (let i = 0; i < ids.length; i++) {
+            if (i % 20 === 0) await new Promise(r => setTimeout(r, 10));
+            try {
+              const inst = figma.getNodeById(ids[i]);
+              if (!inst || inst.type !== 'INSTANCE') continue;
+              const master = inst.mainComponent;
+              if (!master) continue;
+              const parent = master.parent;
+              const isSet = !!parent && parent.type === 'COMPONENT_SET';
+              results.push({ id: inst.id, masterName: master.name, setName: isSet ? parent.name : null, isSet });
+            } catch (err) {}
           }
-      }
-      
-      const needsSwap = allNeedsSwap;
-      console.log(`  Found: ${totalFound} instances. ${needsSwap.length} match DS components and need checking/swapping.`);
-      
-      if (needsSwap.length === 0) continue;
-      
-      // Step 2: Process in chunks
-      const CHUNK_SIZE = 1;
-      let totalSwapped = 0;
-      let allErrors = [];
-      
-      // Let Figma breathe before massive import
-      await new Promise(r => setTimeout(r, 2000));
-      
-      for (let i = 0; i < needsSwap.length; i += CHUNK_SIZE) {
-        const chunk = needsSwap.slice(i, i + CHUNK_SIZE);
-        if (i % 20 === 0) {
-           console.log(`  Processing chunk ${Math.floor(i/CHUNK_SIZE) + 1} of ${Math.ceil(needsSwap.length/CHUNK_SIZE)}...`);
+          return { results };
+        })()`;
+        try {
+          const evalRes = await runFigmaCode(evalCode);
+          for (const r of (evalRes && evalRes.results) || []) {
+            const targetKey = r.isSet ? dsSets[r.setName] : dsSingles[r.masterName];
+            if (targetKey) needsSwap.push({ id: r.id, targetKey, isVariant: r.isSet, oldProps: r.masterName });
+          }
+        } catch (e) {
+          console.log(`  Failed eval batch: ${e.message}`);
         }
-        
+      }
+
+      console.log(`  ${needsSwap.length} of ${allInstanceIds.length} instances match the mapping.`);
+      if (needsSwap.length === 0) continue;
+
+      // Step 3: swap one at a time, giving Figma room to breathe between imports
+      let totalSwapped = 0;
+      const allErrors = [];
+      await new Promise(r => setTimeout(r, 2000));
+
+      for (let i = 0; i < needsSwap.length; i++) {
+        const item = needsSwap[i];
+        if (i % 20 === 0) console.log(`  Processing ${i + 1} of ${needsSwap.length}...`);
+
         const chunkCode = `
         (async () => {
-          const chunk = ${JSON.stringify(chunk)};
-          const cache = {};
+          const item = ${JSON.stringify(item)};
           let swappedCount = 0;
-          let errors = [];
-          
-          // Pre-fetch unique targets for this chunk to avoid repeated awaits
-          const uniqueTargets = [...new Set(chunk.map(i => i.targetKey))];
-          for (const key of uniqueTargets) {
-            try {
-              const isVar = chunk.find(i => i.targetKey === key).isVariant;
-              if (isVar) {
-                cache[key] = await figma.importComponentSetByKeyAsync(key);
-              } else {
-                cache[key] = await figma.importComponentByKeyAsync(key);
-              }
-              // yield to event loop
-              await new Promise(r => setTimeout(r, 200));
-            } catch (err) {
-               errors.push("Cache failed for " + key + ": " + err.message);
-            }
-          }
-          
-          for (const item of chunk) {
-            try {
-              const inst = figma.getNodeById(item.id);
-              if (!inst || inst.type !== 'INSTANCE') continue;
-              
+          const errors = [];
+          try {
+            const inst = figma.getNodeById(item.id);
+            if (inst && inst.type === 'INSTANCE') {
               if (item.isVariant) {
-                const importedSet = cache[item.targetKey];
-                if (!importedSet) continue;
-                
+                const importedSet = await figma.importComponentSetByKeyAsync(item.targetKey);
                 const match = importedSet.children.find(c => c.name === item.oldProps);
-                
-                if (match && inst.mainComponent.key !== match.key) {
-                   inst.swapComponent(match);
-                   swappedCount++;
-                } else if (!match && inst.mainComponent && inst.mainComponent.key !== importedSet.defaultVariant.key) {
-                   inst.swapComponent(importedSet.defaultVariant);
-                   swappedCount++;
-                }
+                const target = match || importedSet.defaultVariant;
+                if (inst.mainComponent && inst.mainComponent.key !== target.key) { inst.swapComponent(target); swappedCount++; }
               } else {
-                const importedComp = cache[item.targetKey];
-                if (!importedComp) continue;
-                
-                if (inst.mainComponent && inst.mainComponent.key !== importedComp.key) {
-                  inst.swapComponent(importedComp);
-                  swappedCount++;
-                }
+                const importedComp = await figma.importComponentByKeyAsync(item.targetKey);
+                if (inst.mainComponent && inst.mainComponent.key !== importedComp.key) { inst.swapComponent(importedComp); swappedCount++; }
               }
-            } catch (err) {
-              errors.push(item.id + ': ' + err.message);
             }
-            
-            // Yield to Figma's event loop to prevent plugin hang/disconnect
-            await new Promise(r => setTimeout(r, 200));
+          } catch (err) {
+            errors.push(item.id + ': ' + err.message);
           }
-          
+          await new Promise(r => setTimeout(r, 200));
           return { swappedCount, errors };
-        })()
-        `;
-        
-        const chunkRes = await runFigmaCode('figma_execute', { code: chunkCode });
-        totalSwapped += chunkRes.swappedCount || 0;
-        if (chunkRes.errors && chunkRes.errors.length > 0) {
-          allErrors.push(...chunkRes.errors);
+        })()`;
+
+        try {
+          const chunkRes = await runFigmaCode(chunkCode);
+          totalSwapped += chunkRes.swappedCount || 0;
+          if (chunkRes.errors && chunkRes.errors.length > 0) allErrors.push(...chunkRes.errors);
+        } catch (e) {
+          allErrors.push(`${item.id}: ${e.message}`);
         }
-        
-        // Give the node script a breather
-        await new Promise(r => setTimeout(r, 500));
+        await new Promise(r => setTimeout(r, 300));
       }
-      
-      console.log(`  Total Swapped: ${totalSwapped}`);
-      if (allErrors.length > 0) {
-        console.log(`  Errors in chunk processing:`, [...new Set(allErrors)]);
-      }
-      
-    } catch (err) {
-      console.error(`  Error: ${err.message}`);
+
+      console.log(`  Total swapped: ${totalSwapped}`);
+      if (allErrors.length > 0) console.log('  Errors:', [...new Set(allErrors)]);
     }
-  }
-  console.log('\\nRelinking complete!');
+    console.log('\nRelinking complete!');
   },
 
   /**
-   * Bulk cleanup spacing.
-   * Usage: node bulk-operations.js bulk_cleanup
+   * Bulk cleanup spacing on the named pages.
+   * WARNING: this rewrites every spacing value of exactly 16 to 12 (unbinding variables on those fields),
+   * then binds spacing fields to the nearest "spacing/..." FLOAT variable within 4px.
+   * Usage: node bulk-operations.js bulk_cleanup <pageName> [<pageName> ...]
    */
-  bulk_cleanup: async () => {
+  bulk_cleanup: async (...pagesToProcess) => {
+    if (pagesToProcess.length === 0) {
+      console.error('Usage: bulk_cleanup <pageName> [<pageName> ...]   (page names are matched exactly, ignoring surrounding spaces)');
+      return;
+    }
     console.log('Running bulk cleanup...');
-    const pagesToProcess = [
-      "wallet details",
-      "paidlife home - dev",
-      "first-time experience - dev",
-      "branch selection - dev",
-      "log in - dev"
-    ];
 
     console.log("Fetching float variables...");
     const varsCode = `
@@ -1390,10 +1245,11 @@ const operations = {
 
   /**
    * Reset stroke width properties of all instances to match their main component.
-   * Usage: node bulk-operations.js reset_instance_strokes <fileKey>
+   * Usage: node bulk-operations.js reset_instance_strokes <fileKey> [skipPageNames]
+   *   skipPageNames  comma-separated page names to leave out (pages with "ignore" in the name are always skipped)
    */
-  reset_instance_strokes: async (fileKeyArg) => {
-    const fileKey = fileKeyArg || targetFileKey;
+  reset_instance_strokes: async (fileKeyArg, skipPagesArg) => {
+    const fileKey = useFileKey(fileKeyArg);
     if (!fileKey) { console.error('Missing fileKey (use --file <fileKey>)'); return; }
     console.log(`\n--- Starting reset_instance_strokes for file: ${fileKey} ---`);
 
@@ -1401,8 +1257,7 @@ const operations = {
       (async () => {
         await figma.loadAllPagesAsync();
         
-        // Let's hardcode the pages that already succeeded so it doesn't do them again.
-        const alreadyDone = ["first-time experience - dev", "recipient", "add money", "currency conversion", "log in - dev"];
+        const alreadyDone = ${JSON.stringify(csv(skipPagesArg))};
         
         return figma.root.children
           .filter(p => !p.name.toLowerCase().includes('ignore') && p.name !== '---' && !alreadyDone.includes(p.name.trim()))
@@ -1577,50 +1432,20 @@ const operations = {
 // ─── CLI Entry ────────────────────────────────────────────────────────────────
 
 const args = process.argv.slice(2);
-let targetFileKey = null;
-const fileIdx = args.indexOf('--file');
-if (fileIdx !== -1) {
-  targetFileKey = args[fileIdx + 1];
-  args.splice(fileIdx, 2);
+try {
+  useFileKey(lib.takeFlag(args, '--file'));
+} catch (e) {
+  console.error(e.message);
+  process.exit(1);
 }
 
 const command = args[0];
 
 if (!command || !operations[command]) {
-  console.error('Usage: node bulk-operations.js [--file <fileKey>] <command> [args]');
+  console.error('Usage: node bulk-operations.js [--file <fileKey|figmaUrl>] <command> [args]');
   console.error('Available commands:');
   Object.keys(operations).forEach(cmd => console.error(`  - ${cmd}`));
   process.exit(1);
-}
-
-// Update send function to support fileKey
-function send(command, params, timeoutMs = 2400000) { // Default to 40 minutes globally
-  return new Promise((resolve, reject) => {
-    const ws = new WebSocket('ws://localhost:9001');
-    const id = randomUUID();
-    let done = false;
-
-    const timer = setTimeout(() => {
-      if (!done) { done = true; ws.close(); reject(new Error(`Timeout on command "${command}"`)); }
-    }, timeoutMs);
-
-    ws.on('open', () => {
-      const msg = { id, command, params };
-      if (targetFileKey) msg.fileKey = targetFileKey;
-      ws.send(JSON.stringify(msg));
-    });
-
-    ws.on('message', (raw) => {
-      const msg = JSON.parse(raw.toString());
-      if (msg.type === 'active_prompt') return;
-      if (msg.id !== id) return;
-      done = true; clearTimeout(timer); ws.close();
-      if (msg.error) reject(new Error(msg.error));
-      else resolve(msg.result);
-    });
-
-    ws.on('error', (e) => { if (!done) { done = true; clearTimeout(timer); reject(e); } });
-  });
 }
 
 // 1. Ping

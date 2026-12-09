@@ -1,51 +1,31 @@
 #!/usr/bin/env node
-// Usage: node tools/figma.js [--file <fileKey|figmaUrl>] <command> [params-as-json]
+// Usage: node tools/figma.js [--file <fileKey|figmaUrl>] [--timeout <ms>] <command> [params-as-json]
 // Examples:
 //   node tools/figma.js ping
 //   node tools/figma.js list_connected_files
 //   node tools/figma.js parse_link https://figma.com/design/abc123/Name?node-id=488-513
 //   node tools/figma.js --file abc123 get_nodes '{"nodeId":"488:513"}'
 //   node tools/figma.js --file https://figma.com/design/abc123/Name get_local_styles
+//   node tools/figma.js --timeout 120000 reset_instance_spacing
 
-const WebSocket = require('../link-server/node_modules/ws');
-const { randomUUID } = require('crypto');
+const { sendCommand, takeFlag, toFileKey, parseFigmaUrl } = require('./lib/client');
 
-// ─── Figma URL parser ─────────────────────────────────────────────────────────
+const args = process.argv.slice(2);
 
-function parseFigmaUrl(input) {
-  try {
-    const u = new URL(input);
-    if (!u.hostname.includes('figma.com')) return { fileKey: null, nodeId: null };
-    const parts = u.pathname.split('/').filter(Boolean);
-    const idx = parts.findIndex(p => p === 'design' || p === 'file' || p === 'proto');
-    const fileKey = idx !== -1 ? parts[idx + 1] : null;
-    let nodeId = u.searchParams.get('node-id');
-    if (nodeId) {
-      // Handle both "123%3A456" (old) and "123-456" (new) formats
-      nodeId = decodeURIComponent(nodeId);
-      if (!nodeId.includes(':')) nodeId = nodeId.replace('-', ':');
-    }
-    return { fileKey, nodeId: nodeId || null };
-  } catch {
-    return { fileKey: null, nodeId: null };
-  }
+function fail(message) {
+  console.error(JSON.stringify({ error: message }));
+  process.exit(1);
 }
 
 // ─── parse_link — local command, no server needed ────────────────────────────
 
-const rawArgs = process.argv.slice(2);
-
-if (rawArgs[0] === 'parse_link') {
-  const url = rawArgs[1];
-  if (!url) {
+if (args[0] === 'parse_link') {
+  if (!args[1]) {
     console.error('Usage: node tools/figma.js parse_link <figmaUrl>');
     process.exit(1);
   }
-  const parsed = parseFigmaUrl(url);
-  if (!parsed.fileKey) {
-    console.error(JSON.stringify({ error: 'Could not parse a file key from that URL' }));
-    process.exit(1);
-  }
+  const parsed = parseFigmaUrl(args[1]);
+  if (!parsed.fileKey) fail('Could not parse a file key from that URL');
   console.log(JSON.stringify(parsed, null, 2));
   process.exit(0);
 }
@@ -53,18 +33,17 @@ if (rawArgs[0] === 'parse_link') {
 // ─── Arg parsing ─────────────────────────────────────────────────────────────
 
 let fileKey = null;
-const args = [...rawArgs];
-
-const fileIdx = args.indexOf('--file');
-if (fileIdx !== -1) {
-  const val = args[fileIdx + 1];
-  if (!val) {
-    console.error('--file requires a value (fileKey or Figma URL)');
-    process.exit(1);
+let timeoutMs = 15000;
+try {
+  fileKey = toFileKey(takeFlag(args, '--file'));
+  const timeout = takeFlag(args, '--timeout');
+  if (timeout) {
+    timeoutMs = Number(timeout);
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error('--timeout must be a number of milliseconds');
   }
-  const parsed = parseFigmaUrl(val);
-  fileKey = parsed.fileKey || val;
-  args.splice(fileIdx, 2);
+} catch (e) {
+  console.error(e.message);
+  process.exit(1);
 }
 
 const command = args[0];
@@ -79,7 +58,7 @@ if (args[1]) {
 }
 
 if (!command) {
-  console.error(`Usage: node tools/figma.js [--file <fileKey|figmaUrl>] <command> [params-json]
+  console.error(`Usage: node tools/figma.js [--file <fileKey|figmaUrl>] [--timeout <ms>] <command> [params-json]
 
 Special commands (no server needed):
   parse_link <url>         Parse a Figma URL into fileKey + nodeId
@@ -87,54 +66,17 @@ Special commands (no server needed):
   process.exit(1);
 }
 
-// ─── WebSocket call ───────────────────────────────────────────────────────────
+// ─── Run ──────────────────────────────────────────────────────────────────────
 
-const ws = new WebSocket('ws://localhost:9001');
-const id = randomUUID();
-let done = false;
-
-const msg = { id, command, params };
-if (fileKey) msg.fileKey = fileKey;
-
-const timeout = setTimeout(() => {
-  if (!done) {
-    console.error(JSON.stringify({ error: 'Timeout — is the Figlink server running and plugin connected?' }));
-    process.exit(1);
-  }
-}, 15000);
-
-ws.on('open', () => {
-  ws.send(JSON.stringify(msg));
-});
-
-ws.on('message', (raw) => {
-  const res = JSON.parse(raw.toString());
-
-  // Active prompt auto-injected by server — print before command result
-  if (res.type === 'active_prompt') {
-    if (res.warning) {
-      process.stderr.write(`[Figlink] Warning: ${res.warning}\n\n`);
-    } else if (res.content) {
-      process.stdout.write(`\n--- Active Prompt: ${res.id} ---\n${res.content}\n--- End Prompt ---\n\n`);
-    }
-    return;
-  }
-
-  if (res.id !== id) return;
-  done = true;
-  clearTimeout(timeout);
-  ws.close();
-  if (res.error) {
-    console.error(JSON.stringify({ error: res.error }));
-    process.exit(1);
-  }
-  console.log(JSON.stringify(res.result, null, 2));
+sendCommand(command, params, {
+  fileKey,
+  timeoutMs,
+  // The server injects the active prompt on a client's first message; print it before the result.
+  onPrompt: (res) => {
+    if (res.warning) process.stderr.write(`[Figlink] Warning: ${res.warning}\n\n`);
+    else if (res.content) process.stdout.write(`\n--- Active Prompt: ${res.id} ---\n${res.content}\n--- End Prompt ---\n\n`);
+  },
+}).then((result) => {
+  console.log(JSON.stringify(result, null, 2));
   process.exit(0);
-});
-
-ws.on('error', (e) => {
-  if (!done) {
-    console.error(JSON.stringify({ error: e.message }));
-    process.exit(1);
-  }
-});
+}).catch((e) => fail(e.message));

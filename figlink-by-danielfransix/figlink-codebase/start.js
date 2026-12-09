@@ -4,6 +4,7 @@
 
 const { spawn, execSync } = require('child_process');
 const fs = require('fs');
+const net = require('net');
 const path = require('path');
 
 // ─── Paths ────────────────────────────────────────────────────────────────────
@@ -81,13 +82,15 @@ function ensureDeps() {
 
 // ─── Port cleanup ─────────────────────────────────────────────────────────────
 
-function freePort(port) {
+const PORT = parseInt(process.env.FIGLINK_PORT || '9001', 10);
+
+function killPortHolders(port) {
   try {
     if (process.platform === 'win32') {
       const out = execSync(`netstat -ano`, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] });
       const pids = new Set();
       for (const line of out.split('\n')) {
-        if (!line.includes(`:${port}`) || !line.includes('LISTENING')) continue;
+        if (!line.includes(`:${port} `) || !line.includes('LISTENING')) continue;
         const parts = line.trim().split(/\s+/);
         const pid = parts[parts.length - 1];
         if (pid && /^\d+$/.test(pid) && pid !== '0') pids.add(pid);
@@ -103,40 +106,86 @@ function freePort(port) {
   }
 }
 
+function isPortInUse(port) {
+  return new Promise((resolve) => {
+    const sock = net.connect({ port, host: '127.0.0.1' });
+    sock.once('connect', () => { sock.destroy(); resolve(true); });
+    sock.once('error', () => resolve(false));
+  });
+}
+
+// Only a Figlink link server answers list_connected_files, so this tells a stale
+// Figlink apart from an unrelated program that happens to use the port.
+function portHolderIsFiglink(port) {
+  const WebSocket = require('./link-server/node_modules/ws');
+  return new Promise((resolve) => {
+    let ws;
+    const timer = setTimeout(() => finish(false), 1500);
+    function finish(answer) {
+      clearTimeout(timer);
+      try { ws.terminate(); } catch (_) {}
+      resolve(answer);
+    }
+    try { ws = new WebSocket(`ws://127.0.0.1:${port}`); } catch (_) { return finish(false); }
+    ws.on('open', () => ws.send(JSON.stringify({ id: 'probe', command: 'list_connected_files' })));
+    ws.on('message', (raw) => {
+      try {
+        const msg = JSON.parse(raw.toString());
+        if (msg.id === 'probe' && Array.isArray(msg.result)) finish(true);
+      } catch (_) {}
+    });
+    ws.on('error', () => finish(false));
+  });
+}
+
 // ─── Server process ───────────────────────────────────────────────────────────
 
 let serverProcess = null;
 let restarting = false;
+let recentExits = [];
 
-function startServer() {
+async function startServer() {
   if (serverProcess) {
     serverProcess.removeAllListeners();
     try { serverProcess.kill('SIGTERM'); } catch (_) {}
   }
 
-  freePort(9001);
+  if (await isPortInUse(PORT)) {
+    if (await portHolderIsFiglink(PORT)) {
+      killPortHolders(PORT); // a previous Figlink server (or the child we just stopped)
+      await new Promise((r) => setTimeout(r, 300));
+    } else {
+      console.error(`\n  Port ${PORT} is in use by another program (not Figlink). Close it, then start Figlink again.`);
+      process.exit(1);
+    }
+  }
 
-  serverProcess = spawn('node', [SERVER_FILE], {
+  serverProcess = spawn(process.execPath, [SERVER_FILE], {
     stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
     cwd: SERVER_DIR,
   });
 
   serverProcess.on('exit', (code, signal) => {
     // Auto-restart on unexpected crashes (not on our own SIGTERM or during restart)
-    if (signal !== 'SIGTERM' && !restarting) {
-      setTimeout(() => {
-        log('yellow', '\n  [Figlink] Server exited unexpectedly — restarting…');
-        startServer();
-      }, 1000);
+    if (signal === 'SIGTERM' || restarting) return;
+    const now = Date.now();
+    recentExits = recentExits.filter((t) => now - t < 15000);
+    recentExits.push(now);
+    if (recentExits.length >= 4) {
+      console.error('\n  [Figlink] The link server keeps crashing — giving up. Check the messages above.');
+      process.exit(1);
     }
+    setTimeout(() => {
+      log('yellow', '\n  [Figlink] Server exited unexpectedly — restarting…');
+      startServer();
+    }, 1000);
   });
 }
 
 function restartServer() {
   restarting = true;
   log('yellow', '\n  [Watch] server.js changed — restarting link server…');
-  startServer();
-  setTimeout(() => { restarting = false; }, 500);
+  startServer().finally(() => { setTimeout(() => { restarting = false; }, 500); });
 }
 
 // ─── Code-change notification ─────────────────────────────────────────────────

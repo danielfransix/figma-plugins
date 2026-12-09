@@ -44,7 +44,13 @@ node tools/figma.js set_current_page '{"pageId":"<id>"}'
 | `reset_instance_text_styles` | figma.js | Restore text style overrides on texts inside instances to match their master component |
 | `unclip_text_parent_frames` | figma.js | Turn off clip content on any frame that has a direct TEXT child |
 | `find_image_nodes` | figma.js | Find all nodes with IMAGE fills inside a frame `{"nodeId":"<id>"}` |
-| `export_node` | figma.js | Export a node as PNG/SVG, returns base64 `{"nodeId":"<id>","format":"PNG","scale":2}` |
+| `export_node` | figma.js | Export a node: PNG/JPG/SVG/PDF as base64, or `SVG_STRING` / `JSON_REST_V1` as text `{"nodeId":"<id>","format":"PNG","scale":2}` |
+| `find_nodes` | figma.js | Find nodes by `types`, `name`, `text` under `rootId` (default: current page) |
+| `group_nodes` / `ungroup_node` / `boolean_operation` | figma.js | Group, ungroup, union/subtract/intersect/exclude |
+| `set_instance_properties` | figma.js | `{"nodeId":"<id>","properties":{"Size":"Large","Label#1:2":"Buy"}}` |
+| `create_style` / `apply_style` | figma.js | Create paint/text/effect/grid styles and apply them |
+| `list_fonts` | figma.js | Fonts available in this session, grouped by family |
+| `get_css` | figma.js | CSS for a node |
 | `standardize <nodeId>` | process.js | Run full standardization on a frame |
 | `standardize-page` | process.js | Standardize all frames on current page |
 | `clean` | process.js | Wipe the temp/ folder |
@@ -54,7 +60,20 @@ node tools/figma.js set_current_page '{"pageId":"<id>"}'
 
 ## Large-Page Operations
 
-Some commands (e.g. `reset_instance_spacing`) use `findAll` across an entire page and can take longer than the 15 s default timeout in `tools/figma.js`. For these, use an inline script with a longer timeout:
+Some commands (e.g. `reset_instance_spacing`) use `findAll` across an entire page and can take longer than the 15 s default timeout in `tools/figma.js`. Pass `--timeout <ms>`:
+
+```bash
+node tools/figma.js --timeout 120000 reset_instance_spacing '{"nodeId":"<id>"}'
+```
+
+To target one of several connected files, add `--file <fileKey or Figma URL>`. If you need a custom script, use the shared client instead of hand-rolling a socket (it also reads `FIGLINK_URL`):
+
+```javascript
+const { sendCommand } = require('./tools/lib/client');
+sendCommand('<command>', { nodeId: '<id>' }, { fileKey: '<fileKey>', timeoutMs: 120000 }).then(console.log);
+```
+
+The older inline-socket form still works:
 
 ```javascript
 const WebSocket = require('./link-server/node_modules/ws');

@@ -185,16 +185,18 @@ await sendCommand('reset_instance_spacing', { nodeId: '...' }, 300000);
 
 ## Extending the plugin
 
-The plugin's command surface lives entirely in `figma-plugin/code.js`. To add a new capability, add a handler to the `handleCommand` switch block:
+The plugin's command surface lives entirely in `figma-plugin/code.js`, in the `COMMAND_TABLE` object near the top. To add a new capability, add an entry:
 
 ```javascript
-case 'my_new_command': {
-  const { nodeId } = params;
-  const node = await figma.getNodeByIdAsync(nodeId);
+my_new_command: async (params) => {
+  const node = figma.getNodeById(params.nodeId);
+  if (!node) throw new Error(`Node ${params.nodeId} not found`);
   // ... do something with the Figma Plugin API
   return { success: true };
-}
+},
 ```
+
+`ping` returns the table's keys as `commands`, so clients can check which commands the installed plugin build supports. To expose the command to MCP clients, add an entry to the matching file in `figma-mcp/ops/` (see `TECHNICAL_ARCHITECTURE.md`). Add a test in `tests/` that runs it through `tests/helpers/figma-mock.js`; `npm test` from the repository folder runs everything.
 
 Save the file. `start.js` detects the change and broadcasts a `code_changed` notification — close and re-run the plugin in Figma, and the new command is available immediately. No server restart needed.
 
@@ -208,14 +210,17 @@ A summary of what the plugin exposes. All commands are sent via `tools/figma.js`
 
 | Category | Commands |
 |---|---|
-| **Query** | `ping`, `get_selection`, `get_nodes`, `get_nodes_flat`, `get_page_frames`, `get_pages`, `set_current_page`, `list_connected_files` |
-| **Styles** | `get_local_styles`, `get_all_available_styles`, `apply_text_style`, `bulk_apply_text_style`, `apply_fill_style`, `duplicate_text_style`, `bulk_duplicate_text_style`, `set_style_property`, `bulk_set_style_property`, `set_style_variable_binding`, `bulk_set_style_variable_binding`, `delete_style`, `bulk_delete_style` |
-| **Variables** | `get_local_variables`, `get_all_available_variables`, `get_all_document_variables`, `resolve_variables`, `set_variable_binding`, `bulk_set_variable_binding`, `remove_variable_binding`, `apply_fill_variable`, `bulk_apply_fill_variable` |
+| **Query** | `ping`, `get_selection`, `get_nodes`, `get_nodes_flat`, `find_nodes`, `get_css`, `get_page_frames`, `get_pages`, `set_current_page`, `list_connected_files`, `list_fonts` |
+| **Pages and view** | `create_page`, `delete_page`, `select_nodes`, `set_viewport`, `scroll_to_node`, `save_version` |
+| **Styles** | `get_local_styles`, `get_all_available_styles`, `apply_text_style`, `bulk_apply_text_style`, `apply_fill_style`, `duplicate_text_style`, `bulk_duplicate_text_style`, `set_style_property`, `bulk_set_style_property`, `set_style_variable_binding`, `bulk_set_style_variable_binding`, `delete_style`, `bulk_delete_style`, `create_style`, `apply_style` |
+| **Variables** | `get_local_variables`, `get_all_available_variables`, `get_all_document_variables`, `resolve_variables`, `set_variable_binding`, `bulk_set_variable_binding`, `remove_variable_binding`, `apply_fill_variable`, `bulk_apply_fill_variable`, `set_variable_meta`, `create_variable_collection`, `create_variable`, `update_variable`, `rename_variable`, `delete_variable`, `delete_variable_collection`, `add_mode`, `rename_mode` |
 | **Properties** | `set_property`, `bulk_set_property` — covers layout, typography, corner radius, opacity, blend mode, constraints, prototyping, and auto-layout fields |
 | **Text** | `set_characters`, `bulk_set_characters` |
 | **Rename** | `rename_node`, `bulk_rename` |
-| **Structure** | `create_node`, `create_node_tree`, `set_node_raw`, `delete_node`, `flatten_node`, `group_as_component_set` |
-| **Components** | `reset_instance_spacing`, `reset_instance_text_styles`, `swap_instances`, `clone_component_set`, `unclip_text_parent_frames` |
+| **Structure** | `create_node`, `create_node_tree`, `set_node_raw`, `delete_node`, `clone_node`, `move_node`, `resize_node`, `flatten_node`, `group_nodes`, `ungroup_node`, `boolean_operation`, `flatten_to_vector`, `outline_stroke`, `group_as_component_set`, `create_component_from_node` |
+| **Components** | `search_components`, `get_component_details`, `instantiate_component`, `set_instance_properties`, `detach_instance`, `reset_instance_overrides`, `reset_instance_spacing`, `reset_instance_text_styles`, `swap_instances`, `clone_component_set`, `unclip_text_parent_frames` |
+| **Annotations and data** | `get_annotations`, `set_annotations`, `get_annotation_categories`, `add_annotation_category`, `get_plugin_data`, `set_plugin_data` |
+| **Export** | `export_node` (PNG, JPG, SVG, PDF, `SVG_STRING`, `JSON_REST_V1`), the `screenshot_*` family |
 | **Utilities** | `parse_link` — extracts `fileKey` and `nodeId` from any Figma URL, runs without a server |
 
 For full parameter details, see the handler implementations in `figma-plugin/code.js` and the architecture notes in `TECHNICAL_ARCHITECTURE.md` (repo root).

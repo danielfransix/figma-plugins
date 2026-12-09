@@ -86,7 +86,7 @@ figma-mcp/start-mcp.bat
   ├─ starts figma-mcp/server.js  (Streamable HTTP on :39399)
   │      └─ imports bridge.js on startup
   │
-  └─ [optional] starts ngrok http 39399  (for web AI access)
+  └─ [optional] starts ngrok http 127.0.0.1:39399  (for web AI access)
 ```
 
 ```
@@ -186,9 +186,9 @@ The single entry point for the core Figlink system. Coordinates everything at st
 6. Calls `watchFiles()` — watches `link-server/` and `figma-plugin/`.
 
 **`startServer()`:**
-- Kills any process already occupying port 9001 (platform-specific: `netstat` + `taskkill` on Windows; `lsof | xargs kill -9` on Unix).
-- Spawns `link-server/server.js` as a child process with `stdio: ['ignore', 'inherit', 'inherit', 'ipc']`.
-- Auto-restarts the server on unexpected exits (not on its own `SIGTERM`).
+- Port comes from `FIGLINK_PORT` (default 9001). If the port is busy, `start.js` probes it with a `list_connected_files` request. Only a process that answers like Figlink is replaced (`netstat` + `taskkill` on Windows, `lsof` on Unix); anything else is left alone and `start.js` exits with an error.
+- Spawns `link-server/server.js` with `process.execPath` and `stdio: ['ignore', 'inherit', 'inherit', 'ipc']`.
+- Auto-restarts the server on unexpected exits (not on its own `SIGTERM`). A crash loop (4 exits within 15 s) stops restarting and reports the error.
 
 **`watchFiles()`:**
 - Watches `link-server/server.js` — 300ms debounce → `restartServer()`.
@@ -200,28 +200,41 @@ The single entry point for the core Figlink system. Coordinates everything at st
 
 ### `link-server/server.js` — WebSocket relay
 
-A lightweight `ws`-based WebSocket server on port 9001. Routes commands between clients (CLI or MCP bridge) and Figma plugin instances. Multiple files can be connected simultaneously.
+A lightweight `ws`-based WebSocket server on port 9001 (`FIGLINK_PORT`). Routes commands between clients (CLI or MCP bridge) and Figma plugin instances. Multiple files can be connected simultaneously.
+
+**Access policy.** The server binds to loopback only (`127.0.0.1`, plus `::1` when available) and checks the `Origin` header of every upgrade request:
+
+| Origin | Result |
+|--------|--------|
+| none (CLI, MCP bridge) | accepted |
+| `localhost`, `127.0.0.1`, `[::1]`, `figma.com` and `*.figma.com` | accepted |
+| `null` (the opaque origin of a plugin iframe) | accepted for the **plugin role only**; a `null` origin cannot act as a client |
+| anything listed in `FIGLINK_ALLOWED_ORIGINS` (comma separated) | accepted |
+| any other website | `403`, with a log line that names the variable to set |
+
+Without this check any web page the user visits could open `ws://localhost:9001` and drive their Figma file.
 
 **Key data structures:**
 ```javascript
-plugins: Map<fileKey, { ws, name }>         // One entry per connected Figma file
-pending: Map<id, { sender, fileKey, createdAt }> // In-flight commands awaiting plugin response
+plugins: Map<fileKey, { ws, name }>                         // One entry per connected Figma file
+pending: Map<id, { sender, target, createdAt }>              // In-flight commands awaiting a plugin response
 ```
 
 **Connection lifecycle:**
 
-1. **Plugin registration** — plugin sends `{ type: 'register', role: 'plugin', fileKey, fileName }`. If `fileKey` is absent, the server generates `unnamed-{timestamp}-{5-char random}` to avoid collisions. The entry is stored in `plugins`.
+1. **Plugin registration** — plugin sends `{ type: 'register', role: 'plugin', fileKey, fileName }`. If `fileKey` is absent, the server generates `unnamed-{timestamp}-{5-char random}`. A socket owns one registration: registering again replaces the earlier key instead of leaking it.
 
-2. **First client message (auto-inject)** — on a client's very first message, the server attempts to read `prompts/system.md` from disk and sends it back as `{ type: 'active_prompt', id: 'system', content }`. If the file does not exist, the injection is silently skipped. The MCP bridge ignores this message (it only resolves by `msg.id` match).
+2. **First client message (auto-inject)** — on a client's very first message, the server attempts to read `prompts/system.md` from disk and sends it back as `{ type: 'active_prompt', id: 'system', content }`. If the file does not exist, the injection is skipped. The MCP bridge ignores this message (it only resolves by `msg.id` match).
 
 3. **Command routing:**
    - `list_connected_files` is answered directly by the server; never forwarded to a plugin.
-   - All other commands are forwarded to the plugin matching `msg.fileKey`. If `fileKey` is omitted and only one plugin is connected, that one is used. `{ sender, fileKey, createdAt: Date.now() }` is stored in `pending`.
-   - Plugin result arrives → `pending.delete(msg.id)` (always, regardless of whether sender is still open) → result forwarded to sender if still `OPEN`.
+   - All other commands are forwarded to the plugin matching `msg.fileKey`. If `fileKey` is omitted and only one plugin is connected, that one is used. `{ sender, target, createdAt }` is stored in `pending`. A request id that is already pending is rejected.
+   - A result is accepted **only from the socket the request was sent to**. A different plugin cannot answer, or spoof an error for, someone else's request.
+   - Plugin result arrives → `pending.delete(msg.id)` → result forwarded to the sender if still `OPEN`.
 
-4. **TTL sweep** — `setInterval` runs every 10 seconds. Any pending entry older than 30 seconds is deleted and the original caller receives `{ id, error: 'Request timed out — plugin did not respond in time.' }`.
+4. **TTL sweep** — runs every 10 seconds. A pending entry older than `FIGLINK_PENDING_TTL_MS` (default 45 minutes, longer than the slowest client timeout, which is 40 minutes for bulk operations) is deleted and the caller receives `{ id, error: 'Request timed out — plugin did not respond in time.' }`.
 
-5. **Plugin disconnect** — removes from `plugins`, resolves all pending requests for that `fileKey` with a disconnect error.
+5. **Disconnects** — a socket closing unregisters its plugin entry **only if that socket is still the registered one** (a stale socket cannot remove its replacement), and drops the pending entries it sent or was due to answer, so the other side gets an error immediately.
 
 **IPC messages received from `start.js`:**
 - `{ type: 'code_changed' }` → broadcasts `{ type: 'code_changed' }` to all connected plugins.
@@ -378,54 +391,46 @@ class FiglinkBridge {
 
 ---
 
-### `figma-mcp/server.js` — MCP HTTP server
+### `figma-mcp/server.js`, `tools.js`, `ops/`, `custom.js` — MCP server
 
-An HTTP server on port 39399 that exposes Figlink as typed MCP tools using `StreamableHTTPServerTransport` from `@modelcontextprotocol/sdk`.
+An HTTP server on port 39399 that exposes Figlink as typed MCP tools (`@modelcontextprotocol/sdk` ^1.29, `zod` ^3.23). It speaks Streamable HTTP and the legacy SSE transport.
 
-**Dependencies:**
-- `@modelcontextprotocol/sdk` v1.29.0 — MCP server and Streamable HTTP transport
-- `zod` — runtime parameter validation for all tools
+**Files:**
 
-**Port:** `39399` (changed from `3000` in v1.0.1 to avoid conflicts with other local tools).
+| File | Role |
+|------|------|
+| `ops/<group>.js` | The operation registry: for each action, its id, description, `zod` parameter shape, the plugin `command` it sends, and `ro` / `destructive` / `idempotent` flags |
+| `custom.js` | Behaviour that is not "send this command": mapping `items` → `renames`, local-id vs library-key splitting, `parse_link`, `screenshot_by_link`, the 5-minute `execute` timeout |
+| `tools.js` | Builds the MCP tool list from the registry, validates params, formats results |
+| `server.js` | HTTP transport, access control, sessions, lifecycle |
+| `bridge.js` | The persistent WebSocket to the link server |
 
-**Transport:** Streamable HTTP at `http://localhost:39399`. Uses `sessionIdGenerator: () => randomUUID()` with automatic session tracking (`transports` map). Sessions expire when the client disconnects.
+**Two presentations of one registry** (`FIGLINK_MCP_TOOLS`):
 
-**Response formatting:**
+- **grouped (default):** 8 tools — `figma_session`, `figma_inspect`, `figma_edit`, `figma_capture`, `figma_styles`, `figma_variables`, `figma_components`, `figma_execute`. Input is `{ action, params, fileKey }`. The tool description lists every action as a signature with its first sentence; `action: "help"` returns full parameter docs. Params are validated with the action's schema and a failure returns a readable error with the signature. Annotations are set per tool (`readOnlyHint` only when every action is read-only; `destructiveHint` when any is).
+- **granular:** one tool per action, named `figma_<id>`, with the per-action annotations. All 76 v1 names are preserved.
 
-The server distinguishes three result types from the plugin using the `__figlink_result_type` envelope:
+Why grouped is the default: a client that loads every tool schema pays for roughly 100 definitions on every conversation. Eight grouped tools carry the same actions in a fraction of that, and the model picks an action from a compact list. The trade-off is that argument validation moves from the protocol layer into `tools.js`, which is why invalid params are covered by tests.
+
+**Result formatting** — `__figlink_result_type` envelopes from the plugin:
 
 | Envelope | Contains | MCP Output |
 |----------|---------|------------|
-| `{ __figlink_result_type: 'image', data, mimeType, metadata }` | Base64 image + metadata | `[{ type: 'image', data, mimeType }, { type: 'text', text: JSON(metadata) }]` |
-| `{ __figlink_result_type: 'mixed', items: [...] }` | Mixed image + text items | Each item mapped to `type: 'image'` or `type: 'text'` |
-| (any other result) | Plain JSON | `[{ type: 'text', text: JSON(result) }]` |
+| `{ __figlink_result_type: 'image', data, mimeType, metadata }` | Base64 image + metadata | `[{ type: 'image' }, { type: 'text', text: JSON(metadata) }]` |
+| `{ __figlink_result_type: 'mixed', items: [...] }` | Mixed image + text items | Each item mapped to `image` or `text` |
+| (any other result) | Plain JSON | One `text` item |
 
-```javascript
-function formatResult(result) {
-  if (result?.__figlink_result_type === 'image') return imageContent(result);
-  if (result?.__figlink_result_type === 'mixed') return mixedContent(result);
-  return jsonContent(result);
-}
-```
+Text results longer than `FIGLINK_MCP_MAX_RESULT_CHARS` (default 400,000) are truncated with a hint to narrow the request.
 
-**MCP tool categories:**
+**Access control:**
 
-| Category | Example tools | Output format |
-|----------|--------------|---------------|
-| **Query** | `figma_ping`, `figma_get_selection`, `figma_get_nodes`, `figma_get_page_frames`, `figma_parse_link` | `jsonContent` |
-| **Styles** | `figma_get_local_styles`, `figma_apply_text_style`, `figma_set_style_property`, `figma_delete_style` | `jsonContent` |
-| **Variables** | `figma_get_local_variables`, `figma_set_variable_binding`, `figma_create_variable`, `figma_import_variables_by_key` | `jsonContent` |
-| **Properties** | `figma_set_property` (accepts `items[]`) | `jsonContent` |
-| **Text** | `figma_set_characters`, `figma_rename_node` | `jsonContent` |
-| **Structure** | `figma_create_node`, `figma_delete_node`, `figma_flatten_node`, `figma_group_as_component_set` | `jsonContent` |
-| **Components** | `figma_swap_instances`, `figma_clone_component_set`, `figma_instantiate_component`, `figma_search_components` | `jsonContent` |
-| **Screenshot** | `figma_screenshot_selection`, `figma_screenshot_node`, `figma_screenshot_by_link`, `figma_find_and_screenshot`, `figma_screenshot_page_overview`, `figma_screenshot_frame_thumbnails`, `figma_screenshot_node_with_context`, `figma_screenshot_viewport_region` | `formatResult` (image or mixed) |
-| **Viewport** | `figma_get_viewport_info`, `figma_find_visible_nodes`, `figma_scroll_to_node` | `jsonContent` |
-| **Export** | `figma_export_node`, `figma_find_image_nodes` | `formatResult` / `jsonContent` |
-| **Instance Reset** | `figma_reset_instance_spacing`, `figma_reset_instance_text_styles`, `figma_unclip_text_parent_frames` | `jsonContent` |
-| **Other** | `figma_set_image_fill`, `figma_get_annotations`, `figma_set_annotations` | `jsonContent` |
+- Binds to `127.0.0.1` (`FIGLINK_MCP_HOST`).
+- Without `FIGLINK_MCP_TOKEN`: the `Host` header must be a loopback name (blocks DNS rebinding and un-authenticated tunnels), and a browser `Origin` must be loopback or listed in `FIGLINK_MCP_ALLOWED_ORIGINS`. CORS headers are sent only for an allowed origin; there is no wildcard.
+- With `FIGLINK_MCP_TOKEN`: every request must carry the token (`Authorization: Bearer`, `X-Figlink-Token`, or `?token=`), compared in constant time. The `Host` check is skipped because a tunnel forwards its own host name.
+- Request bodies are limited to `FIGLINK_MCP_MAX_BODY` (16 MiB) and answered with `413`; at most `FIGLINK_MCP_MAX_SESSIONS` (50) sessions exist; sessions idle for an hour are closed.
+- OAuth discovery paths answer `404`, so clients fall back to the static token.
 
-**Total: 76 MCP tools**
+**Tool coverage:** 100 actions. The 24 added in v1.1 cover the Plugin API through typings 1.143: `find_nodes`, `get_css`, `select_nodes`, `set_viewport`, `create_page`, `delete_page`, `group_nodes`, `ungroup_node`, `boolean_operation`, `flatten_to_vector`, `outline_stroke`, `create_component_from_node`, `detach_instance`, `reset_instance_overrides`, `set_instance_properties`, `list_fonts`, `create_style`, `apply_style`, `set_variable_meta`, `get_annotation_categories`, `add_annotation_category`, `get_plugin_data`, `set_plugin_data`, `save_version`, plus `SVG_STRING` / `JSON_REST_V1` export and `SECTION` / `STAR` / `POLYGON` creation. Plugin API areas without a typed action (motion and custom animation styles, Dev Resources, Code Connect) are reachable with `figma_execute`.
 
 ---
 
@@ -583,7 +588,7 @@ The AI runs commands by executing `node tools/figma.js` in the terminal. Each co
 
 **Start:** `start-mcp.bat` / `start-mcp.command`.
 
-The AI connects to `http://localhost:39399` (or an ngrok URL for web AIs) and discovers 76 typed tools. Each tool invocation calls `bridge.sendCommand()` internally, reusing the same persistent WebSocket connection.
+The AI connects to `http://localhost:39399` (or an ngrok URL with `?token=` for web AIs) and discovers 8 grouped tools covering 100 actions. Each tool invocation calls `bridge.sendCommand()` internally, reusing the same persistent WebSocket connection.
 
 **Best for:** Any IDE with MCP support (Cursor, Claude Desktop, Copilot), or web-based AIs (Notion AI, Claude web, ChatGPT) via ngrok.
 
@@ -601,7 +606,7 @@ The AI connects to `http://localhost:39399` (or an ngrok URL for web AIs) and di
 
 **Web AI via ngrok:**
 ```
-ngrok http 39399
+ngrok http 127.0.0.1:39399
 ```
 Paste the ngrok Forwarding URL into the web AI's MCP endpoint field.
 
@@ -650,7 +655,10 @@ figlink/
 │   └── temp/                       # Task-specific data (gitignored)
 │
 ├── figma-mcp/                      # MCP server subsystem
-│   ├── server.js                   # MCP HTTP server (76 tools, port 39399)
+│   ├── server.js                   # MCP HTTP server (port 39399, loopback, optional token)
+│   ├── tools.js                    # Grouped / granular tool builder
+│   ├── custom.js                   # Actions that need more than one plugin command
+│   ├── ops/                        # Operation registry, one file per grouped tool
 │   ├── bridge.js                   # Persistent WebSocket to link server
 │   ├── start-mcp.bat               # Windows startup (auto-starts ngrok)
 │   ├── start-mcp.command           # Mac startup
@@ -713,7 +721,7 @@ figlink/
 1.  start-mcp.bat
     → starts Figlink server (node start.js)
     → installs MCP deps if needed (npm install)
-    → auto-starts ngrok http 39399 (if ngrok in PATH)
+    → auto-starts ngrok http 127.0.0.1:39399 (if ngrok in PATH)
     → starts MCP server (node server.js)
 
 2.  bridge.js connects to ws://localhost:9001 (persistent connection)
@@ -722,7 +730,7 @@ figlink/
 3.  MCP server starts on http://localhost:39399
     → AI client (IDE or web) sends initialize request
     → StreamableHTTPServerTransport creates session (randomUUID)
-    → AI discovers 76 figma_* tools
+    → AI discovers 8 figma_* tools (100 actions)
 
 4.  User opens Figma and runs plugin (same as Native IDE step 2)
 
@@ -792,6 +800,6 @@ figlink/
 - **Team library access requires Figma Organization plan.** `figma.teamLibrary` APIs are only available in paid plans. On free plans, `getAllAvailableVariables` will only return local variables.
 - **MCP sessions are ephemeral.** The MCP server uses in-memory session storage. If the server restarts, all active sessions are lost and the AI must re-initialize.
 - **Screenshots are synchronous within Figma.** `node.exportAsync()` runs on the Figma main thread. Large or numerous exports can cause brief UI freezes. Gallery tools mitigate this with concurrency caps (batch of 5).
-- **No persistent MCP auth.** The MCP server has no authentication by design (runs on localhost). For ngrok exposure, use `ngrok http 39399 --basic-auth "user:pass"` if your platform requires credentials.
+- **MCP auth is a static token.** The server needs no credentials on loopback. When exposed through a tunnel it requires `FIGLINK_MCP_TOKEN`; there is no OAuth, so a client that can only do OAuth cannot connect. Treat the token like a password: it grants full control of the open Figma file.
 - **ngrok free plan has rotating URLs.** Each `ngrok http` invocation assigns a new subdomain. Web AI users must update their MCP endpoint URL after each restart. Upgrade to ngrok paid plan for a reserved domain.
 - **`bulk-operations.js` operations are project-specific.** Some commands (`update_all_strokes`, `bulk_cleanup`, `reset_instance_strokes`) contain hardcoded page lists or variable keys specific to the active project. They are not generic utilities and should be adapted before use on a different file.

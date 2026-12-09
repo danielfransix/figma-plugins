@@ -164,11 +164,11 @@ Add this to your IDE's MCP configuration. The exact location varies:
 }
 ```
 
-No authentication or API keys are needed — the server runs on your machine.
+No authentication or API keys are needed for a local client: the server listens on `127.0.0.1` only and refuses requests from other websites. Set `FIGLINK_MCP_TOKEN` if you want a token even locally.
 
 ### Use it
 
-Once connected, your AI will see all 76 Figlink tools. You can prompt naturally — the AI discovers what tools are available and calls them as needed:
+Once connected, your AI will see 8 Figlink tools that together cover 100 actions (see [MCP tools](#mcp-tools)). You can prompt naturally — the AI discovers the actions and calls them as needed:
 
 - *"List all the components in my design system file"*
 - *"Search for button components and show me their properties"*
@@ -210,16 +210,16 @@ Open your Figma file and run the Figlink plugin. The dot turns green when connec
 In a **new terminal**, run:
 
 ```
-ngrok http 39399
+ngrok http 127.0.0.1:39399
 ```
 
-You'll see output like:
+`start-mcp.bat` / `start-mcp.command` do this for you when ngrok is installed, and print an access token. You'll see output like:
 
 ```
-Forwarding  https://violet-recapture-brewing.ngrok-free.dev → http://localhost:39399
+Forwarding  https://violet-recapture-brewing.ngrok-free.dev → http://127.0.0.1:39399
 ```
 
-Copy the `https://xxxx.ngrok-free.dev` URL. This is your public MCP endpoint.
+Copy the `https://xxxx.ngrok-free.dev` URL and add `/?token=<your token>` to the end. That is your public MCP endpoint.
 
 ### Connect your web AI
 
@@ -229,17 +229,13 @@ Paste the ngrok URL into your web AI's MCP endpoint field:
 - **Claude web:** MCP settings → Add server → paste URL
 - **ChatGPT:** MCP configuration → Add server → paste URL
 
-**No bearer token or authentication is needed.** If your AI platform requires a field, leave it empty or use ngrok's optional basic auth:
+**Keep the token secret.** Anyone who has the URL and token can read and edit your open Figma file. The launcher generates a new token each time it starts; to use your own, set `FIGLINK_MCP_TOKEN` before starting. If your AI platform has a bearer-token field you can use it instead of the `?token=` suffix: the server accepts `Authorization: Bearer <token>` and `X-Figlink-Token: <token>`.
 
-```
-ngrok http 39399 --basic-auth "user:pass"
-```
-
-Then provide those credentials in your AI's MCP configuration.
+Without a token the server refuses requests that arrive through a tunnel, so a public URL is never open by accident.
 
 ### Use it
 
-Your web AI now has the same 76 tools as the local IDE. Prompt naturally — the AI discovers the tools and calls them:
+Your web AI now has the same tools as the local IDE. Prompt naturally — the AI discovers the tools and calls them:
 
 - *"Read my Figma file and tell me how many components it has"*
 - *"Find all text layers using the wrong font and fix them"*
@@ -249,6 +245,54 @@ Your web AI now has the same 76 tools as the local IDE. Prompt naturally — the
 ### ngrok URL changes
 
 Free ngrok URLs change every time you restart ngrok. Each session you'll get a new URL — just paste the new one into your AI's MCP settings. If you need a fixed URL, upgrade to ngrok's paid plan for a reserved domain.
+
+---
+
+## MCP tools
+
+The MCP server groups its 100 actions into 8 tools, so the AI loads a short tool list instead of a hundred schemas. Call a tool with `{ action, params, fileKey? }`; `action: "help"` returns the full parameter documentation.
+
+| Tool | What it covers |
+|------|----------------|
+| `figma_session` | Connection, pages (create / delete / switch), selection, viewport, save a named version |
+| `figma_inspect` | Node trees, find by type / name / text, CSS, annotations and categories, plugin data, fonts |
+| `figma_edit` | Create, change, group, boolean-combine, flatten, outline strokes, delete; text; images; annotations |
+| `figma_capture` | Screenshots (node, selection, link, page, viewport), export as PNG / JPG / SVG / PDF / SVG text / REST JSON |
+| `figma_styles` | Paint, text, effect and grid styles: read, create, apply, edit, bind variables, delete |
+| `figma_variables` | Collections, variables, modes, scopes, code syntax, bindings, library imports |
+| `figma_components` | Search and inspect components; properties; swap, detach, reset and set instance properties; variants |
+| `figma_execute` | Run any Plugin API code. Reaches everything not wrapped above (for example motion and custom animation styles) |
+
+Prefer one tool per action (the v1 layout)? Start the server with `FIGLINK_MCP_TOOLS=granular`. Every v1 tool name (`figma_ping`, `figma_create_node`, …) is kept, and the 24 new actions appear as `figma_find_nodes`, `figma_get_css`, and so on.
+
+### Figma Plugin API coverage
+
+Figlink wraps the parts of the Plugin API that are worth a typed command and leaves the rest to `figma_execute`. New effect types (noise, texture, glass, progressive blur), shader paints and any other native paint or effect object pass straight through `create_node`, `set_node_raw`, `create_style` and `set_property`, with no allow-list in the way.
+
+| Area | Typed actions |
+|------|---------------|
+| Nodes | create (frame, component, rectangle, ellipse, line, text, vector, section, star, polygon), tree create with rollback, clone, move, resize, group / ungroup, boolean ops, flatten, outline stroke, create component from node |
+| Query | `find_nodes` (indexed type search, name, text), `get_css`, plugin data, annotations and categories, fonts |
+| Components | properties, instance properties, swap, detach, reset overrides, variant analysis |
+| Styles | create and apply paint / text / effect / grid styles |
+| Variables | CRUD, modes, scopes, code syntax, description, publishing visibility, binding on fills, strokes and effects |
+| Export | PNG, JPG, SVG, PDF, `SVG_STRING`, `JSON_REST_V1` |
+| File | pages, selection, viewport, version history |
+
+### Server settings
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `FIGLINK_MCP_TOKEN` | none | Require this token on every request (needed for tunnels) |
+| `FIGLINK_MCP_TOOLS` | `grouped` | `granular` for one tool per action |
+| `FIGLINK_MCP_PORT` / `PORT` | `39399` | HTTP port |
+| `FIGLINK_MCP_HOST` | `127.0.0.1` | Interface to listen on |
+| `FIGLINK_MCP_ALLOWED_ORIGINS` | none | Extra browser origins allowed without a token |
+| `FIGLINK_MCP_ALLOWED_HOSTS` | none | Extra Host names allowed without a token |
+| `FIGLINK_MCP_MAX_RESULT_CHARS` | `400000` | Longest text result before it is truncated with a hint |
+| `FIGLINK_URL` | `ws://localhost:9001` | Where the link server is |
+| `FIGLINK_PORT` | `9001` | Link server port |
+| `FIGLINK_ALLOWED_ORIGINS` | none | Extra WebSocket origins the link server accepts |
 
 ---
 
@@ -331,7 +375,10 @@ If the AI generates any temporary files, they go into the `temp/` folder. To cle
 | `figlink-codebase/figma-plugin/` | The Figma plugin (`code.js`, `manifest.json`) |
 | `figlink-codebase/link-server/` | WebSocket relay server (`ws://localhost:9001`) |
 | `figlink-codebase/prompts/` | System prompt and prompt library |
-| `figma-mcp/` | MCP server — exposes Figlink as 76 typed tools |
+| `figma-mcp/` | MCP server — exposes Figlink as 8 tools / 100 typed actions |
+| `figma-mcp/ops/` | The operation registry: one file per tool, each action's description and parameters |
+| `figma-mcp/tools.js` | Builds the grouped (default) or granular tool list from the registry |
+| `tests/` | Automated tests: `npm test` from this folder |
 | `figma-mcp/bridge.js` | WebSocket bridge between MCP and the link server |
 | `figma-mcp/server.js` | MCP HTTP server (`http://localhost:39399`) |
 

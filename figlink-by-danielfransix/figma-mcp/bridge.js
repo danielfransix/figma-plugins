@@ -24,14 +24,14 @@ class FiglinkBridge {
       return;
     }
 
-    this.ws = new WebSocket(this.url);
+    const ws = this.ws = new WebSocket(this.url);
 
-    this.ws.on('open', () => {
+    ws.on('open', () => {
       this.connected = true;
       console.log('[figlink-bridge] Connected to Figlink server');
     });
 
-    this.ws.on('message', (raw) => {
+    ws.on('message', (raw) => {
       let msg;
       try {
         msg = JSON.parse(raw.toString());
@@ -55,7 +55,8 @@ class FiglinkBridge {
       }
     });
 
-    this.ws.on('close', () => {
+    ws.on('close', () => {
+      if (this.ws !== ws) return; // replaced by a newer socket, or disconnect() was called
       this.connected = false;
       console.log('[figlink-bridge] Disconnected from Figlink server');
 
@@ -71,7 +72,7 @@ class FiglinkBridge {
       }, RECONNECT_DELAY_MS);
     });
 
-    this.ws.on('error', (err) => {
+    ws.on('error', (err) => {
       console.error('[figlink-bridge] WebSocket error:', err.message);
     });
   }

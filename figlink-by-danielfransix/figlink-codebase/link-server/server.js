@@ -1,4 +1,5 @@
 const WebSocket = require('ws');
+const http = require('http');
 const fs = require('fs');
 const path = require('path');
 
@@ -9,27 +10,96 @@ process.on('unhandledRejection', (err) => {
   console.error('UNHANDLED REJECTION:', err);
 });
 
-const PORT = 9001;
-const wss = new WebSocket.Server({ port: PORT });
+const PORT = parseInt(process.env.FIGLINK_PORT || '9001', 10);
+
+// Figlink drives a live design file, so the relay only listens on loopback and
+// only accepts browser pages it recognises (see classifyOrigin).
+const LOOPBACK_HOSTS = ['127.0.0.1', '::1'];
+const EXTRA_ORIGINS = (process.env.FIGLINK_ALLOWED_ORIGINS || '')
+  .split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
 
 const plugins = new Map(); // fileKey → { ws, name }
-const pending = new Map(); // id → { sender: ws, fileKey, createdAt }
+const pending = new Map(); // id → { sender: ws, target: ws, createdAt }
 
-// Purge pending entries that have been waiting longer than 600s (e.g. hung plugin)
-const PENDING_TTL_MS = 30 * 60 * 1000;
+// Pending entries older than this are answered with a timeout error (e.g. hung plugin).
+// Longer than the slowest client timeout (bulk operations wait up to 40 minutes), so a live request is never reaped.
+const PENDING_TTL_MS = parseInt(process.env.FIGLINK_PENDING_TTL_MS || String(45 * 60 * 1000), 10);
 setInterval(() => {
   const now = Date.now();
   for (const [id, entry] of pending) {
     if (now - entry.createdAt > PENDING_TTL_MS) {
-      if (entry.sender.readyState === WebSocket.OPEN) {
-        entry.sender.send(JSON.stringify({ id, error: 'Request timed out — plugin did not respond in time.' }));
-      }
+      send(entry.sender, { id, error: 'Request timed out — plugin did not respond in time.' });
       pending.delete(id);
     }
   }
-}, 10000);
+}, 10000).unref();
 
 const SYSTEM_PROMPT_PATH = path.join(__dirname, '..', 'prompts', 'system.md');
+
+function send(ws, payload) {
+  if (ws.readyState === WebSocket.OPEN) ws.send(typeof payload === 'string' ? payload : JSON.stringify(payload));
+}
+
+// ─── Origin policy ────────────────────────────────────────────────────────────
+// Browsers always send an Origin header on WebSocket handshakes, so this stops any
+// website from driving Figma through localhost.
+//   trusted      Node clients (no Origin), Figma itself, loopback pages, FIGLINK_ALLOWED_ORIGINS
+//   plugin-only  opaque origin ("null"), which is what a sandboxed plugin iframe may send.
+//                May register as a plugin but may not issue commands.
+//   rejected     everything else
+function classifyOrigin(origin) {
+  if (!origin) return 'trusted';
+  const value = origin.toLowerCase();
+  if (value === 'null') return 'plugin-only';
+  if (EXTRA_ORIGINS.includes(value)) return 'trusted';
+  try {
+    const host = new URL(value).hostname.replace(/^\[|\]$/g, '');
+    if (host === 'localhost' || host === '127.0.0.1' || host === '::1') return 'trusted';
+    if (host === 'figma.com' || host.endsWith('.figma.com')) return 'trusted';
+    if (EXTRA_ORIGINS.includes(host)) return 'trusted';
+  } catch (_) { /* fall through */ }
+  return 'rejected';
+}
+
+// ─── Registry helpers ─────────────────────────────────────────────────────────
+
+function unregisterPlugin(ws) {
+  const entry = plugins.get(ws._fileKey);
+  if (entry && entry.ws === ws) {
+    plugins.delete(ws._fileKey);
+    console.log(`[Figlink] Plugin disconnected: ${entry.name}`);
+  }
+}
+
+function registerPlugin(ws, msg) {
+  const fileKey = msg.fileKey || `unnamed-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const fileName = msg.fileName || 'Unknown File';
+  // The plugin UI may announce itself before the file identity is known and again
+  // afterwards. Keep only the latest identity for this socket.
+  if (ws._fileKey && ws._fileKey !== fileKey) unregisterPlugin(ws);
+  plugins.set(fileKey, { ws, name: fileName }); // a reconnect replaces the old socket
+  ws._role = 'plugin';
+  ws._fileKey = fileKey;
+  console.log(`[Figlink] Plugin registered: ${fileName} (${fileKey})`);
+  send(ws, { type: 'registered', role: 'plugin', fileKey, fileName });
+}
+
+function resolveTarget(msg) {
+  if (msg.fileKey) {
+    const entry = plugins.get(msg.fileKey);
+    return entry
+      ? { entry }
+      : { error: `File "${msg.fileKey}" not connected. Use list_connected_files to see what is open.` };
+  }
+  if (plugins.size === 1) return { entry: [...plugins.values()][0] };
+  if (plugins.size === 0) return { error: 'No Figma plugin connected. Open the Figlink plugin in Figma first.' };
+  const names = [...plugins.values()].map((p) => p.name).join(', ');
+  return { error: `Multiple files connected (${names}). Specify --file <fileKey>.` };
+}
+
+// ─── Connections ──────────────────────────────────────────────────────────────
+
+const wss = new WebSocket.Server({ noServer: true });
 
 wss.on('connection', (ws) => {
   ws._promptSent = false;
@@ -43,33 +113,27 @@ wss.on('connection', (ws) => {
 
     // ── Plugin registration ───────────────────────────────────────────────────
     if (msg.type === 'register' && msg.role === 'plugin') {
-      const fileKey  = msg.fileKey  || `unnamed-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      const fileName = msg.fileName || 'Unknown File';
-      plugins.set(fileKey, { ws, name: fileName });
-      ws._fileKey = fileKey;
-      console.log(`[Figlink] Plugin registered: ${fileName} (${fileKey})`);
-      ws.send(JSON.stringify({ type: 'registered', role: 'plugin', fileKey, fileName }));
+      registerPlugin(ws, msg);
       return;
     }
 
-    // ── Plugin sending a result back → route to original client ──────────────
-    if (ws._fileKey) {
+    // ── Plugin sending a result back → route to the client that asked ─────────
+    if (ws._role === 'plugin') {
       const entry = pending.get(msg.id);
-      if (entry) {
+      // Only the socket that received the command may answer it.
+      if (entry && entry.target === ws) {
         pending.delete(msg.id); // Always clean up, even if the sender has since closed
-        if (entry.sender.readyState === WebSocket.OPEN) {
-          entry.sender.send(raw.toString());
-        }
+        send(entry.sender, raw.toString());
       }
       return;
     }
 
-    // ── CLI client: inject system prompt on first command ─────────────────────
-    if (!ws._promptSent) {
+    // ── Client: inject system prompt on first command ─────────────────────────
+    if (!ws._promptSent && ws._policy === 'trusted') {
       ws._promptSent = true;
       try {
         const content = fs.readFileSync(SYSTEM_PROMPT_PATH, 'utf8');
-        ws.send(JSON.stringify({ type: 'active_prompt', id: 'system', content }));
+        send(ws, { type: 'active_prompt', id: 'system', content });
       } catch (_) {
         // system.md not found — skip injection silently
       }
@@ -77,59 +141,60 @@ wss.on('connection', (ws) => {
 
     // ── Client sending a command ──────────────────────────────────────────────
     if (msg.id == null) {
-      ws.send(JSON.stringify({ error: 'Missing id field' }));
+      send(ws, { error: 'Missing id field' });
+      return;
+    }
+    if (ws._policy !== 'trusted') {
+      send(ws, { id: msg.id, error: 'This connection may only register a Figlink plugin; commands are not allowed from this origin.' });
+      return;
+    }
+    if (typeof msg.command !== 'string' || !msg.command) {
+      send(ws, { id: msg.id, error: 'Missing command field' });
       return;
     }
 
     // list_connected_files is answered directly by the server
     if (msg.command === 'list_connected_files') {
       const files = [...plugins.entries()].map(([fileKey, { name }]) => ({ fileKey, name }));
-      ws.send(JSON.stringify({ id: msg.id, result: files }));
+      send(ws, { id: msg.id, result: files });
       return;
     }
 
-    // Resolve target plugin
-    let targetEntry;
-    if (msg.fileKey) {
-      targetEntry = plugins.get(msg.fileKey);
-      if (!targetEntry) {
-        ws.send(JSON.stringify({ id: msg.id, error: `File "${msg.fileKey}" not connected. Use list_connected_files to see what is open.` }));
-        return;
-      }
-    } else if (plugins.size === 1) {
-      targetEntry = [...plugins.values()][0];
-    } else if (plugins.size === 0) {
-      ws.send(JSON.stringify({ id: msg.id, error: 'No Figma plugin connected. Open the Figlink plugin in Figma first.' }));
-      return;
-    } else {
-      const names = [...plugins.values()].map(p => p.name).join(', ');
-      ws.send(JSON.stringify({ id: msg.id, error: `Multiple files connected (${names}). Specify --file <fileKey>.` }));
+    const { entry: target, error } = resolveTarget(msg);
+    if (error) {
+      send(ws, { id: msg.id, error });
       return;
     }
-
-    if (targetEntry.ws.readyState !== WebSocket.OPEN) {
-      ws.send(JSON.stringify({ id: msg.id, error: 'Figma plugin not connected. Open the Figlink plugin in Figma first.' }));
+    if (target.ws.readyState !== WebSocket.OPEN) {
+      send(ws, { id: msg.id, error: 'Figma plugin not connected. Open the Figlink plugin in Figma first.' });
+      return;
+    }
+    if (pending.has(msg.id)) {
+      send(ws, { id: msg.id, error: `Request id "${msg.id}" is already in flight.` });
       return;
     }
 
     // Strip fileKey before forwarding to plugin — it doesn't need it
     const { fileKey: _fk, ...forwardMsg } = msg;
-    const resolvedFileKey = msg.fileKey || [...plugins.keys()][0];
-    pending.set(msg.id, { sender: ws, fileKey: resolvedFileKey, createdAt: Date.now() });
-    targetEntry.ws.send(JSON.stringify(forwardMsg));
+    pending.set(msg.id, { sender: ws, target: target.ws, createdAt: Date.now() });
+    target.ws.send(JSON.stringify(forwardMsg));
   });
 
   ws.on('close', () => {
-    if (!ws._fileKey) return;
-    const entry = plugins.get(ws._fileKey);
-    const fileName = entry ? entry.name : ws._fileKey;
-    plugins.delete(ws._fileKey);
-    console.log(`[Figlink] Plugin disconnected: ${fileName}`);
+    // Requests this client was still waiting for can no longer be delivered.
+    for (const [id, entry] of pending) {
+      if (entry.sender === ws) pending.delete(id);
+    }
+    if (ws._role !== 'plugin') return;
 
-    // Notify only the pending requests that went to this file
-    for (const [id, { sender, fileKey }] of pending) {
-      if (fileKey === ws._fileKey && sender.readyState === WebSocket.OPEN) {
-        sender.send(JSON.stringify({ id, error: `Figma plugin disconnected: ${fileName}` }));
+    const entry = plugins.get(ws._fileKey);
+    const fileName = entry && entry.ws === ws ? entry.name : ws._fileKey;
+    unregisterPlugin(ws);
+
+    // Fail the requests that were sent to this socket.
+    for (const [id, p] of pending) {
+      if (p.target === ws) {
+        send(p.sender, { id, error: `Figma plugin disconnected: ${fileName}` });
         pending.delete(id);
       }
     }
@@ -138,17 +203,52 @@ wss.on('connection', (ws) => {
   ws.on('error', (err) => console.error('[Figlink] WebSocket error:', err.message));
 });
 
-wss.on('listening', () => {
-  console.log(`[Figlink] Listening on ws://localhost:${PORT}`);
-  if (process.send) process.send({ type: 'ready' });
-});
+// ─── Listeners (loopback only) ────────────────────────────────────────────────
 
-wss.on('error', (err) => {
-  if (err.code === 'EADDRINUSE') {
-    console.error(`[Figlink] Port ${PORT} already in use.`);
+function onUpgrade(req, socket, head) {
+  const origin = req.headers.origin;
+  const policy = classifyOrigin(origin);
+  if (policy === 'rejected') {
+    console.warn(`[Figlink] Rejected connection from origin "${origin}". Set FIGLINK_ALLOWED_ORIGINS to allow it.`);
+    socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+    return;
+  }
+  wss.handleUpgrade(req, socket, head, (ws) => {
+    ws._policy = policy;
+    wss.emit('connection', ws, req);
+  });
+}
+
+function listen(host, { required }) {
+  return new Promise((resolve) => {
+    const server = http.createServer((_req, res) => {
+      res.writeHead(426, { 'Content-Type': 'text/plain' });
+      res.end('Figlink link server: WebSocket connections only.');
+    });
+    server.on('upgrade', onUpgrade);
+    server.on('error', (err) => {
+      if (err.code === 'EADDRINUSE' && required) {
+        console.error(`[Figlink] Port ${PORT} already in use.`);
+        process.exit(1);
+      }
+      resolve(false); // optional stack (e.g. IPv6 disabled) — carry on without it
+    });
+    server.listen(PORT, host, () => resolve(true));
+  });
+}
+
+(async () => {
+  const [v4, v6] = await Promise.all([
+    listen(LOOPBACK_HOSTS[0], { required: true }),
+    listen(LOOPBACK_HOSTS[1], { required: false }),
+  ]);
+  if (!v4 && !v6) {
+    console.error('[Figlink] Could not listen on a loopback address.');
     process.exit(1);
   }
-});
+  console.log(`[Figlink] Listening on ws://localhost:${PORT} (loopback only)`);
+  if (process.send) process.send({ type: 'ready' });
+})();
 
 // IPC from start.js
 process.on('message', (msg) => {

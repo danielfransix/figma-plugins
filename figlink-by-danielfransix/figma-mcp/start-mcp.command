@@ -28,7 +28,13 @@ if [ ! -d "node_modules" ]; then
     echo ""
 fi
 
-# ── 3. Start MCP server ─────────────────────────────────────────
+# ── 3. Access token (required once the server is exposed through a tunnel) ──
+if [ -z "$FIGLINK_MCP_TOKEN" ]; then
+    FIGLINK_MCP_TOKEN="$(node -e "console.log(require('crypto').randomBytes(24).toString('hex'))")"
+fi
+export FIGLINK_MCP_TOKEN
+
+# ── 4. Start MCP server ─────────────────────────────────────────
 echo ""
 echo "  Starting MCP server on http://localhost:39399"
 echo ""
@@ -37,10 +43,12 @@ echo ""
 echo "  NEXT: Expose to the web with ngrok."
 echo ""
 echo "  Run from any terminal:"
-echo "    ngrok http 39399"
+echo "    ngrok http 127.0.0.1:39399"
 echo ""
-echo "  Copy the Forwarding URL (e.g. https://xxxx.ngrok-free.app)"
-echo "  and paste it into your web AI's MCP endpoint field."
+echo "  Copy the Forwarding URL (e.g. https://xxxx.ngrok-free.app), add"
+echo "      /?token=$FIGLINK_MCP_TOKEN"
+echo "  to the end, and paste the result into your web AI's MCP endpoint field."
+echo "  Anyone with that token can control your open Figma file. Keep it private."
 echo ""
 echo "  ------------------------------------------------------------"
 echo ""
