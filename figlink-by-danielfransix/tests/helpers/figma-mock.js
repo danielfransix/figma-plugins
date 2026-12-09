@@ -10,7 +10,7 @@ const vm = require('vm');
 
 const PLUGIN_PATH = path.join(__dirname, '..', '..', 'figlink-codebase', 'figma-plugin', 'code.js');
 
-function createFigmaMock() {
+function createFigmaMock({ editorType = 'figma', fileKey = 'FILEKEY' } = {}) {
   let nextId = 1;
   const nodes = new Map();
   const loadedFonts = new Set();
@@ -88,15 +88,19 @@ function createFigmaMock() {
     getRangeAllFontNames() { return this.fontRanges || [this._font]; }
   }
 
+  const events = {};
   const figma = {
     mixed,
     root: null,
     currentPage: null,
-    fileKey: 'FILEKEY',
+    editorType,
+    fileKey,
     viewport: { center: { x: 0, y: 0 }, zoom: 1, bounds: { x: 0, y: 0, width: 1000, height: 800 } },
     ui: { postMessage: (m) => posted.push(m), onmessage: null, resize() {} },
     showUI() {},
     closePlugin() {},
+    on(type, fn) { (events[type] = events[type] || []).push(fn); },
+    emit(type, ev) { for (const fn of events[type] || []) fn(ev); },
     getNodeById: (id) => nodes.get(id) || null,
     getNodeByIdAsync: async (id) => nodes.get(id) || null,
     loadFontAsync: async (f) => { loadedFonts.add(fontKey(f)); },
@@ -165,6 +169,15 @@ function createFigmaMock() {
     },
   };
 
+  // FigJam has board objects and none of Design's component and style factories.
+  if (editorType === 'figjam') {
+    for (const name of ['createComponent', 'createPaintStyle']) delete figma[name];
+    const withText = (type, props) => { const n = new MockNode(type, props); n.text = new MockText(); return n; };
+    figma.createSticky = () => withText('STICKY', { width: 240, height: 240, authorName: 'Tester', fills: [] });
+    figma.createShapeWithText = () => withText('SHAPE_WITH_TEXT', { shapeType: 'SQUARE', fills: [] });
+    figma.createConnector = () => withText('CONNECTOR', { connectorLineType: 'ELBOWED' });
+  }
+
   figma.root = new MockNode('DOCUMENT', { name: 'Test file' });
   figma.currentPage = new MockNode('PAGE', { name: 'Page 1' });
   figma.root.appendChild(figma.currentPage);
@@ -173,8 +186,9 @@ function createFigmaMock() {
 }
 
 // Loads code.js into a fresh VM context and returns helpers.
-function loadPlugin(extraGlobals = {}) {
-  const env = createFigmaMock();
+function loadPlugin(extraGlobals = {}, mockOptions = {}, beforeLoad) {
+  const env = createFigmaMock(mockOptions);
+  if (beforeLoad) beforeLoad(env);
   const sandbox = {
     figma: env.figma,
     __html__: '<html></html>',

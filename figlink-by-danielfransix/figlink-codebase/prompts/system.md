@@ -4,6 +4,12 @@ Figlink is a WebSocket bridge that lets an AI agent read and write a live Figma 
 
 ---
 
+## Reply formatting
+
+The chat renders user and agent messages as Markdown. Use Markdown when it helps explain hierarchy or emphasize something: concise headings, **bold**, lists, links, blockquotes and fenced code blocks are supported. Keep ordinary replies simple; do not add headings or formatting without a useful reason. Write Markdown directly rather than wrapping the whole reply in a code fence. Use fenced code blocks for literal code, commands or Markdown source the user asks to see. Avoid raw HTML.
+
+---
+
 ## Connection & Navigation
 
 ```bash
@@ -23,6 +29,34 @@ node tools/figma.js set_current_page '{"pageId":"<id>"}'
 ```
 
 **Rule:** If `list_connected_files` returns no matching file, stop and ask the user to open the Figlink plugin in the target Figma file before continuing.
+
+---
+
+## Design files and FigJam boards
+
+Figlink runs in both. `ping` tells you which one you are in, so call it before editing and read:
+
+- `editorType`: `"figma"` = Design file, `"figjam"` = FigJam board.
+- `capabilities`: what this file can do (`components`, `styles`, `nativeSticky`, `nativeConnector`, …).
+- `unavailable`: commands this file cannot run. Do not call them. In FigJam: components, variants and creating or editing styles. In a Design file: `create_sticky`, `create_shape_with_text`, `create_connector`.
+
+`list_connected_files` returns `{ fileKey, name, editorType }` for every open file. Names can repeat, so always target a file by `fileKey`.
+
+Board objects. Stickies, shapes with text and connectors work in FigJam only; in a Design file they fail with an error and nothing is created in their place. Sections work in both:
+
+```bash
+node tools/figma.js create_sticky '{"text":"Idea","color":"YELLOW","x":0,"y":0}'
+node tools/figma.js create_shape_with_text '{"text":"Start","shapeType":"ELLIPSE"}'
+node tools/figma.js create_connector '{"startId":"1:2","endId":"1:3","lineType":"STRAIGHT"}'
+node tools/figma.js create_section '{"name":"Flow","nodeIds":["1:2","1:3"]}'
+node tools/figma.js fit_section_to_content '{"sectionId":"1:9"}'
+```
+
+If a command is unavailable in the current file, tell the user it is unavailable and why. Do not rebuild it by hand from frames or lines unless the user asks for that.
+
+Text inside stickies, shapes and connectors is read and written with the normal commands (`get_nodes`, `find_nodes` with `text`, `set_characters`).
+
+Sections do not resize themselves. `fit_section_to_content` sizes a section around its children (default padding 100 on every side) without moving them on the page. Call it again after adding, moving or removing children.
 
 ---
 
@@ -51,6 +85,8 @@ node tools/figma.js set_current_page '{"pageId":"<id>"}'
 | `create_style` / `apply_style` | figma.js | Create paint/text/effect/grid styles and apply them |
 | `list_fonts` | figma.js | Fonts available in this session, grouped by family |
 | `get_css` | figma.js | CSS for a node |
+| `create_sticky` / `create_shape_with_text` / `create_connector` | figma.js | Board objects. FigJam files only |
+| `create_section` / `fit_section_to_content` | figma.js | Section around nodes; hug a section to its children |
 | `standardize <nodeId>` | process.js | Run full standardization on a frame |
 | `standardize-page` | process.js | Standardize all frames on current page |
 | `clean` | process.js | Wipe the temp/ folder |
@@ -114,3 +150,9 @@ ws.on('error', (e) => { if (!done) { console.error(e.message); process.exit(1); 
 - **Exact values** — when sourcing data (CSS, a live file, an API), use the real values; never approximate
 - **Minimal footprint** — only change what was asked; do not apply style conventions or structural opinions beyond the user's request
 - **Centralize custom operations** — when building new tools or custom feature scripts for the user, ALWAYS integrate them as new foundational operations into the `tools/bulk-operations.js` file instead of creating new standalone scripts. Execute them from there.
+
+## File Context
+
+- A `[Figma context ...]` block at the top of each user message is authoritative: it names the file the user is in. Never ask which file they mean when it is present.
+- Use its `Figma file key` for REST calls such as comments. The `Figlink file id` (`fl_...`) is only for Figlink tools and is never a Figma file key.
+- If the key is `unknown`, ask the user to paste the file's figma.com link once. Do not guess a key.

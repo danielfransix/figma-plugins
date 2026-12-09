@@ -1,0 +1,36 @@
+{
+  "name": "@figma-plugins/design-system",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Shared Figma plugin foundations and Atomic Design workshop",
+  "exports": {
+    "./tokens.css": "./tokens.css",
+    "./figlink.css": "./figlink.css",
+    "./components": "./src/components.js"
+  },
+  "scripts": {
+    "storybook": "storybook dev -p 6006",
+    "build-storybook": "storybook build",
+    "sync-icons": "node scripts/sync-icons.mjs",
+    "prestorybook": "node scripts/build-chat-preview.mjs",
+    "prebuild-storybook": "node scripts/build-chat-preview.mjs"
+  },
+  "dependencies": {
+    "@phosphor-icons/core": "2.1.1",
+    "@rogieking/figui3": "13.0.0"
+  },
+  "devDependencies": {
+    "@storybook/addon-a11y": "11.0.3",
+    "@storybook/addon-docs": "11.0.3",
+    "@storybook/html-vite": "11.0.3",
+    "@tailwindcss/cli": "^4.3.5",
+    "esbuild": "^0.28.2",
+    "storybook": "11.0.3",
+    "tailwindcss": "^4.3.5",
+    "vite": "^7.3.1"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

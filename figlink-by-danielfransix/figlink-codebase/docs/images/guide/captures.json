@@ -1,0 +1,24 @@
+{
+  "source": "figma-plugin/ui.html",
+  "data": "Synthetic example bridge and host responses; no live Figma or provider connection.",
+  "capture": "Headless Playwright; complete plugin viewport; guide-only translucent highlight overlays.",
+  "screenshots": [
+    "pairing",
+    "external-selection",
+    "status",
+    "activity-log",
+    "workspace",
+    "sessions",
+    "context-mode",
+    "chat-empty",
+    "chat",
+    "model-menu",
+    "settings",
+    "comments",
+    "attachments",
+    "queue",
+    "queue-menu",
+    "tool-activity",
+    "permission-request"
+  ]
+}

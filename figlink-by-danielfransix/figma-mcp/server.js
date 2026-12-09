@@ -120,6 +120,13 @@ function createMcpServer() {
     name: 'figlink-mcp',
     version: pkg.version,
     description: 'Control Figma via Figlink: read and write your design files in real time.',
+  }, {
+    instructions: [
+      'Figlink works in Figma Design files and FigJam boards. Before editing, call figma_session ping (or list_connected_files) and read editorType: "figma" is Design, "figjam" is FigJam.',
+      'ping also returns capabilities and unavailable (commands this file cannot run). Components, variants and local styles exist only in Design files.',
+      'figma_board: stickies, shapes with text and connectors work in FigJam files only and fail with an error in Design files (nothing is imitated); sections work in both. Check unavailable in ping before calling.',
+      'Several files can be connected at once, and file names can repeat. Always pass fileKey from list_connected_files, never a name.',
+    ].join(' '),
   });
   registerTools(server, send);
   return server;

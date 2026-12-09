@@ -11,3 +11,11 @@ figlink-codebase/temp/*.json
 figlink-codebase/temp/*.txt
 figlink-codebase/uv*.exe
 figlink-codebase/tools/test.bat
+
+# Local secrets
+figlink-codebase/.env
+
+# Private instructions and generated data stay local, including SQLite sidecars
+# and backups beneath .figlink-local/. These patterns also work in a standalone copy.
+AGENTS.local.md
+.figlink-local/

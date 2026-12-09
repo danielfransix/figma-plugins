@@ -9,14 +9,13 @@ echo     Figlink MCP -- Expose Figma to Web AI Models
 echo   ============================================================
 echo.
 
-:: Check Node.js is installed
+:: Validate Node.js and npm before opening servers or tunnels.
 where node >nul 2>&1
-if %errorlevel% neq 0 (
-    echo   Node.js is not installed.
-    echo   Download from https://nodejs.org/en/download then try again.
-    pause
-    exit /b 1
-)
+if errorlevel 1 goto missing_node
+call node -e "const [major, minor] = process.versions.node.split('.').map(Number); process.exit(major > 22 || major === 22 && minor >= 13 ? 0 : 1)" >nul 2>&1
+if errorlevel 1 goto old_node
+call npm --version >nul 2>&1
+if errorlevel 1 goto missing_npm
 
 :: -- 1. Start Figlink link-server (ws://localhost:9001) ----------
 set "FIGLINK_DIR=%~dp0..\figlink-codebase"
@@ -80,3 +79,24 @@ echo   ------------------------------------------------------------
 echo.
 
 start "Figlink MCP" /D "%~dp0" cmd /c "node server.js && pause"
+exit /b 0
+
+:missing_node
+echo   Node.js was not found in this terminal.
+goto node_help
+
+:old_node
+echo   Node.js could not run or is older than 22.13.
+goto node_help
+
+:missing_npm
+echo   npm could not run. The Node.js installation may be incomplete.
+
+:node_help
+echo   Install a supported Node.js LTS release ^(minimum 22.13^) from:
+echo   https://nodejs.org/en/download
+echo.
+echo   Close and reopen your terminal after installation, then rerun this file.
+echo.
+pause
+exit /b 1

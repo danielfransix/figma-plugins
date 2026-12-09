@@ -1,0 +1,112 @@
+@import url("https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap");
+
+/* Runtime aliases always resolve Figma's injected variables first. Preview
+   fallbacks do not redefine --figma-color-* and cannot mask the live host. */
+:root, [data-ds-scope] {
+  color-scheme: light;
+  --ds-fallback-bg: #fff;
+  --ds-fallback-secondary: #f5f5f5;
+  --ds-fallback-hover: #eee;
+  --ds-fallback-text: #1e1e1e;
+  --ds-fallback-text-secondary: #626262;
+  --ds-fallback-text-tertiary: #737373;
+  --ds-fallback-border: #e6e6e6;
+  --ds-fallback-border-strong: #b3b3b3;
+  --ds-fallback-danger: #bd2915;
+  --ds-fallback-success: #008043;
+  --ds-fallback-warning: #8a5700;
+  --ds-fallback-brand: #0d99ff;
+  --ds-fallback-brand-hover: #007be5;
+  --ds-bg: var(--figma-color-bg, var(--ds-fallback-bg));
+  --ds-bg-secondary: var(--figma-color-bg-secondary, var(--ds-fallback-secondary));
+  --ds-bg-hover: var(--figma-color-bg-hover, var(--ds-fallback-hover));
+  --ds-text: var(--figma-color-text, var(--ds-fallback-text));
+  --ds-text-secondary: var(--figma-color-text-secondary, var(--ds-fallback-text-secondary));
+  --ds-text-tertiary: var(--figma-color-text-tertiary, var(--ds-fallback-text-tertiary));
+  --ds-border: var(--figma-color-border, var(--ds-fallback-border));
+  --ds-border-strong: var(--figma-color-border-strong, var(--ds-fallback-border-strong));
+  /* Routine interaction stays monochrome. These compatibility action aliases
+     deliberately do not consume Figma's blue/purple brand and selected hues. */
+  --ds-brand: color-mix(in srgb, var(--ds-text) 16%, var(--ds-bg-secondary));
+  --ds-brand-hover: color-mix(in srgb, var(--ds-text) 22%, var(--ds-bg-secondary));
+  --ds-brand-pressed: color-mix(in srgb, var(--ds-text) 28%, var(--ds-bg-secondary));
+  --ds-onbrand: var(--ds-text);
+  --ds-danger: var(--figma-color-text-danger, var(--ds-fallback-danger));
+  --ds-danger-hover: var(--figma-color-text-danger-hover, color-mix(in srgb, var(--ds-danger) 80%, var(--ds-text)));
+  --ds-success: var(--figma-color-text-success, var(--ds-fallback-success));
+  --ds-warning: var(--figma-color-text-warning, var(--ds-fallback-warning));
+  --ds-focus: var(--ds-border-strong);
+  /* Controls are defined by surfaces, not perimeter strokes. Borders are for
+     subtle section dividers; focus/selection use a paired surface and text. */
+  --ds-bg-selected: color-mix(in srgb, var(--ds-text) 10%, var(--ds-bg-secondary));
+  --ds-text-selected: var(--ds-text);
+  --ds-control-bg: var(--ds-bg-secondary);
+  --ds-control-hover: color-mix(in srgb, var(--ds-text) 8%, var(--ds-control-bg));
+  --ds-choice-bg: color-mix(in srgb, var(--ds-text) 14%, var(--ds-control-bg));
+  --ds-choice-hover: color-mix(in srgb, var(--ds-text) 8%, var(--ds-choice-bg));
+  --ds-switch-thumb: var(--ds-text);
+  --ds-control-selected: var(--ds-bg-selected);
+  --ds-control-danger: var(--figma-color-bg-danger-tertiary, color-mix(in srgb, var(--ds-danger) 12%, var(--ds-bg-secondary)));
+  --ds-control-danger-hover: color-mix(in srgb, var(--ds-danger) 8%, var(--ds-control-danger));
+  --ds-selected-hover: color-mix(in srgb, var(--ds-text) 8%, var(--ds-bg-selected));
+  --ds-container-bg: var(--ds-bg-secondary);
+  --ds-overlay-bg: var(--ds-bg);
+  --ds-overlay-border: color-mix(in srgb, var(--ds-text) 10%, var(--ds-overlay-bg));
+  --ds-overlay-text: var(--ds-text);
+  --ds-overlay-hover: color-mix(in srgb, var(--ds-text) 8%, var(--ds-overlay-bg));
+  --ds-overlay-selected: var(--ds-bg-selected);
+  --ds-overlay-selected-text: var(--ds-text-selected);
+  --ds-scroll-fade-size: 24px;
+  --ds-font: 'Plus Jakarta Sans', ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --ds-font-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+  --ds-font-size: 11px;
+  --ds-font-title: 12px;
+  --ds-line-height: 16px;
+  --ds-radius: 6px;
+  --ds-radius-small: 4px;
+  --ds-space-1: 4px;
+  --ds-space-2: 8px;
+  --ds-space-3: 12px;
+  --ds-space-4: 16px;
+  --ds-space-5: 20px;
+  --ds-space-6: 24px;
+  --ds-space-8: 32px;
+  /* One factor changes vertical breathing room without changing horizontal
+     rhythm, typography or control geometry. */
+  --ds-vertical-space-scale: 1.25;
+  --ds-vspace-1: calc(var(--ds-space-1) * var(--ds-vertical-space-scale));
+  --ds-vspace-2: calc(var(--ds-space-2) * var(--ds-vertical-space-scale));
+  --ds-vspace-3: calc(var(--ds-space-3) * var(--ds-vertical-space-scale));
+  --ds-vspace-4: calc(var(--ds-space-4) * var(--ds-vertical-space-scale));
+  --ds-vspace-5: calc(var(--ds-space-5) * var(--ds-vertical-space-scale));
+  --ds-vspace-6: calc(var(--ds-space-6) * var(--ds-vertical-space-scale));
+  --ds-vspace-8: calc(var(--ds-space-8) * var(--ds-vertical-space-scale));
+  /* Proximity expresses hierarchy: details < related controls < groups < sections. */
+  --ds-gap-related: var(--ds-space-2);
+  --ds-gap-group: var(--ds-space-4);
+  --ds-gap-section: var(--ds-space-6);
+  --ds-vgap-related: var(--ds-vspace-2);
+  --ds-vgap-group: var(--ds-vspace-4);
+  --ds-vgap-section: var(--ds-vspace-6);
+  --ds-inset: var(--ds-space-4);
+  --ds-inset-block: var(--ds-inset);
+  --ds-control-height: 32px;
+}
+:root[data-ds-theme='figjam'] {
+  --ds-fallback-brand: #9747ff;
+  --ds-fallback-brand-hover: #8638e5;
+}
+:root.figma-dark, :root[data-ds-theme='dark'], :root.dark, [data-ds-scope][data-ds-theme='dark'] {
+  color-scheme: dark;
+  --ds-fallback-bg: #2c2c2c;
+  --ds-fallback-secondary: #383838;
+  --ds-fallback-hover: #444;
+  --ds-fallback-text: #fff;
+  --ds-fallback-text-secondary: #c4c4c4;
+  --ds-fallback-text-tertiary: #a6a6a6;
+  --ds-fallback-border: #444;
+  --ds-fallback-border-strong: #757575;
+  --ds-fallback-danger: #ffafa3;
+  --ds-fallback-success: #79d297;
+  --ds-fallback-warning: #f8d386;
+}

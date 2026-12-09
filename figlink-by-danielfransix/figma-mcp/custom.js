@@ -26,14 +26,30 @@ function splitByKey(keyField, localCommand, keyCommand) {
   };
 }
 
+// Comments go through the REST API. The file key comes from params or, failing that, from the
+// connected plugin when it reports the real Figma key (idSource 'figma').
+const comments = require('../figlink-codebase/lib/figma-comments.js');
+async function commentsKey(params, ctx) {
+  if (params.fileKey) return comments.toFileKey(params.fileKey);
+  const info = await ctx.run('ping', {});
+  if (info && info.idSource === 'figma' && info.fileKey) return info.fileKey;
+  throw new Error('fileKey is required: this file does not expose its Figma key to the plugin. Pass the file key or a figma.com URL.');
+}
+
 module.exports = {
+  list_comments: { handler: async (p, ctx) => comments.listComments(await commentsKey(p, ctx), { asMd: p.asMd }) },
+  add_comment: { handler: async (p, ctx) => comments.addComment(await commentsKey(p, ctx), p) },
+  reply_comment: { handler: async (p, ctx) => comments.addComment(await commentsKey(p, ctx), { message: p.message, parentId: p.commentId }) },
+  delete_comment: { handler: async (p, ctx) => comments.deleteComment(await commentsKey(p, ctx), p.commentId) },
+
   list_connected_files: { command: 'list_connected_files', noFile: true },
 
   parse_link: {
     handler: async (params) => {
       const { fileKey, nodeId, kind } = parseFigmaUrl(params.url);
       if (!fileKey) return { error: 'Not a Figma file URL (expected figma.com/design/<key>/...)' };
-      return { fileKey, nodeId, kind };
+      // Which kind of file the link points at; compare with editorType from ping / list_connected_files.
+      return { fileKey, nodeId, kind, editorType: kind === 'board' ? 'figjam' : kind === 'slides' ? 'slides' : 'figma' };
     },
     local: true,
   },

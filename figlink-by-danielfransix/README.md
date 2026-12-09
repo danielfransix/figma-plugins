@@ -1,269 +1,377 @@
-# Figlink
+# FigLink
 
-*If you find this project useful, please consider giving it a star ⭐ on GitHub!*
+FigLink connects an AI assistant to your open Figma Design file or FigJam board. Chat inside the plugin, or keep using your own terminal, IDE or MCP client. The assistant can inspect layers, work with styles and variables, make changes, and capture the result.
 
-**Let your AI assistant control Figma.** Open a chat, describe what you want done in your design file, and watch it happen — renaming layers, applying styles, binding variables, all of it.
+This is the main setup and user guide. Begin with a disposable file and a request that only reads the design. Check the resulting file after an operation: a request being accepted does not prove that the change completed.
 
-Figlink supports **three ways** to connect your AI to Figma:
+## Contents
 
-| Mode | How the AI talks to Figma | Best for |
-|------|--------------------------|----------|
-| **1. Native IDE** | AI runs commands directly from your IDE's terminal | Cursor, Windsurf, Trae, VS Code with Copilot |
-| **2. MCP — Local IDE** | AI connects to a local MCP server on `localhost:39399` | Any IDE with MCP support (Claude, Cursor, Copilot) |
-| **3. MCP — Web AI** | Same MCP server, exposed to the internet via ngrok | Notion AI, Claude web, ChatGPT, any web-based AI |
+- [Choose how you work](#choose-how-you-work)
+- [First-time setup](#first-time-setup)
+- [Status and connections](#status-and-connections)
+- [Workspace and sessions](#workspace-and-sessions)
+- [Use the chat](#use-the-chat)
+- [Models, reasoning and permissions](#models-reasoning-and-permissions)
+- [Attach context](#attach-context)
+- [Queue and steer messages](#queue-and-steer-messages)
+- [Read tool activity](#read-tool-activity)
+- [Chat settings](#chat-settings)
+- [External assistants and MCP](#external-assistants-and-mcp)
+- [MCP tools](#mcp-tools)
+- [Figma Design, FigJam and multiple files](#figma-design-figjam-and-multiple-files)
+- [Credentials and local data](#credentials-and-local-data)
+- [Back up and update](#back-up-and-update)
+- [Troubleshooting](#troubleshooting)
+- [Developer reference](#developer-reference)
 
-All three modes work with the same plugin and link server. You only install the plugin once. Choose the mode that fits your workflow.
+Screenshots show the complete production plugin interface, rendered headlessly with Playwright using example connection, conversation and selection data. Translucent rectangles highlight the relevant area while keeping nearby controls visible. They do not show a live private Figma connection. Figma's own window frame is outside the plugin and is not included.
 
----
+## Choose how you work
 
-## Before you start — what you need
+| Workflow | Where you chat | Connection |
+| --- | --- | --- |
+| **Built-in chat** | FigLink's Chat tab | Local host running your installed Claude Code or Codex CLI |
+| **External terminal or IDE** | Your own assistant | Shell tools through the local Figma bridge |
+| **Local MCP** | An MCP-compatible client | Local HTTP MCP server |
+| **Web MCP** | A compatible remote MCP client | Authenticated MCP server exposed through a tunnel |
 
-- **Figma Desktop** (the downloadable app, not the browser version)
-- **Node.js** installed on your computer — download it at [nodejs.org](https://nodejs.org) and install it like any app. Choose the LTS version.
-- **An AI assistant** — any of the modes above will work. For modes 2 and 3, your AI needs MCP support.
+These share the same imported Figma plugin. Built-in chat uses the provider login already on your computer; it does not replace the provider's authentication.
 
-**For Web AI (Mode 3):** You'll also need ngrok (free tier is fine). See the [Mode 3 section](#3-mcp--web-ai) below.
+## First-time setup
 
-That's it. You don't need to know how to code.
+### 1. Install what you need
 
----
+- **Figma Desktop.** Development plugins are imported in the desktop app. See [Figma's official plugin quickstart](https://developers.figma.com/docs/plugins/plugin-quickstart-guide/).
+- **Node.js and npm.** Install a supported **LTS** release from the [official Node.js download page](https://nodejs.org/en/download/), version **22.13 or newer**. Choose the installer for your operating system. Close and reopen your terminal after installing. The host uses Node's built-in SQLite; no separate database installation is needed.
+- **For built-in chat:** follow the official [Claude Code terminal quickstart](https://code.claude.com/docs/en/quickstart) or [Codex CLI installation and sign-in guide](https://learn.chatgpt.com/docs/codex/cli), then sign in before using FigLink. FigLink uses your existing CLI authentication and does not install the CLI or run its login commands. Your provider may charge for usage.
 
-## Set up (one time only)
+If a launcher says Node.js or npm is missing, follow its download instructions, reopen the terminal and start it again. Installing Node does not sign you into an AI provider.
 
-### Step 1 — Clone the repository
+### 2. Download the repository
 
-1. Copy the URL of this repository from your browser
-2. Open your AI IDE (Cursor, Windsurf, Trae, etc.) — or a terminal if you're on web AI
-3. Ask your AI to clone the repository to your local computer, or clone it yourself:
-   ```
-   git clone https://github.com/danielfransix/figlink.git
-   ```
-4. The folder will be at a path like `C:\Users\...\figlink` (Windows) or `/Users/.../figlink` (Mac). Remember this path.
+Open [danielfransix/figma-plugins on GitHub](https://github.com/danielfransix/figma-plugins). Choose **Code → Download ZIP**, then extract the ZIP into a folder you intend to keep. Do not run FigLink from inside the compressed ZIP.
 
-### Step 2 — Install dependencies
+If you use Git instead:
 
-The link server and MCP server each need their dependencies installed once.
-
-Open a terminal in the repository folder and run:
-
-```
-cd figlink-codebase\link-server
-npm install
-```
-
-```
-cd ..\..\figma-mcp
-npm install
-```
-
-### Step 3 — Install the plugin into Figma
-
-1. Open Figma Desktop
-2. Click the Figma logo (top left) → **Plugins** → **Development** → **Import plugin from manifest**
-3. A file browser opens — navigate into the `figlink-codebase` folder in this repository, then into the `figma-plugin` subfolder, and select the `manifest.json` file.
-4. Click **Open**
-5. Run the plugin (Figma logo → Plugins → Development → Figlink → Run)
-
-The plugin is now installed. You'll only ever do this once.
-
----
-
-## 1. Native IDE
-
-*Use this if your AI runs inside Cursor, Windsurf, Trae, VS Code, or any IDE with terminal access.*
-
-### Start the system
-
-**Windows:** Double-click `Windows Start Figlink.bat` (in the `figlink-codebase` folder)
-
-**Mac:** Double-click `Mac Start Figlink.command`
-- If a security warning appears, go to **System Settings → Privacy & Security** and click **Open Anyway**, then double-click it again.
-- If it still won't open, run this once in Terminal: `chmod +x "Mac Start Figlink.command"` then double-click it.
-
-**Or from a terminal:** Open a terminal inside the `figlink-codebase` folder and run:
-```
-node start.js
+```sh
+git clone https://github.com/danielfransix/figma-plugins.git
 ```
 
-A terminal window opens and stays open. Leave it running.
+Find this folder inside the extracted or cloned repository:
 
-### Run the plugin in Figma
+```text
+figma-plugins/
+  figlink-by-danielfransix/
+    figlink-codebase/
+      Windows Start Figlink.bat
+      Mac Start Figlink.command
+      start.js
+      figma-plugin/
+        manifest.json
+```
 
-1. Open your Figma file
-2. Click the Figma logo → **Plugins** → **Development** → **Figlink** → **Run**
-3. A small panel appears in the bottom-right corner of Figma
+A ZIP's outer folder may be named `figma-plugins-main`. The folders inside it are the same. Ordinary setup uses the included plugin files; you do not need to build the React UI or run Storybook.
 
-**The dot changes from orange to green and says "Connected".** Just below it, it will show your file's name like `Design System · ready`.
+### 3. Start FigLink
 
-> If it shows an orange dot: Figlink isn't running. Go back to Start the system.
+Open `figlink-by-danielfransix/figlink-codebase`.
 
-### Talk to your AI
+- **Windows:** double-click `Windows Start Figlink.bat`.
+- **Mac:** run `Mac Start Figlink.command`. If it is not executable, open Terminal in this folder and run `chmod +x "Mac Start Figlink.command"`. If macOS blocks the file, review the warning and use the operating system's normal approval flow. Do not disable security protection.
+- **Either platform:** open a terminal in this folder and run `node start.js`.
 
-Open a chat with your AI in the IDE while the repository folder is open. Ask your AI to check if you are properly connected via Figlink.
+The first start installs missing runtime dependencies using npm, so it needs an internet connection. Wait for the link server and agent host to start. Keep the terminal open while using FigLink. If dependency installation fails, resolve the displayed error before continuing.
 
-Once it confirms you are connected, you can start prompting! You don't need special commands or technical language.
+The terminal may ask for a **Figma personal access token** for comment features. Press **Enter** to skip it. This is optional and is separate from the host's pairing token and your AI account.
 
-**Some wild things you can ask:**
+Look for the **pairing token** printed by the agent host. You will paste it into the plugin shortly. Keep it private; it grants access to your local agent host.
 
-- *"Read the `tailwind.config.js` in my local codebase, compare its spacing tokens to the auto-layout gaps in this Figma file, and adjust the Figma file to match the code exactly."*
-- *"Analyze the spatial coordinates of these absolute-positioned elements and automatically restructure them into proper auto-layout rows and columns."*
-- *"Connect to this master design system [link] and my current file [link], then replace all hardcoded hex codes in my file with the closest matching semantic variables from the master."*
-- *"Translate all text layers in these screens to German, and if the new text overflows, convert the parent frames to auto-layout so they expand correctly."*
-- *"Turn these 15 screens into a clickable prototype. Find all buttons that say 'Next' and make them navigate to the next frame on click. Intelligently prototype back buttons to go back to the screen the user is coming from [not just the screen before it on the Figma page]"*
-- *"Scan this entire page for WCAG AA contrast violations, automatically adjust the lightness of failing text to pass, and generate a markdown report of the changes."*
-- *"Update all text layers in this selection to use Title Case and add a 150% line height."*
-- *"Here's a Figma link — standardize it based on our design system standardization guide doc: [paste link to Figma] and attach markdown guide doc."*
-- *"Extract all the semantic color tokens from this webpage and apply them to the currently selected frames."*
-- *"Look at the styles in this file and bind all the color fills to the nearest color variable."*
+### 4. Import the plugin into Figma
 
-The AI reads your Figma file, thinks about what needs to change, and makes the changes directly. You'll see them appear in Figma in real time.
+1. Open Figma Desktop and a disposable Figma Design file.
+2. Open **Plugins → Development → Import plugin from manifest**. The same command is available through Figma's search/quick actions.
+3. Select `figlink-by-danielfransix/figlink-codebase/figma-plugin/manifest.json` inside your downloaded repository.
+4. Run **Figlink** from **Plugins → Development**.
 
-**Note:** Your AI will sometimes need to make changes to the code in this repository to achieve your unique asks. This is perfectly fine and expected! That is the power of this system: it doesn't try to cater to every use case; it simply provides a bridge that the AI can then use to reliably do anything.
+Import the manifest once per installation location. Keep the plugin open in the file you want the assistant to use. If you move the downloaded folder, import the manifest from its new location.
 
----
+### 5. Connect your first built-in chat
 
-## 2. MCP — Local IDE
+1. Open the plugin's **Chat** tab and choose **Built-in chat**.
+2. Paste the terminal's **pairing token** into **Pairing token**, then choose **Connect**.
+3. Under **Agent**, choose an installed, signed-in agent.
+4. Set **Folder** to the absolute path of your `figlink-codebase` folder and check it.
+5. Choose a new session. Under **Context**, **Native session** keeps one agent and model. **FigLink chat** keeps a managed conversation and can switch agents at a safe turn boundary.
+6. Choose **Start chat**, then open the model menu in the composer and inspect permissions and transport. Start with **Ask first** or **Plan** and **CLI** transport. An existing session instead shows **Resume chat**.
 
-*Use this if your IDE supports the Model Context Protocol — Claude Desktop, Cursor, VS Code with Copilot, or any MCP-compatible client.*
+![Full FigLink Chat screen with the Pairing token section highlighted](figlink-codebase/docs/images/guide/pairing.png)
 
-Instead of the AI running terminal commands, it connects to a local MCP server that exposes Figlink as structured tools. The AI sees Figma operations as callable functions with typed parameters.
+Choose Built-in chat, then paste your terminal's token into the highlighted Pairing token field and choose Connect. The example field is empty.
 
-### Start both servers
+![Full FigLink Chat screen with Folder, Session, Context and Start chat highlighted](figlink-codebase/docs/images/guide/workspace.png)
 
-**Windows:** Double-click `start-mcp.bat` (in the `figma-mcp` folder)
+The highlighted workspace section groups Folder, Session and Context above Start chat. The path is an example; use your own installation path.
 
-**Mac:** Double-click `start-mcp.command` (in the `figma-mcp` folder)
+**Current workspace limitation:** the injected CLI instructions use relative `tools/figma.js` paths. Choosing a different project folder may prevent the agent from finding those tools. Keep the first chat in `figlink-codebase`. This is a workaround, not a requirement that your design project belong in this repository.
 
-This launches two servers in separate windows:
-- **Figlink Server** — WebSocket on `ws://localhost:9001`
-- **MCP Server** — HTTP on `http://localhost:39399`
+Send a small first request:
 
-Leave both windows running.
+> Check the FigLink connection and list the open file's pages. Do not create, edit or delete anything.
 
-### Run the plugin in Figma
+Confirm the answer matches your file before asking for changes. If several files are connected, identify the intended file with its Figma link. Ask the assistant to describe a proposed change before approving it. Codex runs noninteractively: Ask and Plan are read-only, and it cannot show interactive tool approval prompts. Broader permission settings have different effects; choose them deliberately.
 
-Same as Mode 1 — open your Figma file and run the Figlink plugin (Figma logo → Plugins → Development → Figlink → Run). The dot turns green when connected.
+Selection attachments are explicit. Use the selection attachment control or its configured shortcut, then inspect what is attached before sending. A screenshot is not attached to every message automatically. For a multi-layer selection screenshot, the first selected layer is captured.
 
-### Configure your IDE's MCP client
+## Status and connections
 
-Add this to your IDE's MCP configuration. The exact location varies:
+The **Status** tab separates two connections:
 
-- **Cursor:** `.cursor/mcp.json` in your project
-- **Claude Desktop:** `claude_desktop_config.json`
-- **VS Code:** `.vscode/mcp.json` or Copilot settings
-- **Trae:** MCP settings panel
+| Connection | Meaning | If disconnected |
+| --- | --- | --- |
+| **Figma link** | This open plugin is connected to the link server | Keep the FigLink terminal running and rerun the plugin if needed |
+| **Built-in chat** | The Chat tab is paired with the local agent host | Start the host and connect with its current pairing token |
+
+![Status tab with both connection rows highlighted](figlink-codebase/docs/images/guide/status.png)
+
+The Figma link can work while built-in chat is disconnected. External assistants can use that bridge without starting an in-plugin chat. **Disconnect** closes the agent-host connection; it does not delete a conversation. Expand **Details** for more connection information. Resize the plugin from its corner; available height applies across tabs.
+
+### Activity log
+
+Expand **Activity log** for recent plugin and connection problems. **Copy logs** copies diagnostic text for a bug report; **Clear** clears the visible log. The count reflects recorded problems since the plugin opened.
+
+![Expanded Activity log with its actions and entries highlighted](figlink-codebase/docs/images/guide/activity-log.png)
+
+The log includes failed Figma commands, link-server disconnection and recovery, plugin notes, and errors inside the window. It retains the latest 200 entries and is lost when the plugin closes. Copied logs can include file names, file keys and diagnostic details. Remove private information and tokens before sharing. If copying fails, the UI reports that failure.
+
+## Workspace and sessions
+
+**Agent** chooses Claude Code or Codex for a new session. An unavailable agent must be installed and signed in separately. **Folder** is the assistant's local working directory. Enter an absolute path, then choose **Use folder** to check it. **Recent folders** reuses previously checked locations.
+
+Changing the folder ends the active chat view. It does not move the installation's conversation database into that folder. Use `figlink-codebase` for the first built-in CLI chat because of the [current workspace limitation](#first-time-setup).
+
+### Open or resume a session
+
+The **Session** dropdown includes **New session** and available sessions for the chosen folder. Rows include their agent and recent activity to distinguish similar titles. Choosing an existing item changes the action to **Resume chat**.
+
+![Session dropdown open within the full setup screen](figlink-codebase/docs/images/guide/sessions.png)
+
+Use **New chat** in a conversation header to begin another conversation in the project. The previous chat remains in session history. Finish or stop the current turn before changing workspace or starting a new chat. A pending model switch must also finish or be cancelled first.
+
+Provider-native history remains owned by its CLI. Whether a session appears in a particular VS Code extension depends on that extension and version; FigLink does not guarantee it. Avoid operating one native session from two places at once.
+
+### Choose who owns the conversation
+
+Choose **Context** when creating a session:
+
+| Context | History ownership | Changing agent or model |
+| --- | --- | --- |
+| **Native session** | The provider's native session | A populated session needs a new chat for a different agent or model |
+| **FigLink chat** | FigLink's managed conversation | Switch within the conversation at a safe turn boundary |
+
+![Context mode dropdown in the full setup screen](figlink-codebase/docs/images/guide/context-mode.png)
+
+Choose Native session for the provider's own session behavior. Choose FigLink chat when you expect to work across Claude Code and Codex in one conversation. This is a per-conversation choice, not a global rule for every chat.
+
+A managed switch transfers available conversation context to the receiving agent. It is not shared hidden reasoning or a promise that providers process context identically. The receiving provider may consume input tokens for the transfer. If required information cannot be preserved, FigLink reports the problem instead of silently calling a partial handoff complete.
+
+## Use the chat
+
+The title and actions sit at the top, the conversation scrolls in the middle, and the composer stays at the bottom. The information icon beside the title exposes file context. **Latest** returns to recent messages when you have scrolled away.
+
+![Empty chat with the conversation area and composer visible](figlink-codebase/docs/images/guide/chat-empty.png)
+
+Write a clear request, attach relevant evidence and send it. User and assistant messages render Markdown: headings, **bold**, lists, links, tables and code blocks. The composer keeps your typed text; the sent message displays its formatted preview. Code blocks include a copy control. The agent can use Markdown when it helps explain a result.
+
+![Conversation showing a formatted request and response](figlink-codebase/docs/images/guide/chat.png)
+
+For example, send:
+
+```markdown
+## Review this selection
+- Check spacing and hierarchy.
+- Keep existing component names.
+- Explain the proposed changes **before editing**.
+```
+
+| Action | Windows / Linux | Mac |
+| --- | --- | --- |
+| Send when idle; queue when working | Enter | Enter |
+| Add a new line | Shift+Enter | Shift+Enter |
+| Send and steer the current turn | Ctrl+Enter | Cmd+Enter |
+
+The send button becomes **Queue message** while the agent works. When the composer is empty during work, its action becomes **Stop**. Stopping interrupts the current turn; it does not undo changes already made. Inspect the file and recorded results before retrying an uncertain operation.
+
+If disconnected or a send fails, keep the preserved draft and reconnect rather than assuming delivery. Sending cannot continue while an attachment upload is unfinished.
+
+## Models, reasoning and permissions
+
+Open the model name at the bottom of the composer to browse agents, search models and choose supported settings. Available models and reasoning levels depend on provider, account and CLI version. Screenshots illustrate the controls, not a current provider catalog.
+
+![Model menu open above the composer](figlink-codebase/docs/images/guide/model-menu.png)
+
+- **Agent and model:** in a FigLink chat, choose the receiving agent and model. A busy turn can leave the switch pending until a safe boundary. **Cancel switch** is available while pending. The active model changes after the host confirms the switch.
+- **Native session:** changing agent or model after messages exist asks to start a new chat. The original stays in history.
+- **More models:** Claude's menu can accept a full model name missing from the visible list. The provider still decides whether it is available.
+- **Reasoning:** shown when that model exposes supported effort levels. **Default** uses the provider default.
+- **Permissions:** choose the provider's tool approval behavior deliberately before asking for edits.
+- **Transport:** **CLI** runs FigLink shell commands; **MCP** uses the MCP server. Choosing MCP does not start that server or configure its authentication.
+
+### Permission choices
+
+| Choice | Intended behavior |
+| --- | --- |
+| **Ask first** | Ask before tools that are not already allowed |
+| **Accept edits** | Allow edits; ask for other tools as the provider supports |
+| **Auto** | Use the provider's automatic approval behavior |
+| **Full access** | Run without normal approval checks |
+| **Plan** | Inspect and propose work before edits |
+
+![An example permission request within the full chat](figlink-codebase/docs/images/guide/permission-request.png)
+
+When the provider sends an approval request, review the named action and input before approving or denying it. **Codex runs noninteractively** and cannot display tool approval prompts here. **Ask first** and **Plan** are read-only for Codex, and the menu labels them accordingly. Permission modes are not interchangeable across providers. Start with a read-only request and review broader permissions before enabling them.
+
+## Attach context
+
+Attach only what the request needs. Check the chips in the composer before sending. Removing a draft attachment does not delete the original file or layer.
+
+### Figma layers and screenshots
+
+Select layers on the canvas, then use **Attach selection** in the composer or the configured selection shortcut. The count shows what is available. Built-in chat does not automatically attach selection and screenshots to every message.
+
+![Draft attachments visible inside the composer](figlink-codebase/docs/images/guide/attachments.png)
+
+The attachment carries layer references and available metadata. When a multi-layer selection screenshot is produced, the first selected layer is captured; it is not a composite of every selected layer. The assistant can inspect or capture additional referenced layers through the bridge when needed.
+
+In **External agent** mode, live selections appear as wrapping chips. Choose a chip's **X** to deselect that layer on the canvas while preserving the other selected layers.
+
+![Full FigLink External agent screen with the selected-layer chips highlighted](figlink-codebase/docs/images/guide/external-selection.png)
+
+The highlighted chips use example layer names.
+
+### Local files and images
+
+Use **Attach file**, drag files onto the composer, or paste a clipboard file/image. Inspect chips or thumbnails before sending. Uploads must finish before sending. If an upload fails, the UI reports the problem; do not assume the assistant received it.
+
+### Figma comments
+
+Choose **Attach Figma comments** to open the searchable picker. Select one or several threads for the draft. Selecting an attached thread again removes it. Hover a comment chip to inspect the thread and replies. When pinned to a layer, **Select layer** selects and zooms to it.
+
+![Searchable Figma comment picker open in the full chat](figlink-codebase/docs/images/guide/comments.png)
+
+Comments use Figma's REST API and need the optional **Figma personal access token**. If the plugin cannot read the file key, paste that file's Figma link and choose **Use**. A link identifies the file; it does not grant access the token lacks.
+
+Comment tools can read, add, reply to and delete comments. They **cannot edit existing comment text** through the REST API used here. Attaching a comment gives context; it does not change that comment.
+
+## Queue and steer messages
+
+Prepare the next request while the agent works. Press **Enter** or choose **Queue message** to add it. Messages stack above the composer in order, with attachment counts where applicable.
+
+![Stacked queued messages above the composer](figlink-codebase/docs/images/guide/queue.png)
+
+| Control | What it does |
+| --- | --- |
+| **Steer** | Interrupt the current turn and send this queued message next |
+| **Remove** | Remove this message from the waiting queue |
+| **More → Edit message** | Edit its text without changing other queued messages |
+
+![Queued message actions menu open](figlink-codebase/docs/images/guide/queue-menu.png)
+
+Save or cancel an edit before editing another row. If a message leaves the queue while its editor is open, FigLink keeps the edit so you can copy it. A failed save also keeps the draft and reports the failure.
+
+To steer a new message directly from the composer, use **Ctrl+Enter** on Windows/Linux or **Cmd+Enter** on Mac. Steering interrupts work; it does not reverse completed actions.
+
+## Read tool activity
+
+Related calls are grouped under **Tool activity** and collapsed by default. During work the collapsed group shows **Working** and a spinner. Expand the group for individual calls, then expand a call for its input and result.
+
+![Expanded tool activity within the conversation](figlink-codebase/docs/images/guide/tool-activity.png)
+
+Completed, failed and unresolved results are distinct. A tool starting, being accepted or showing no recorded result is not proof that its action finished. Read failures and inspect the file before repeating a mutation that might already have happened. Tool details can contain shell output, file paths or design content; review them before sharing.
+
+## Chat settings
+
+Open the gear beside the title for **Workspace & sessions** and **Keyboard shortcut**. Workspace navigation is unavailable during an active turn, chat startup, disconnection or pending switch. Finish that state before changing it.
+
+![Chat settings open beside the conversation header](figlink-codebase/docs/images/guide/settings.png)
+
+Use **Change** to record the selection shortcut and **Reset** to restore its default. Hover information icons for help. This shortcut attaches selection to the draft; it is not the send shortcut. Connection status and **Disconnect** remain on the **Status** tab.
+
+## External assistants and MCP
+
+Choose **External agent** when you prefer your own IDE, terminal or MCP client. Keep the FigLink launcher running and the plugin open in the intended file. Check **Status → Figma link** first.
+
+### Terminal or IDE tools
+
+Use `figlink-codebase` as the assistant's working folder. From another folder, give it the absolute path to `figlink-codebase/tools/figma.js` and ask it to use that path. Begin by asking it to check the connection and list pages without changes.
+
+Useful requests include inspecting spacing before edits, comparing variables with a local token file, renaming a selection, binding existing styles, exporting frames, or copying variables between explicitly identified connected files. These prompts are not guarantees that every operation is available in every file.
+
+### Local MCP
+
+MCP exposes structured Figma tools to a compatible client. Keep `node start.js` running in `figlink-codebase`. In another terminal, open sibling `figlink-by-danielfransix/figma-mcp` and run:
+
+```sh
+npm ci
+node server.js
+```
+
+The endpoint is **`http://127.0.0.1:39399/`**, using **Streamable HTTP**. Configure it in your client's MCP settings. Formats differ by client. For clients using the common `mcpServers` layout, an entry resembles:
 
 ```json
 {
   "mcpServers": {
     "figlink": {
-      "url": "http://localhost:39399/",
+      "url": "http://127.0.0.1:39399/",
       "transport": "streamable-http"
     }
   }
 }
 ```
 
-No authentication or API keys are needed for a local client: the server listens on `127.0.0.1` only and refuses requests from other websites. Set `FIGLINK_MCP_TOKEN` if you want a token even locally.
+Direct `node server.js` is the local-only startup path. By default it listens on loopback and rejects requests from unrelated websites. If `FIGLINK_MCP_TOKEN` is set, configure the client to send it even locally.
 
-### Use it
+The `start-mcp` launchers also support tunnelling and can enable authentication. Windows can start ngrok automatically when installed; Mac creates an MCP token. Use direct startup for the first local connection so you do not unintentionally open a tunnel.
 
-Once connected, your AI will see 8 Figlink tools that together cover 100 actions (see [MCP tools](#mcp-tools)). You can prompt naturally — the AI discovers the actions and calls them as needed:
+**Current built-in MCP limitation:** agent adapters do not automatically forward `FIGLINK_MCP_TOKEN`. A token-protected server needs explicit authentication configuration; an external client connecting successfully does not configure the built-in chat. Use **CLI** transport for your first built-in chat.
 
-- *"List all the components in my design system file"*
-- *"Search for button components and show me their properties"*
-- *"Create a new color variable called 'primary/500' with value #3B82F6"*
-- *"Rename all frames on this page to follow BEM naming"*
-- *"Clone the selected component and move it 200px to the right"*
+### Web MCP
 
----
+Use this when your remote client supports a custom HTTP MCP endpoint. Availability depends on product and account; use the client's current documentation rather than assuming every web AI can add a server.
 
-## 3. MCP — Web AI
+1. Install and configure [ngrok](https://ngrok.com) using its official instructions.
+2. In `figma-mcp`, run `start-mcp.bat` on Windows or `start-mcp.command` on Mac. These start the FigLink services and MCP server.
+3. Keep their terminals open and run the plugin in the target file.
+4. Windows starts ngrok when installed. On Mac, start it separately using the printed command:
 
-*Use this for web-based AIs like Notion AI, Claude web, or ChatGPT — any AI that lives in the browser and can't access your local terminal.*
-
-The same MCP server from Mode 2, but exposed to the internet through ngrok so web AIs can reach it.
-
-### Prerequisites
-
-1. **Create a free ngrok account** at [ngrok.com](https://ngrok.com)
-2. **Download and install ngrok**
-3. **Add your auth token** (only once):
-   ```
-   ngrok config add-authtoken <your-token>
+   ```sh
+   ngrok http 127.0.0.1:39399
    ```
 
-### Start everything
+5. Configure the remote client with the printed HTTPS forwarding URL and MCP token.
 
-**Windows:** Double-click `start-mcp.bat` (in the `figma-mcp` folder)
+The server accepts `Authorization: Bearer <token>`, `X-Figlink-Token: <token>`, or a `?token=<token>` URL parameter. Use the method the client supports. The launcher's example includes the query parameter; treat the whole URL as a credential.
 
-**Mac:** Double-click `start-mcp.command` (in the `figma-mcp` folder)
+Anyone with the endpoint and valid token can operate the connected file. Keep them private and close the tunnel when finished. Tunnel requests without authentication are refused. A new token or changed ngrok URL requires updating the client configuration.
 
-This launches the Figlink server and MCP server. Leave both windows open.
-
-### Run the plugin in Figma
-
-Open your Figma file and run the Figlink plugin. The dot turns green when connected.
-
-### Expose the MCP server with ngrok
-
-In a **new terminal**, run:
-
-```
-ngrok http 127.0.0.1:39399
-```
-
-`start-mcp.bat` / `start-mcp.command` do this for you when ngrok is installed, and print an access token. You'll see output like:
-
-```
-Forwarding  https://violet-recapture-brewing.ngrok-free.dev → http://127.0.0.1:39399
-```
-
-Copy the `https://xxxx.ngrok-free.dev` URL and add `/?token=<your token>` to the end. That is your public MCP endpoint.
-
-### Connect your web AI
-
-Paste the ngrok URL into your web AI's MCP endpoint field:
-
-- **Notion AI:** Settings → MCP → Add endpoint → paste URL
-- **Claude web:** MCP settings → Add server → paste URL
-- **ChatGPT:** MCP configuration → Add server → paste URL
-
-**Keep the token secret.** Anyone who has the URL and token can read and edit your open Figma file. The launcher generates a new token each time it starts; to use your own, set `FIGLINK_MCP_TOKEN` before starting. If your AI platform has a bearer-token field you can use it instead of the `?token=` suffix: the server accepts `Authorization: Bearer <token>` and `X-Figlink-Token: <token>`.
-
-Without a token the server refuses requests that arrive through a tunnel, so a public URL is never open by accident.
-
-### Use it
-
-Your web AI now has the same tools as the local IDE. Prompt naturally — the AI discovers the tools and calls them:
-
-- *"Read my Figma file and tell me how many components it has"*
-- *"Find all text layers using the wrong font and fix them"*
-- *"Apply the color variables from my design system to this selection"*
-- *"Export the selected frame as a PNG"*
-
-### ngrok URL changes
-
-Free ngrok URLs change every time you restart ngrok. Each session you'll get a new URL — just paste the new one into your AI's MCP settings. If you need a fixed URL, upgrade to ngrok's paid plan for a reserved domain.
-
----
 
 ## MCP tools
 
-The MCP server groups its 100 actions into 8 tools, so the AI loads a short tool list instead of a hundred schemas. Call a tool with `{ action, params, fileKey? }`; `action: "help"` returns the full parameter documentation.
+The MCP server groups related actions into a small tool list. Call a tool with `{ action, params, fileKey? }`; `action: "help"` returns the full parameter documentation.
 
 | Tool | What it covers |
 |------|----------------|
 | `figma_session` | Connection, pages (create / delete / switch), selection, viewport, save a named version |
 | `figma_inspect` | Node trees, find by type / name / text, CSS, annotations and categories, plugin data, fonts |
 | `figma_edit` | Create, change, group, boolean-combine, flatten, outline strokes, delete; text; images; annotations |
+| `figma_board` | Sticky notes, shapes with text and connectors (FigJam files only); sections (any file) |
 | `figma_capture` | Screenshots (node, selection, link, page, viewport), export as PNG / JPG / SVG / PDF / SVG text / REST JSON |
 | `figma_styles` | Paint, text, effect and grid styles: read, create, apply, edit, bind variables, delete |
 | `figma_variables` | Collections, variables, modes, scopes, code syntax, bindings, library imports |
 | `figma_components` | Search and inspect components; properties; swap, detach, reset and set instance properties; variants |
+| `figma_comments` | Read, add, reply to and delete file comments via the Figma REST API (needs `FIGMA_TOKEN`; comments cannot be edited) |
 | `figma_execute` | Run any Plugin API code. Reaches everything not wrapped above (for example motion and custom animation styles) |
 
-Prefer one tool per action (the v1 layout)? Start the server with `FIGLINK_MCP_TOOLS=granular`. Every v1 tool name (`figma_ping`, `figma_create_node`, …) is kept, and the 24 new actions appear as `figma_find_nodes`, `figma_get_css`, and so on.
+Prefer one tool per action (the v1 layout)? Start the server with `FIGLINK_MCP_TOOLS=granular`. Every v1 tool name (`figma_ping`, `figma_create_node`, …) is kept, and additional actions appear as `figma_find_nodes`, `figma_get_css`, and so on.
 
 ### Figma Plugin API coverage
 
@@ -294,97 +402,102 @@ Figlink wraps the parts of the Plugin API that are worth a typed command and lea
 | `FIGLINK_PORT` | `9001` | Link server port |
 | `FIGLINK_ALLOWED_ORIGINS` | none | Extra WebSocket origins the link server accepts |
 
----
+## Figma Design, FigJam and multiple files
 
-## Working with multiple Figma files
+The same manifest runs in Design and FigJam. The bridge reports editor type and supported capabilities. FigJam-specific commands fail clearly in Design files instead of creating substitute objects.
 
-You can have the plugin running in more than one Figma file at the same time (up to 8 concurrent connected files). When you do, just tell the AI which file you're talking about by cross-referencing them:
+| Operation | Figma Design | FigJam |
+| --- | --- | --- |
+| Supported node inspection, selection, sections, screenshots and exports | Yes | Yes |
+| Components, variants and creating/editing styles | Yes | Not available as Design operations |
+| Sticky notes, shapes with text and connectors | Not available | Yes |
 
-*"Here's the link to the design system file: [link]. And here's the file I want you to update: [link]. Copy the color variables from the first file and apply them to the frames in the second."*
+Node types have different capabilities. Inspect them before applying a Design-specific operation to a board.
 
----
+Run the plugin in each file you want connected. `list_connected_files` returns their keys, names and types. Pass the intended key as `fileKey`; names are not unique identifiers. The bridge uses Figma's real key when available, otherwise a persistent FigLink id. Read-only files may receive a session-only id. A duplicate file can receive a new FigLink id to avoid a collision.
 
-## The system prompt (optional)
+If Figma does not expose the real key, a pasted link may need to be paired with the correct connected file. Give the assistant the intended file link and connected identity. Do not assume two files named Untitled are interchangeable.
 
-Figlink has a system prompt — a set of instructions that tell the AI exactly how to work with your design system. You can see it at `prompts/system.md`.
+## Credentials and local data
 
-You can edit this file to customize the AI's behavior for your specific design system. Changes take effect immediately — no restart needed.
+| Credential | Purpose | Where it comes from |
+| --- | --- | --- |
+| Pairing token | Connect the plugin's Chat tab to the local agent host | FigLink terminal |
+| Figma personal access token | Optional REST comment access | Your Figma account |
+| MCP token | Protect a configured MCP server, especially a tunnel | MCP launcher or your environment |
+| Claude Code/Codex login | Authorise the AI provider CLI | The provider's own sign-in flow |
 
-**To turn the system prompt off** (if you want the AI to work freely without instructions):
+Do not paste these tokens into chat messages, screenshots, issues or commits. The optional Figma token is saved in ignored `figlink-codebase/.env`; a shell `FIGMA_TOKEN` takes precedence. Comments can be read, added, replied to and deleted; the Figma REST comment API used here does not edit existing comment text.
 
-Simply rename, move, or delete `prompts/system.md`.
+## Back up and update
 
-Restarting Figlink is not needed. Put it back at `prompts/system.md` whenever you want the instructions back.
+FigLink creates its local data directory when needed. By default, configuration and conversations stay in `figlink-codebase/.figlink-local/`, independent of the selected project folder. `FIGLINK_DATA_DIR` selects another location; relative values resolve from `figlink-codebase`. Provider-native history and authentication remain with each provider's CLI.
 
----
+Git ignores local data, but deleting the installation or replacing its folder can delete it. Before updating or moving FigLink, stop its launcher and all hosts using that data directory. From `figlink-codebase`, export to a **new, nonexistent directory outside the repository**, whose parent already exists:
 
-## If something goes wrong
+```sh
+node agent-host/data.js export /absolute/path/to/new-backup-folder
+```
 
-**Orange dot in the plugin / "Connecting"**
-→ Figlink isn't running. Double-click `Windows Start Figlink.bat` or `Mac Start Figlink.command` and wait a moment.
+Use a path appropriate for your system and quote paths containing spaces. Exports include the conversation database, managed attachments and handoffs with a checksum manifest. They exclude pairing configuration and provider-native session files. Review conversation content before sharing an export.
 
-**Red dot / "Link not running"**
-→ Same as above — Figlink stopped. Start it again.
+For Git installations, preserve local changes, update the checkout through your usual Git workflow, then restart the launcher. For ZIP installations, extract the new download separately; keep the old installation and backup until you have checked the new one. Do not copy `node_modules` from the old download. Re-import the manifest if its location changed.
 
-**The plugin closes or disappears**
-→ Just run it again: Figma logo → Plugins → Development → Figlink → Run.
+Restore is an offline operation into an empty conversation store, not a merge:
 
-**A banner appears saying "Plugin code updated"**
-→ The AI made changes to the plugin. Click **Close Plugin** in the banner, then run the plugin again (Plugins → Development → Figlink → Run). This is normal.
+```sh
+node agent-host/data.js restore /absolute/path/to/backup-folder
+```
 
-**"Multiple files connected — specify which file"**
-→ You have the plugin open in more than one Figma file. Just tell the AI which file to use, or paste the Figma link for the one you want.
+Choose a new `FIGLINK_DATA_DIR` to retain an existing store. Keep that setting when restarting the host. Configuration is left untouched; pair with the token printed by the new host. Restored managed conversations start fresh agent contexts. Exports do not restore native provider history. See [developer data and recovery details](figlink-codebase/docs/for-developers.md#export-and-restore-local-conversations) before restoring.
 
-**"No Figma plugin connected"**
-→ The plugin isn't running. Open Figma and run it (Plugins → Development → Figlink → Run).
+## Troubleshooting
 
-**Commands seem to hang or nothing happens**
-→ Check that the terminal window where you started Figlink is still open and hasn't closed. If it has, start it again.
+| Symptom | What to check |
+| --- | --- |
+| **Node missing or older than 22.13** | Install supported Node LTS, reopen the terminal and rerun the launcher |
+| **npm missing** | Repair the Node installation, then reopen the terminal |
+| **Dependency installation failed** | Read the error and check network access before continuing |
+| **Cannot find an agent** | Install and sign in to that CLI separately; restart FigLink to pick up PATH changes |
+| **Chat disconnected** | Check the agent-host terminal and current pairing token |
+| **Figma link disconnected / Link not running** | Keep `node start.js` running and the plugin open in the intended file |
+| **Plugin closed** | Run Figlink again from Figma's Development menu |
+| **Update available** | Close and reopen the plugin to load the changed bundle |
+| **Cannot find `tools/figma.js`** | Use `figlink-codebase` for the first built-in CLI workspace, or give an external assistant the absolute tool path |
+| **Multiple files connected** | List them and pass the intended `fileKey` |
+| **Comments need a token** | Set `FIGMA_TOKEN` in ignored `.env`, restart the host and confirm access to the file |
+| **Comments need a file key** | Paste the intended file link into the picker and choose Use |
+| **MCP 401** | Configure client authentication; a bare URL is insufficient for a token-protected server |
+| **MCP cannot connect** | Check both running services, endpoint, transport, token and ports |
+| **ngrok URL or token changed** | Update the remote client's endpoint/authentication |
+| **Send or queue edit unconfirmed** | Keep the preserved draft, reconnect and check the queue before retrying |
+| **Tool failed or result unknown** | Read Tool activity and inspect the file before repeating an operation |
 
-**MCP: "Failed to connect MCP server"**
-→ The MCP server isn't running. Make sure you started `start-mcp.bat` / `start-mcp.command` and both terminal windows are open.
+An OAuth discovery probe may receive 404 because the server uses token authentication rather than an OAuth discovery flow. Whether a client can use that authentication depends on the client. Check persistent failures rather than dismissing them as harmless.
 
-**MCP: "SSE error: Non-200 status code (500)"**
-→ Restart the MCP server. Close both terminal windows, then double-click `start-mcp.bat` / `start-mcp.command` again.
+Use **Status → Activity log → Copy logs** for diagnostics. Remove tokens, private paths and design content before reporting an issue. Include the OS, Node version, workflow and exact error. [Open an issue](https://github.com/danielfransix/figma-plugins/issues) or contact [@danielfransix](https://x.com/danielfransix).
 
-**MCP: 400 Bad Request in ngrok logs**
-→ Your AI is re-initializing a session. This is normal — the MCP server handles it by creating new sessions. If it persists, restart the MCP server.
+## Developer reference
 
-**MCP: "Session not found"**
-→ Your AI lost its session. No action needed — it will re-initialize automatically.
+Ordinary users do not need to build the plugin. For architecture, host behavior and persistence details, read the [developer guide](figlink-codebase/docs/for-developers.md), [technical architecture](TECHNICAL_ARCHITECTURE.md) and [conversation-mode plan](figlink-codebase/docs/conversation-modes-plan.md).
 
-**MCP: OAuth/OIDC errors in logs (/.well-known/openid-configuration)**
-→ Your AI platform is probing for OAuth endpoints. The MCP server returns 404 for these intentionally — they can be safely ignored.
+| Path | Purpose |
+| --- | --- |
+| `figlink-codebase/figma-plugin/` | Figma runtime, manifest and bundled UI |
+| `figlink-codebase/chat-ui/` | React source and bundle build |
+| `figlink-codebase/agent-host/` | Local Claude Code / Codex host and conversation service |
+| `figlink-codebase/link-server/` | Local WebSocket relay |
+| `figlink-codebase/prompts/` | Agent instructions and prompt library |
+| `figlink-codebase/tools/` | Shell tools and bulk operations |
+| `figma-mcp/` | HTTP MCP server and operation registry |
+| `tests/` | Automated tests |
+| `../design-system/` | Shared tokens, components, icons and Storybook |
 
-**ngrok won't start or shows errors**
-→ Make sure you've signed up at ngrok.com and added your auth token: `ngrok config add-authtoken <your-token>`
+Review `figlink-codebase/prompts/system.md` for agent guidance. Changed instructions do not retroactively change a provider's existing context. Check effective behavior rather than assuming every external client loads local instructions automatically.
 
----
+An ignored `AGENTS.local.md` may hold personal local guidance. Public `AGENTS.md` remains enough for contributors. No personal account or private guidance is required by a clean clone.
 
-## Keeping things tidy
+The guide screenshots can be regenerated with the developer-only [Playwright capture script](figlink-codebase/docs/scripts/capture-guide.cjs). Ordinary setup does not need Playwright. The [capture manifest](figlink-codebase/docs/images/guide/captures.json) records the illustrated states.
 
-If the AI generates any temporary files, they go into the `temp/` folder. To clear them out, tell the AI: *"Clean up the temp folder."* Or, open a terminal inside the repository folder and run `node tools/process.js clean`.
+Default ports: **9001** link server, **9002** agent host, **39399** MCP. `FIGLINK_AGENT_PORT` changes the host port. MCP and bridge settings are listed [above](#server-settings).
 
----
-
-## Project structure
-
-| Folder | Purpose |
-|--------|---------|
-| `figlink-codebase/` | Core Figlink system — link server, plugin, batch tools |
-| `figlink-codebase/figma-plugin/` | The Figma plugin (`code.js`, `manifest.json`) |
-| `figlink-codebase/link-server/` | WebSocket relay server (`ws://localhost:9001`) |
-| `figlink-codebase/prompts/` | System prompt and prompt library |
-| `figma-mcp/` | MCP server — exposes Figlink as 8 tools / 100 typed actions |
-| `figma-mcp/ops/` | The operation registry: one file per tool, each action's description and parameters |
-| `figma-mcp/tools.js` | Builds the grouped (default) or granular tool list from the registry |
-| `tests/` | Automated tests: `npm test` from this folder |
-| `figma-mcp/bridge.js` | WebSocket bridge between MCP and the link server |
-| `figma-mcp/server.js` | MCP HTTP server (`http://localhost:39399`) |
-
----
-
-## Questions or issues?
-
-- Open an issue on GitHub
-- Reach out on X: [x.com/danielfransix](https://x.com/danielfransix)

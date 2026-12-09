@@ -1,0 +1,20 @@
+import { element, button, field, status, toolbar, pluginShell, connectionPanel } from '../src/components.js';
+export default { title: 'Pages/FigLink', tags: ['autodocs'], parameters: { layout: 'centered', docs: { description: { component: 'Representative product recipes using shared production CSS. These examples use fake data, do not connect to a host and do not run agents. Actual FigLink behavior remains in its consuming application.' } } } };
+const page = (state, longContent = false) => pluginShell({ header: toolbar({ action: button({ label: 'Help', variant: 'ghost' }) }), content: connectionPanel({ state, longContent }) });
+export const Setup = { render: () => page('ready') };
+export const Connecting = { render: () => page('connecting') };
+export const ConnectionError = { render: () => page('error') };
+export const LongWorkspace = { render: () => page('ready', true) };
+export const EmptyChat = { render: () => {
+  const content = element('div', 'ds-stack');
+  const empty = element('div', 'ds-empty ds-stack');
+  empty.append(element('h2', 'ds-title', 'New chat'));
+  const composer = element('form', 'ds-composer ds-stack');
+  const text = element('textarea', 'ds-input');
+  text.setAttribute('aria-label', 'Message your agent'); text.placeholder = 'Describe what you want to change…';
+  const row = element('div', 'ds-row ds-row--between');
+  row.append(element('span', 'ds-badge ds-truncate', '3 selected layers'), button({ label: 'Send', variant: 'primary', disabled: true }));
+  composer.append(text, row); composer.addEventListener('submit', e => e.preventDefault());
+  content.append(empty, composer);
+  return pluginShell({ header: toolbar({ subtitle: 'Claude Code' }), content });
+} };

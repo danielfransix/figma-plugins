@@ -1,6 +1,6 @@
 # Figlink for Designers
 
-Figlink lets your AI assistant control Figma directly. You describe what you want in plain language and watch it happen live in your file.
+Figlink lets an AI assistant read and change an open Figma file. Start with the [first-time setup and user guide](../../README.md#first-time-setup): install Figma Desktop and a supported Node.js LTS release (22.13 or newer), download this repository and import the plugin. Built-in chat also needs Claude Code or Codex installed and signed in separately.
 
 ---
 
@@ -99,8 +99,22 @@ There's no special syntax to learn. You just tell it what you want done.
 
 ---
 
+## Chat inside the plugin
+
+Follow the [setup guide](../../README.md#5-connect-your-first-built-in-chat) to start the local host, open the Chat tab, choose **Built-in chat**, then paste its **pairing token** and choose **Connect**. The optional Figma personal access token is for comments; it is separate from pairing and your AI provider login.
+
+For the first CLI chat, select the absolute path of `figlink-codebase` as the project folder. Current instructions use relative Figma tool paths; choosing another workspace may prevent the agent from finding them. Choose **Ask** or **Plan** and first ask it to list the file's pages without making changes.
+
+**Native session** keeps one agent and model. **FigLink chat** stores a managed conversation that can switch agents at a safe turn boundary. Attach the selection explicitly with the selection control or configured shortcut and inspect the attachments before sending. A selection screenshot is not automatically added to every message; when several layers are selected, it captures the first selected layer.
+
+Approval behavior depends on the agent. Claude can request approval; Codex's noninteractive runner cannot display approval prompts and uses read-only execution for Ask and Plan. Review broader permissions before enabling them.
+
+Conversations and configuration stay in the installation's `.figlink-local/` directory by default, independent of the selected project. A native session remains owned by its provider; it is not guaranteed to appear in a particular VS Code extension. Use a native session in one place at a time. Keep backups before moving or replacing the installation; see [back up and update](../../README.md#back-up-and-update).
+
+---
+
 ## What makes this different from other Figma AI tools
 
-Most AI Figma tools give you a fixed set of actions: resize this, suggest a color, generate a layout. Figlink doesn't have a menu of presets. The AI has full read/write access to your file and can do anything a human with Figma skills could do — including things the tool's creator never anticipated.
+Most AI Figma tools give you a fixed set of actions: resize this, suggest a color, generate a layout. Figlink doesn't have a menu of presets. The assistant can use the Figma operations exposed by the bridge, subject to the file, plugin APIs and chosen permissions. Inspect its proposals and check the resulting design.
 
 If the AI needs a capability that doesn't exist yet, it can extend itself by modifying the underlying code. This is expected behavior, not a workaround.

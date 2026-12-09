@@ -140,7 +140,34 @@ function makeSCPageCode(pageId) {
 // ─── Foundational Operations ──────────────────────────────────────────────────
 
 const operations = {
-  
+
+  /**
+   * Export several nodes to image files on disk, one file per node, named after the node id.
+   * Useful for: Pulling images out of Figma to attach elsewhere (docs, Notion).
+   * Usage: node bulk-operations.js export_nodes <nodeIdsCsv> <outputDir> [format=PNG] [scale=2]
+   * Example: node bulk-operations.js export_nodes 18:2,18:5 temp/images PNG 2
+   */
+  export_nodes: async (nodeIdsCsv, outputDir, format = 'PNG', scale = '2') => {
+    const ids = csv(nodeIdsCsv);
+    if (!ids.length || !outputDir) {
+      console.error('Usage: export_nodes <nodeIdsCsv> <outputDir> [format=PNG] [scale=2]');
+      process.exit(1);
+    }
+    fs.mkdirSync(outputDir, { recursive: true });
+    const ext = format.toLowerCase() === 'jpg' ? 'jpg' : format.toLowerCase();
+    let ok = 0;
+    for (const id of ids) {
+      try {
+        const res = await send('export_node', { nodeId: id, format, scale: Number(scale) }, 120000);
+        fs.writeFileSync(`${outputDir}/${id.replace(/:/g, '-')}.${ext}`, Buffer.from(res.base64, 'base64'));
+        ok++;
+      } catch (err) {
+        console.log(`  ${id}: ${err.message}`);
+      }
+    }
+    console.log(`Exported ${ok}/${ids.length} to ${outputDir}`);
+  },
+
   /**
    * Bulk bind a specific property on matching nodes to a variable.
    * Useful for: Binding radius/strokes to variables globally.

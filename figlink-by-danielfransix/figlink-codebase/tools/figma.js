@@ -30,6 +30,27 @@ if (args[0] === 'parse_link') {
   process.exit(0);
 }
 
+// ─── comments — Figma REST API, no plugin needed ─────────────────────────────
+// node tools/figma.js comments list|add|reply|delete '{"fileKey":"<key or url>", ...}'
+// Params: list {asMd?}  add {message, nodeId?, x?, y?}  reply {commentId, message}  delete {commentId}
+// fileKey may be omitted when --file is given. Comments cannot be edited (REST limitation).
+
+if (args[0] === 'comments') {
+  const comments = require('../lib/figma-comments.js');
+  const file = takeFlag(args, '--file');
+  const action = args[1];
+  let p = {};
+  try { p = args[2] ? JSON.parse(args[2]) : {}; } catch (e) { fail('Invalid JSON for params argument: ' + e.message); }
+  const key = p.fileKey || file;
+  const run = {
+    list: () => comments.listComments(key, { asMd: p.asMd }),
+    add: () => comments.addComment(key, p),
+    reply: () => comments.addComment(key, { message: p.message, parentId: p.commentId }),
+    delete: () => comments.deleteComment(key, p.commentId),
+  }[action];
+  if (!run) fail('Usage: node tools/figma.js comments list|add|reply|delete [params-json]. Comments cannot be edited: delete and add, or reply.');
+  run().then((r) => { console.log(JSON.stringify(r, null, 2)); process.exit(0); }).catch((e) => fail(e.message));
+} else {
 // ─── Arg parsing ─────────────────────────────────────────────────────────────
 
 let fileKey = null;
@@ -62,7 +83,8 @@ if (!command) {
 
 Special commands (no server needed):
   parse_link <url>         Parse a Figma URL into fileKey + nodeId
-  list_connected_files     List all files with an active plugin connection`);
+  list_connected_files     List all connected files with their key, name and type (figma = Design, figjam)
+  comments <list|add|reply|delete> [json]   Figma comments via the REST API (needs FIGMA_TOKEN; cannot edit)`);
   process.exit(1);
 }
 
@@ -80,3 +102,4 @@ sendCommand(command, params, {
   console.log(JSON.stringify(result, null, 2));
   process.exit(0);
 }).catch((e) => fail(e.message));
+}

@@ -1,25 +1,324 @@
 // Figma Plugin Main Thread — Figlink
 // Communicates with ui.html via postMessage, which relays over WebSocket to the link server.
 
-const PLUGIN_VERSION = '1.1.0';
+const PLUGIN_VERSION = '1.2.0';
 
-figma.showUI(__html__, { width: 500, height: 300, title: 'Figlink' });
+// ─── Environment: editor type, capabilities, file identity ───────────────────
+// Figlink runs in Figma Design and FigJam files. Two rules keep that manageable:
+//   1. Capabilities, not editor names, decide what a command may do. Features Figma
+//      documents as Design-only follow the editor type; board features are probed
+//      from the API surface.
+//   2. A file is identified by something sturdier than its name (see resolveFileIdentity).
 
-// Send file identity to UI so it can include it in the WebSocket registration
-figma.ui.postMessage({
-  type: 'file_info',
-  fileKey:  figma.fileKey  || figma.root.name,
-  fileName: figma.root.name,
+const EDITOR_TYPE = figma.editorType || 'figma';
+const INSTANCE_ID = 'fi_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const FILE_ID_KEY = 'figlinkFileId';
+
+const CAPABILITY_PROBES = {
+  components:      () => EDITOR_TYPE !== 'figjam', // documented as Design-only
+  styles:          () => EDITOR_TYPE !== 'figjam', // creating/editing local styles: Design-only
+  nativeSticky:    () => typeof figma.createSticky === 'function',
+  nativeShape:     () => typeof figma.createShapeWithText === 'function',
+  nativeConnector: () => typeof figma.createConnector === 'function',
+  nativeCodeBlock: () => typeof figma.createCodeBlock === 'function',
+  nativeTable:     () => typeof figma.createTable === 'function',
+};
+
+function detectCapabilities() {
+  const caps = {};
+  for (const name of Object.keys(CAPABILITY_PROBES)) caps[name] = !!CAPABILITY_PROBES[name]();
+  return caps;
+}
+const CAPABILITIES = detectCapabilities();
+
+// Commands that need a capability. Anything not listed is attempted as-is, so a
+// missing entry can never block a command that would have worked.
+const COMMAND_REQUIRES = {
+  create_component_from_node: 'components',
+  group_as_component_set: 'components',
+  clone_component_set: 'components',
+  create_style: 'styles',
+  duplicate_text_style: 'styles',
+  bulk_duplicate_text_style: 'styles',
+  set_style_property: 'styles',
+  bulk_set_style_property: 'styles',
+  set_style_variable_binding: 'styles',
+  bulk_set_style_variable_binding: 'styles',
+  delete_style: 'styles',
+  bulk_delete_style: 'styles',
+  create_sticky: 'nativeSticky',
+  create_shape_with_text: 'nativeShape',
+  create_connector: 'nativeConnector',
+};
+
+const CAPABILITY_HINTS = {
+  components: 'Components and variants can only be created in Figma Design files.',
+  styles: 'Local styles can only be created and edited in Figma Design files.',
+  nativeSticky: 'Sticky notes exist only in FigJam files.',
+  nativeShape: 'Shapes with text exist only in FigJam files.',
+  nativeConnector: 'Connectors exist only in FigJam files.',
+};
+
+function editorLabel() {
+  return EDITOR_TYPE === 'figjam' ? 'FigJam' : EDITOR_TYPE === 'figma' ? 'Figma Design' : EDITOR_TYPE;
+}
+
+function unavailableCommands() {
+  const out = {};
+  for (const cmd of Object.keys(COMMAND_REQUIRES)) {
+    if (!CAPABILITIES[COMMAND_REQUIRES[cmd]]) out[cmd] = COMMAND_REQUIRES[cmd];
+  }
+  return out;
+}
+
+function newFileId() {
+  return 'fl_' + Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+}
+
+// Identity, best source first:
+//   figma      figma.fileKey (only exposed to some plugins). The real file key; matches Figma URLs.
+//   document   a random id Figlink stores in the file itself. Survives renames and is unique
+//              per file, but a duplicated file copies it (the relay detects that and asks for
+//              a fresh id, see regenerateFileId).
+//   ephemeral  a random id for this run only, used when the file is read-only.
+function resolveFileIdentity() {
+  if (figma.fileKey) return { fileKey: figma.fileKey, idSource: 'figma' };
+  let stored = '';
+  try { stored = figma.root.getPluginData(FILE_ID_KEY); } catch (_) { /* unreadable */ }
+  if (stored) return { fileKey: stored, idSource: 'document' };
+  return issueFileId();
+}
+
+function issueFileId() {
+  const id = newFileId();
+  try {
+    figma.root.setPluginData(FILE_ID_KEY, id);
+    if (figma.root.getPluginData(FILE_ID_KEY) === id) return { fileKey: id, idSource: 'document' };
+  } catch (_) { /* read-only file */ }
+  return { fileKey: id, idSource: 'ephemeral' };
+}
+
+let fileIdentity = resolveFileIdentity();
+
+// Sends a note to the plugin window's error log (it is not forwarded to the link server).
+function logToUi(level, message) {
+  figma.ui.postMessage({ type: 'log', level, source: 'plugin', message });
+}
+
+// Tells the UI who this file is so it can register with the link server.
+function announceFileInfo() {
+  figma.ui.postMessage({
+    type: 'file_info',
+    fileKey: fileIdentity.fileKey,
+    idSource: fileIdentity.idSource,
+    fileName: figma.root.name,
+    editorType: EDITOR_TYPE,
+    instanceId: INSTANCE_ID,
+  });
+}
+
+// The relay found another live connection using this id (the file was duplicated, so the
+// stored id was copied too). Give this file an id of its own.
+function regenerateFileId() {
+  if (fileIdentity.idSource === 'figma') return; // real keys are unique by construction
+  fileIdentity = issueFileId();
+  announceFileInfo();
+  if (typeof postChatFileInfo === 'function') postChatFileInfo();
+}
+
+figma.showUI(__html__, { width: 500, height: 300, title: 'Figlink', themeColors: true });
+announceFileInfo();
+if (fileIdentity.idSource === 'ephemeral') {
+  logToUi('warn', 'This file is read-only, so Figlink could not store an id in it. It uses an id that lasts only for this session.');
+}
+
+// ─── Agent chat support (messages whose type starts with "chat/") ────────────
+
+const CHAT_STORAGE_PREFIX = 'figlink-chat:';
+const CHAT_MAX_NODES = 50;
+let chatSelectionTimer = null;
+
+function chatSelectionPayload() {
+  const sel = Array.from((figma.currentPage && figma.currentPage.selection) || []);
+  return {
+    type: 'chat/selection',
+    editorType: EDITOR_TYPE,
+    nodes: sel.slice(0, CHAT_MAX_NODES).map((n) => ({
+      id: n.id,
+      name: n.name,
+      type: n.type,
+      width: typeof n.width === 'number' ? Math.round(n.width) : undefined,
+      height: typeof n.height === 'number' ? Math.round(n.height) : undefined,
+      parent: n.parent ? n.parent.name : undefined,
+    })),
+  };
+}
+
+function postChatSelection() {
+  figma.ui.postMessage(chatSelectionPayload());
+}
+
+// Which file the chat is in. figlinkFileId is the id this plugin registers with the link
+// server (fl_... or the real key); fileKey is only set when Figma exposes the real key.
+function chatFileInfoPayload() {
+  const info = {
+    type: 'chat/file-info',
+    fileName: figma.root.name,
+    figlinkFileId: fileIdentity.fileKey,
+    editorType: EDITOR_TYPE,
+    page: figma.currentPage ? figma.currentPage.name : undefined,
+  };
+  if (figma.fileKey) info.fileKey = figma.fileKey;
+  return info;
+}
+
+function postChatFileInfo() {
+  figma.ui.postMessage(chatFileInfoPayload());
+}
+
+if (typeof figma.on === 'function') figma.on('currentpagechange', postChatFileInfo);
+
+if (typeof figma.on === 'function') figma.on('selectionchange', () => {
+  if (chatSelectionTimer) clearTimeout(chatSelectionTimer);
+  chatSelectionTimer = setTimeout(() => {
+    chatSelectionTimer = null;
+    postChatSelection();
+  }, 150);
 });
 
+async function chatExportSelection(maxDim) {
+  const sel = Array.from((figma.currentPage && figma.currentPage.selection) || []);
+  if (sel.length === 0) return { type: 'chat/selection-image', error: 'Nothing is selected.' };
+  const limit = Number(maxDim) > 0 ? Number(maxDim) : 1024;
+  // Figma can only export one node per call, so with several selected we export the first.
+  const node = sel[0];
+  const longest = Math.max(node.width || 0, node.height || 0);
+  const scale = longest > 0 ? Math.min(2, limit / longest) : 1;
+  const res = await exportNodeAsImage(node, { format: 'PNG', scale });
+  const out = {
+    type: 'chat/selection-image',
+    mime: 'image/png',
+    data: res.data,
+    width: res.metadata.width,
+    height: res.metadata.height,
+    nodeIds: [node.id],
+  };
+  if (sel.length > 1) out.note = 'Exported the first of ' + sel.length + ' selected nodes.';
+  return out;
+}
+
+// Window size chosen by the user with the chat's resize handle. Once set, the Status tab's
+// automatic height fitting (the legacy 'resize' message) stops, so the two do not fight.
+let chatUserSized = false;
+let chatSizeTimer = null;
+
+function clampChatSize(width, height) {
+  const w = Math.min(1200, Math.max(320, Math.round(Number(width) || 0) || 500));
+  const h = Math.min(1400, Math.max(400, Math.round(Number(height) || 0) || 600));
+  return { width: w, height: h };
+}
+
+// Select a layer by id (used by comment chips), switching page when needed.
+async function chatSelectNode(nodeId) {
+  const result = (ok, error) => (ok ? { type: 'chat/select-node-result', ok: true } : { type: 'chat/select-node-result', ok: false, error });
+  try {
+    const node = nodeId ? await figma.getNodeByIdAsync(String(nodeId)) : null;
+    if (!node || node.removed) return result(false, 'That layer no longer exists in this file.');
+    let page = node;
+    while (page && page.type !== 'PAGE') page = page.parent;
+    if (page && page !== figma.currentPage) {
+      if (figma.setCurrentPageAsync) await figma.setCurrentPageAsync(page);
+      else figma.currentPage = page;
+    }
+    figma.currentPage.selection = [node];
+    figma.viewport.scrollAndZoomIntoView([node]);
+    return result(true);
+  } catch (err) {
+    return result(false, (err && err.message) || String(err));
+  }
+}
+
+// Remove just this chip's layer from the live canvas selection. A UI snapshot
+// can be old (and contains at most 50 nodes), so never use it to rebuild selection.
+function chatDeselectNode(nodeId) {
+  const reply = { type: 'chat/deselect-node-result', nodeId: typeof nodeId === 'string' ? nodeId : null, ok: false };
+  if (typeof nodeId !== 'string' || !nodeId.trim() || nodeId !== nodeId.trim()) {
+    return Object.assign(reply, { error: 'A valid layer id is required.' });
+  }
+  try {
+    const page = figma.currentPage;
+    const current = page.selection;
+    const remaining = current.filter((node) => node.id !== nodeId);
+    if (remaining.length !== current.length) page.selection = remaining;
+    postChatSelection();
+    reply.ok = true;
+    return reply;
+  } catch (err) {
+    return Object.assign(reply, { error: (err && err.message) || String(err) });
+  }
+}
+
+async function handleChatMessage(msg) {
+  try {
+    if (msg.type === 'chat/ready') {
+      postChatSelection();
+      postChatFileInfo();
+      if (figma.fileKey) figma.ui.postMessage({ type: 'chat/file-key', fileKey: figma.fileKey });
+      const stored = await figma.clientStorage.getAsync(CHAT_STORAGE_PREFIX + 'size');
+      if (stored && typeof stored === 'object') {
+        const size = clampChatSize(stored.width, stored.height);
+        figma.ui.resize(size.width, size.height);
+        chatUserSized = true;
+        figma.ui.postMessage({ type: 'chat/size', width: size.width, height: size.height });
+      }
+    } else if (msg.type === 'chat/resize') {
+      const size = clampChatSize(msg.width, msg.height);
+      figma.ui.resize(size.width, size.height);
+      chatUserSized = true;
+      if (chatSizeTimer) clearTimeout(chatSizeTimer);
+      chatSizeTimer = setTimeout(() => {
+        chatSizeTimer = null;
+        figma.clientStorage.setAsync(CHAT_STORAGE_PREFIX + 'size', size).catch(() => {});
+      }, 400);
+    } else if (msg.type === 'chat/select-node') {
+      figma.ui.postMessage(await chatSelectNode(msg.nodeId));
+    } else if (msg.type === 'chat/deselect-node') {
+      figma.ui.postMessage(chatDeselectNode(msg.nodeId));
+    } else if (msg.type === 'chat/export-selection') {
+      figma.ui.postMessage(await chatExportSelection(msg.maxDim));
+    } else if (msg.type === 'chat/storage-get') {
+      const value = await figma.clientStorage.getAsync(CHAT_STORAGE_PREFIX + msg.key);
+      figma.ui.postMessage({ type: 'chat/storage-value', key: msg.key, value: value === undefined ? null : value });
+    } else if (msg.type === 'chat/storage-set') {
+      await figma.clientStorage.setAsync(CHAT_STORAGE_PREFIX + msg.key, msg.value);
+      figma.ui.postMessage({ type: 'chat/storage-value', key: msg.key, value: msg.value === undefined ? null : msg.value });
+    }
+  } catch (err) {
+    if (msg.type === 'chat/export-selection') {
+      figma.ui.postMessage({ type: 'chat/selection-image', error: (err && err.message) || String(err) });
+    } else {
+      logToUi('warn', 'chat: ' + ((err && err.message) || String(err)));
+    }
+  }
+}
+
 figma.ui.onmessage = async (msg) => {
+  if (msg && typeof msg.type === 'string' && msg.type.indexOf('chat/') === 0) {
+    await handleChatMessage(msg);
+    return;
+  }
   // UI control messages (not Figma API commands)
   if (msg.type === 'resize') {
+    if (chatUserSized) return; // the user sized the window with the chat's resize handle
     figma.ui.resize(500, msg.height);
     return;
   }
   if (msg.type === 'close_plugin') {
     figma.closePlugin();
+    return;
+  }
+  if (msg.type === 'id_conflict') {
+    regenerateFileId();
     return;
   }
   if (msg.type === 'open_url') {
@@ -47,12 +346,18 @@ figma.ui.onmessage = async (msg) => {
 // detect which commands the installed plugin version supports.
 
 const COMMAND_TABLE = {
-  ping: (params) => ({
+  ping: (params) => {
+      const unavailable = unavailableCommands();
+      return {
         status: 'ok', file: figma.root.name, page: figma.currentPage.name,
-        editorType: figma.editorType, pluginVersion: PLUGIN_VERSION,
+        fileKey: fileIdentity.fileKey, idSource: fileIdentity.idSource,
+        editorType: EDITOR_TYPE, pluginVersion: PLUGIN_VERSION,
         selectionCount: figma.currentPage.selection.length,
-        commands: Object.keys(COMMAND_TABLE).sort(),
-      }),
+        capabilities: CAPABILITIES,
+        commands: Object.keys(COMMAND_TABLE).filter(c => !(c in unavailable)).sort(),
+        unavailable,
+      };
+    },
   get_selection: (params) => figma.currentPage.selection.map(n => serializeNode(n, 3)),
   get_nodes: (params) => getNodes(params),
   get_nodes_flat: (params) => getNodesFlat(params),
@@ -187,11 +492,20 @@ const COMMAND_TABLE = {
   get_plugin_data: (params) => getPluginData(params),
   set_plugin_data: (params) => setPluginData(params),
   save_version: (params) => saveVersion(params.title, params.description),
+  create_sticky: (params) => createSticky(params),
+  create_shape_with_text: (params) => createShapeWithText(params),
+  create_connector: (params) => createConnector(params),
+  create_section: (params) => createSection(params),
+  fit_section_to_content: (params) => fitSectionToContent(params),
 };
 
 async function handleCommand(command, params) {
   const fn = Object.prototype.hasOwnProperty.call(COMMAND_TABLE, command) ? COMMAND_TABLE[command] : null;
   if (!fn) throw new Error(`Unknown command: ${command}`);
+  const needs = COMMAND_REQUIRES[command];
+  if (needs && !CAPABILITIES[needs]) {
+    throw new Error(`"${command}" is not available in a ${editorLabel()} file. ${CAPABILITY_HINTS[needs] || ''}`.trim());
+  }
   return await fn(params);
 }
 
@@ -542,9 +856,7 @@ async function handleScreenshotPageOverview(params) {
       },
     };
   } catch (e) {
-    const frames = figma.currentPage.children.filter(
-      c => c.type === 'FRAME' || c.type === 'COMPONENT' || c.type === 'COMPONENT_SET'
-    );
+    const frames = topLevelExportables();
     if (frames.length === 0) {
       throw new Error('Page overview export failed and page has no exportable frames as fallback. Original error: ' + e.message);
     }
@@ -656,9 +968,7 @@ async function handleScreenshotFrameThumbnails(params) {
   const page = params.page || 1;
   const pageSize = params.pageSize || 20;
 
-  const frames = figma.currentPage.children.filter(
-    c => c.type === 'FRAME' || c.type === 'COMPONENT' || c.type === 'COMPONENT_SET'
-  );
+  const frames = topLevelExportables();
 
   if (frames.length === 0) {
     return { __figlink_result_type: 'mixed', items: [{ type: 'text', content: 'No frames found on the current page.' }] };
@@ -897,6 +1207,28 @@ async function loadNodeFonts(node) {
   }
 }
 
+// Top-level things worth a thumbnail. A Design page is organised in frames; a FigJam board
+// is organised in sections and loose objects (stickies, shapes), so there everything counts.
+function topLevelExportables() {
+  const children = figma.currentPage.children;
+  if (EDITOR_TYPE === 'figjam') return children.filter(c => c.visible !== false);
+  return children.filter(c => c.type === 'FRAME' || c.type === 'COMPONENT' || c.type === 'COMPONENT_SET');
+}
+
+// The node that holds the editable text of an object: the node itself for TEXT, or the
+// .text sublayer of stickies, shapes, connectors and table cells.
+function getTextSublayer(node) {
+  if (node.type === 'TEXT') return node;
+  if (node.text && typeof node.text === 'object' && 'characters' in node.text) return node.text;
+  return null;
+}
+
+// Sublayers do not have getRangeAllFontNames, so they load their single font directly.
+async function loadTextFonts(target) {
+  if (typeof target.getRangeAllFontNames === 'function') return loadNodeFonts(target);
+  await ensureFontLoaded(!isMixed(target.fontName) && target.fontName ? target.fontName : DEFAULT_FONT);
+}
+
 // ─── Serialization ───────────────────────────────────────────────────────────
 
 function isMixed(value) {
@@ -943,6 +1275,15 @@ function serializeEffect(e) {
   }
   if (e.offset) out.offset = { x: e.offset.x, y: e.offset.y };
   if (e.color) out.color = { r: e.color.r, g: e.color.g, b: e.color.b, a: e.color.a };
+  return out;
+}
+
+function serializeEndpoint(ep) {
+  if (!ep) return null;
+  const out = {};
+  if (ep.endpointNodeId) out.nodeId = ep.endpointNodeId;
+  if (ep.magnet) out.magnet = ep.magnet;
+  if (ep.position) out.position = { x: ep.position.x, y: ep.position.y };
   return out;
 }
 
@@ -1088,6 +1429,19 @@ function serializeNode(node, depth) {
     if ('layoutWrap' in node) base.layoutWrap = node.layoutWrap;
     if ('itemReverseZIndex' in node && node.itemReverseZIndex) base.itemReverseZIndex = node.itemReverseZIndex;
     if ('strokesIncludedInLayout' in node && node.strokesIncludedInLayout) base.strokesIncludedInLayout = node.strokesIncludedInLayout;
+  }
+
+  // FigJam board objects
+  if (node.type !== 'TEXT') {
+    const label = getTextSublayer(node);
+    if (label) base.text = label.characters;
+  }
+  if (node.type === 'STICKY') base.authorName = node.authorName;
+  if (node.type === 'SHAPE_WITH_TEXT') base.shapeType = node.shapeType;
+  if (node.type === 'CONNECTOR') {
+    base.connectorLineType = node.connectorLineType;
+    base.connectorStart = serializeEndpoint(node.connectorStart);
+    base.connectorEnd = serializeEndpoint(node.connectorEnd);
   }
 
   // Recurse
@@ -1571,10 +1925,11 @@ function getAllDocumentVariables(allPages) {
 async function setCharacters(nodeId, text) {
   const node = figma.getNodeById(nodeId);
   if (!node) throw new Error(`Node ${nodeId} not found`);
-  if (node.type !== 'TEXT') throw new Error(`Node ${nodeId} is not a TEXT node`);
-  await loadNodeFonts(node);
-  const oldText = node.characters;
-  node.characters = text;
+  const target = getTextSublayer(node);
+  if (!target) throw new Error(`Node ${nodeId} (${node.type}) has no editable text`);
+  await loadTextFonts(target);
+  const oldText = target.characters;
+  target.characters = text;
   return { ok: true, nodeId, oldText, newText: text };
 }
 
@@ -1966,6 +2321,11 @@ async function applyNodeProps(node, props) {
   return warnings;
 }
 
+function requireNative(factory, type) {
+  if (typeof figma[factory] !== 'function') throw new Error(`${type} nodes can only be created in FigJam files (this is a ${editorLabel()} file). `);
+  return figma[factory]();
+}
+
 function instantiateNode(type) {
   switch (type) {
     case 'FRAME':     return figma.createFrame();
@@ -1978,6 +2338,11 @@ function instantiateNode(type) {
     case 'SECTION':   return figma.createSection();
     case 'STAR':      return figma.createStar();
     case 'POLYGON':   return figma.createPolygon();
+    case 'STICKY':          return requireNative('createSticky', type);
+    case 'SHAPE_WITH_TEXT': return requireNative('createShapeWithText', type);
+    case 'CONNECTOR':       return requireNative('createConnector', type);
+    case 'CODE_BLOCK':      return requireNative('createCodeBlock', type);
+    case 'TABLE':           return requireNative('createTable', type);
     default: throw new Error(`Unsupported node type: ${type}`);
   }
 }
@@ -2449,7 +2814,11 @@ function findNodes({ rootId, types, name, text, exact, limit }) {
   const typeList = Array.isArray(types) && types.length ? types.map(t => String(t).toUpperCase()) : null;
 
   const nameOk = (n) => !nameQ || (exact ? n.name.toLowerCase() === nameQ : n.name.toLowerCase().includes(nameQ));
-  const textOk = (n) => !textQ || (n.type === 'TEXT' && n.characters.toLowerCase().includes(textQ));
+  const textOk = (n) => {
+    if (!textQ) return true;
+    const label = getTextSublayer(n);
+    return !!label && label.characters.toLowerCase().includes(textQ);
+  };
 
   let found;
   if (typeList && !nameQ && !textQ && 'findAllWithCriteria' in root) {
@@ -2688,6 +3057,164 @@ function setPluginData({ nodeId, key, value, shared, namespace }) {
 async function saveVersion(title, description) {
   const res = await figma.saveVersionHistoryAsync(title, description || '');
   return { ok: true, id: res && res.id ? res.id : null, title };
+}
+
+// ─── Board objects: stickies, shapes, connectors, sections ───────────────────
+// Stickies, shapes with text and connectors are FigJam-only. In a Design file the command
+// is refused up front (see COMMAND_REQUIRES); nothing is imitated. If the Plugin API
+// rejects part of a native creation, the half-built node is removed and the error is raised.
+
+const BOARD_COLORS = {
+  YELLOW: '#FFD966', ORANGE: '#FFB366', RED: '#FF8A80', PINK: '#FFB3D9', VIOLET: '#C9B3FF',
+  BLUE: '#99CCFF', TEAL: '#8EE5E5', GREEN: '#A8E6A1', GRAY: '#D9D9D9', WHITE: '#FFFFFF',
+};
+
+function boardPaint(color, fallbackName) {
+  const raw = String(color || fallbackName);
+  const hex = BOARD_COLORS[raw.toUpperCase()] || raw;
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) throw new Error(`Invalid color "${raw}". Use one of ${Object.keys(BOARD_COLORS).join(', ')} or a #RRGGBB hex.`);
+  const n = parseInt(m[1], 16);
+  return { type: 'SOLID', color: { r: ((n >> 16) & 255) / 255, g: ((n >> 8) & 255) / 255, b: (n & 255) / 255 } };
+}
+
+// Position on the page (ignores rotation). Uses Figma's own box when it has one.
+function absoluteRect(node) {
+  const box = node.absoluteBoundingBox;
+  if (box) return { x: box.x, y: box.y, width: box.width, height: box.height };
+  let x = node.x, y = node.y, p = node.parent;
+  while (p && p.type !== 'PAGE' && p.type !== 'DOCUMENT') { x += p.x; y += p.y; p = p.parent; }
+  return { x, y, width: node.width, height: node.height };
+}
+
+function boardParent(parentId) {
+  const parent = parentId ? requireNode(parentId) : figma.currentPage;
+  if (!('appendChild' in parent)) throw new Error(`Node ${parentId} (${parent.type}) cannot contain other nodes`);
+  return parent;
+}
+
+// Adds a node to its parent. Without x/y it lands in the middle of what the user is looking at.
+function placeBoardNode(node, parent, x, y, width, height) {
+  parent.appendChild(node);
+  if (x === undefined || y === undefined) {
+    const c = figma.viewport.center;
+    const origin = parent.type === 'PAGE' ? { x: 0, y: 0 } : absoluteRect(parent);
+    if (x === undefined) x = Math.round(c.x - width / 2 - origin.x);
+    if (y === undefined) y = Math.round(c.y - height / 2 - origin.y);
+  }
+  node.x = x;
+  node.y = y;
+}
+
+async function setBoardText(node, text) {
+  const label = getTextSublayer(node);
+  if (!label) throw new Error(`${node.type} has no text to write`);
+  await loadTextFonts(label);
+  label.characters = text;
+}
+
+// Runs the steps that configure a freshly created node. If any step fails, the node is
+// removed so a failed command leaves nothing behind.
+async function configureOrRemove(node, steps) {
+  try {
+    await steps();
+  } catch (e) {
+    try { node.remove(); } catch (_) { /* already gone */ }
+    throw e;
+  }
+  return { id: node.id, name: node.name, type: node.type };
+}
+
+function createSticky({ text = '', color, x, y, wide, parentId, name }) {
+  const parent = boardParent(parentId);
+  const node = figma.createSticky();
+  return configureOrRemove(node, async () => {
+    placeBoardNode(node, parent, x, y, node.width || 240, node.height || 240);
+    node.fills = [boardPaint(color, 'YELLOW')];
+    if (wide) node.isWideWidth = true;
+    if (name) node.name = name;
+    await setBoardText(node, text);
+  });
+}
+
+function createShapeWithText({ text = '', shapeType = 'ROUNDED_RECTANGLE', color, x, y, width, height, parentId, name }) {
+  const parent = boardParent(parentId);
+  const w = width || (shapeType === 'SQUARE' ? 160 : 200);
+  const h = height || (shapeType === 'SQUARE' ? 160 : 120);
+  const node = figma.createShapeWithText();
+  return configureOrRemove(node, async () => {
+    node.shapeType = shapeType;
+    node.resize(w, h);
+    placeBoardNode(node, parent, x, y, w, h);
+    node.fills = [boardPaint(color, 'WHITE')];
+    if (name) node.name = name;
+    await setBoardText(node, text);
+  });
+}
+
+function createConnector({ startId, endId, lineType = 'ELBOWED', startArrow = false, endArrow = true, label, color, parentId }) {
+  requireNode(startId);
+  requireNode(endId);
+  const node = figma.createConnector();
+  return configureOrRemove(node, async () => {
+    node.connectorLineType = lineType;
+    node.connectorStart = { endpointNodeId: startId, magnet: 'AUTO' };
+    node.connectorEnd = { endpointNodeId: endId, magnet: 'AUTO' };
+    node.connectorStartStrokeCap = startArrow ? 'ARROW_LINES' : 'NONE';
+    node.connectorEndStrokeCap = endArrow ? 'ARROW_LINES' : 'NONE';
+    if (color) node.strokes = [boardPaint(color)];
+    if (parentId) boardParent(parentId).appendChild(node);
+    if (label) await setBoardText(node, label);
+  });
+}
+
+// Moves the section and its children together so the content stays where it is on the
+// page, then sizes the section to hug the content with `padding` on all four sides.
+function fitSectionToContent({ sectionId, padding = 100 }) {
+  const section = requireNode(sectionId);
+  if (section.type !== 'SECTION') throw new Error(`Node ${sectionId} is a ${section.type}, not a SECTION`);
+  const kids = section.children;
+  if (!kids.length) throw new Error('The section has no children to fit around');
+  const minX = Math.min(...kids.map(k => k.x)), minY = Math.min(...kids.map(k => k.y));
+  const maxX = Math.max(...kids.map(k => k.x + k.width)), maxY = Math.max(...kids.map(k => k.y + k.height));
+  const dx = minX - padding, dy = minY - padding;
+  section.x += dx;
+  section.y += dy;
+  for (const k of kids) { k.x -= dx; k.y -= dy; }
+  const w = maxX - minX + padding * 2, h = maxY - minY + padding * 2;
+  (section.resizeWithoutConstraints || section.resize).call(section, w, h);
+  return { ok: true, id: section.id, x: section.x, y: section.y, width: w, height: h, padding };
+}
+
+// Creates a section. With nodeIds it wraps those nodes, keeping them where they are on the page.
+async function createSection({ name, x, y, width, height, nodeIds, padding = 100 }) {
+  const nodes = nodeIds && nodeIds.length ? requireNodes(nodeIds) : [];
+  const section = figma.createSection();
+  if (name) section.name = name;
+  if (nodes.length) {
+    const rects = nodes.map(absoluteRect);
+    const minX = Math.min(...rects.map(r => r.x)), minY = Math.min(...rects.map(r => r.y));
+    const maxX = Math.max(...rects.map(r => r.x + r.width)), maxY = Math.max(...rects.map(r => r.y + r.height));
+    section.x = minX - padding;
+    section.y = minY - padding;
+    (section.resizeWithoutConstraints || section.resize).call(section, maxX - minX + padding * 2, maxY - minY + padding * 2);
+    nodes.forEach((n, i) => {
+      section.appendChild(n);
+      n.x = rects[i].x - section.x;
+      n.y = rects[i].y - section.y;
+    });
+  } else {
+    const w = width || 800, h = height || 600;
+    (section.resizeWithoutConstraints || section.resize).call(section, w, h);
+    if (x !== undefined) section.x = x;
+    if (y !== undefined) section.y = y;
+    if (x === undefined || y === undefined) {
+      const c = figma.viewport.center;
+      if (x === undefined) section.x = Math.round(c.x - w / 2);
+      if (y === undefined) section.y = Math.round(c.y - h / 2);
+    }
+  }
+  return { id: section.id, name: section.name, type: section.type, x: section.x, y: section.y, width: section.width, height: section.height, wrapped: nodes.map(n => n.id) };
 }
 
 // ─── Deep Diff helper for analyzeComponentSet ────────────────────────────────

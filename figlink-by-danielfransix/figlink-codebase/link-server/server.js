@@ -18,7 +18,7 @@ const LOOPBACK_HOSTS = ['127.0.0.1', '::1'];
 const EXTRA_ORIGINS = (process.env.FIGLINK_ALLOWED_ORIGINS || '')
   .split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
 
-const plugins = new Map(); // fileKey → { ws, name }
+const plugins = new Map(); // fileKey → { ws, name, editorType, idSource, instanceId }
 const pending = new Map(); // id → { sender: ws, target: ws, createdAt }
 
 // Pending entries older than this are answered with a timeout error (e.g. hung plugin).
@@ -71,30 +71,54 @@ function unregisterPlugin(ws) {
   }
 }
 
+// File identity: the plugin sends a fileKey (the real Figma key, or an id it stored in the file),
+// the editor type it runs in ("figma" = Design, "figjam"), where the id came from (idSource)
+// and an instanceId that stays the same across that plugin run's reconnects.
 function registerPlugin(ws, msg) {
   const fileKey = msg.fileKey || `unnamed-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   const fileName = msg.fileName || 'Unknown File';
+  const editorType = typeof msg.editorType === 'string' ? msg.editorType : 'figma';
+  const idSource = typeof msg.idSource === 'string' ? msg.idSource : 'figma';
+  const instanceId = typeof msg.instanceId === 'string' ? msg.instanceId : null;
+
+  // A stored id is copied when a file is duplicated. If another live connection from a
+  // different plugin run already holds this id, this is a different file: refuse the id
+  // and let the plugin issue a fresh one. (Real Figma keys, and reconnects of the same run,
+  // just replace the old socket.)
+  const holder = plugins.get(fileKey);
+  if (idSource === 'document' && holder && holder.ws !== ws && holder.ws.readyState === WebSocket.OPEN
+      && holder.instanceId && instanceId && holder.instanceId !== instanceId) {
+    console.log(`[Figlink] Id clash for "${fileName}" (${fileKey}); asking the plugin for a new id`);
+    send(ws, { type: 'id_conflict', fileKey });
+    return;
+  }
+
   // The plugin UI may announce itself before the file identity is known and again
   // afterwards. Keep only the latest identity for this socket.
   if (ws._fileKey && ws._fileKey !== fileKey) unregisterPlugin(ws);
-  plugins.set(fileKey, { ws, name: fileName }); // a reconnect replaces the old socket
+  plugins.set(fileKey, { ws, name: fileName, editorType, idSource, instanceId }); // a reconnect replaces the old socket
   ws._role = 'plugin';
   ws._fileKey = fileKey;
-  console.log(`[Figlink] Plugin registered: ${fileName} (${fileKey})`);
-  send(ws, { type: 'registered', role: 'plugin', fileKey, fileName });
+  console.log(`[Figlink] Plugin registered: ${fileName} [${editorType}] (${fileKey})`);
+  send(ws, { type: 'registered', role: 'plugin', fileKey, fileName, editorType });
 }
 
+function describeFile(fileKey, entry) {
+  return `"${entry.name}" (${entry.editorType === 'figjam' ? 'FigJam' : 'Design'}, key ${fileKey})`;
+}
+
+// Picks the file a command is for. Files are matched by key only: names repeat ("Untitled"),
+// so a name is never used to choose a file.
 function resolveTarget(msg) {
+  const all = [...plugins.entries()];
   if (msg.fileKey) {
     const entry = plugins.get(msg.fileKey);
-    return entry
-      ? { entry }
-      : { error: `File "${msg.fileKey}" not connected. Use list_connected_files to see what is open.` };
+    if (entry) return { entry };
+    return { error: `File key "${msg.fileKey}" is not connected. Connected: ${all.length ? all.map(([k, e]) => describeFile(k, e)).join('; ') : 'none'}. Use list_connected_files for the keys.` };
   }
-  if (plugins.size === 1) return { entry: [...plugins.values()][0] };
-  if (plugins.size === 0) return { error: 'No Figma plugin connected. Open the Figlink plugin in Figma first.' };
-  const names = [...plugins.values()].map((p) => p.name).join(', ');
-  return { error: `Multiple files connected (${names}). Specify --file <fileKey>.` };
+  if (all.length === 1) return { entry: all[0][1] };
+  if (all.length === 0) return { error: 'No Figma plugin connected. Open the Figlink plugin in Figma first.' };
+  return { error: `Multiple files connected: ${all.map(([k, e]) => describeFile(k, e)).join('; ')}. Specify --file <fileKey>.` };
 }
 
 // ─── Connections ──────────────────────────────────────────────────────────────
@@ -155,7 +179,7 @@ wss.on('connection', (ws) => {
 
     // list_connected_files is answered directly by the server
     if (msg.command === 'list_connected_files') {
-      const files = [...plugins.entries()].map(([fileKey, { name }]) => ({ fileKey, name }));
+      const files = [...plugins.entries()].map(([fileKey, { name, editorType, idSource }]) => ({ fileKey, name, editorType, idSource }));
       send(ws, { id: msg.id, result: files });
       return;
     }

@@ -1,0 +1,32 @@
+@import "../../../../design-system/theme.css";
+@source "./";
+
+/* Unlayered so it wins over the Status tab's global body styles inside the chat area only. */
+#figlink-chat-root {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  font-size: var(--ds-font-size, 12px);
+  overflow: hidden;
+}
+#figlink-chat-root *, #figlink-chat-root *::before, #figlink-chat-root *::after { box-sizing: border-box; }
+
+#figlink-chat-root input, #figlink-chat-root textarea { min-width: 0; }
+/* Primitives own their focus treatment. Only raw interactive controls need this
+   fallback; applying it to inner fields stacks an outline over the field ring. */
+#figlink-chat-root :is(button, a, summary, [role="button"], [role="radio"], [role="checkbox"], [role="switch"]):not([data-slot]):focus-visible {
+  outline: 2px solid var(--ds-focus); outline-offset: 2px;
+}
+#figlink-chat-root svg { flex-shrink: 0; }
+@media (prefers-reduced-motion: reduce) {
+  #figlink-chat-root *, #figlink-chat-root *::before, #figlink-chat-root *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Proximity carries hierarchy: 4px label/helper groups, 8px related controls,
+   16px functional groups and outer insets, 24px independent setup sections. */
+#figlink-chat-root { line-height: 1.5; }
+#figlink-chat-root .figlink-setup [data-slot="card"] { border: 0; }
+/* Selected surfaces must never use --input (the border-strong alias). */

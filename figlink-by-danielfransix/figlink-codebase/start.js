@@ -2,10 +2,21 @@
 // Figlink — Launcher & Watcher
 // Starts the link server and watches source files for changes.
 
+// Check before loading host modules, installing dependencies or prompting for a
+// token. node:sqlite DatabaseSync is provided by the supported Node runtime.
+const [nodeMajor, nodeMinor] = process.versions.node.split('.').map(Number);
+if (nodeMajor < 22 || (nodeMajor === 22 && nodeMinor < 13)) {
+  console.error(`\n  FigLink requires Node.js 22.13.0 or newer. This terminal is using ${process.version}.`);
+  console.error('  Install a supported Node.js release from https://nodejs.org/en/download, then reopen this terminal.');
+  console.error('  The conversation store uses Node\'s built-in SQLite; no native npm database build is needed.\n');
+  process.exit(1);
+}
+
 const { spawn, execSync } = require('child_process');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
+const figmaToken = require('./lib/figma-token');
 
 // ─── Paths ────────────────────────────────────────────────────────────────────
 
@@ -17,6 +28,10 @@ const PLUGIN_CODE      = path.join(PLUGIN_DIR, 'code.js');
 const NODE_MODS        = path.join(SERVER_DIR, 'node_modules');
 const PROMPTS_DIR      = path.join(ROOT, 'prompts');
 const SYSTEM_PROMPT    = path.join(PROMPTS_DIR, 'system.md');
+const AGENT_DIR        = path.join(ROOT, 'agent-host');
+const AGENT_FILE       = path.join(AGENT_DIR, 'server.js');
+const AGENT_NODE_MODS  = path.join(AGENT_DIR, 'node_modules');
+const AGENT_PORT       = parseInt(process.env.FIGLINK_AGENT_PORT || '9002', 10);
 
 // ─── ANSI helpers ─────────────────────────────────────────────────────────────
 
@@ -77,6 +92,20 @@ function ensureDeps() {
       console.error('  Failed to install dependencies. Run: cd link-server && npm install');
       process.exit(1);
     }
+  }
+}
+
+// Agent host (built-in chat) dependencies. Failure here must not stop the link server.
+function ensureAgentDeps() {
+  if (!fs.existsSync(AGENT_FILE) || fs.existsSync(AGENT_NODE_MODS)) return true;
+  log('yellow', '  [agent-host] Installing dependencies…');
+  try {
+    execSync('npm install', { cwd: AGENT_DIR, stdio: 'inherit' });
+    log('green', '  [agent-host] Dependencies installed.\n');
+    return true;
+  } catch (e) {
+    console.error('  [agent-host] Failed to install dependencies. Run: cd agent-host && npm install');
+    return false;
   }
 }
 
@@ -188,6 +217,42 @@ function restartServer() {
   startServer().finally(() => { setTimeout(() => { restarting = false; }, 500); });
 }
 
+// ─── Agent host process (built-in chat) ───────────────────────────────────────
+// Runs next to the link server. Its output (including the pairing token banner)
+// goes straight to this terminal. It is never restarted on file changes, so live
+// chats survive edits; it is only restarted if it crashes.
+
+let agentProcess = null;
+let agentStopping = false;
+let agentExits = [];
+
+async function startAgentHost() {
+  if (await isPortInUse(AGENT_PORT)) {
+    log('yellow', `  [agent-host] Port ${AGENT_PORT} is already in use (agent host already running?). Not starting a second one.`);
+    return;
+  }
+  log('purple', `  [agent-host] Starting built-in chat host on ws://127.0.0.1:${AGENT_PORT} …`);
+  agentProcess = spawn(process.execPath, [AGENT_FILE], {
+    stdio: ['ignore', 'inherit', 'inherit'],
+    cwd: AGENT_DIR,
+  });
+  agentProcess.on('exit', (code, signal) => {
+    agentProcess = null;
+    if (agentStopping || signal === 'SIGTERM') return;
+    const now = Date.now();
+    agentExits = agentExits.filter((t) => now - t < 15000);
+    agentExits.push(now);
+    if (agentExits.length >= 4) {
+      console.error('\n  [agent-host] The agent host keeps crashing — giving up. The link server keeps running.');
+      return;
+    }
+    setTimeout(() => {
+      log('yellow', '\n  [agent-host] Exited unexpectedly — restarting…');
+      startAgentHost();
+    }, 1000);
+  });
+}
+
 // ─── Code-change notification ─────────────────────────────────────────────────
 
 function notifyCodeChanged() {
@@ -247,6 +312,10 @@ function shutdown() {
   if (serverProcess) {
     try { serverProcess.kill('SIGTERM'); } catch (_) {}
   }
+  agentStopping = true;
+  if (agentProcess) {
+    try { agentProcess.kill('SIGTERM'); } catch (_) {}
+  }
   process.exit(0);
 }
 
@@ -275,6 +344,12 @@ printBanner();
 checkMacLauncher();
 ensureDeps();
 checkSystemPrompt();
-log('purple', '  Starting link server…\n');
-startServer();
-watchFiles();
+(async () => {
+  // Children inherit process.env, so FIGMA_TOKEN reaches them without being printed.
+  figmaToken.loadEnv();
+  try { await figmaToken.ensureFigmaToken(); } catch (_) {} // never blocks startup
+  log('purple', '  Starting link server…\n');
+  startServer();
+  watchFiles();
+  if (fs.existsSync(AGENT_FILE) && ensureAgentDeps()) startAgentHost();
+})();

@@ -15,10 +15,12 @@ const GROUPS = [
   { name: 'session', title: 'Figlink: session and navigation', blurb: 'Connection status, pages, selection, viewport and file-level actions.' },
   { name: 'inspect', title: 'Figlink: inspect and find', blurb: 'Read node trees, search the file, read CSS, annotations, plugin data and fonts.' },
   { name: 'edit', title: 'Figlink: create and edit nodes', blurb: 'Create, change, group, combine and delete nodes; text; images; annotations.' },
+  { name: 'board', title: 'Figlink: board objects', blurb: 'Stickies, shapes with text and connectors (FigJam files only) and sections (any file).' },
   { name: 'capture', title: 'Figlink: screenshots and export', blurb: 'Screenshot nodes, selections, links and pages; export as PNG, JPG, SVG, PDF or JSON.' },
   { name: 'styles', title: 'Figlink: styles', blurb: 'Read, create, apply, edit and delete paint, text, effect and grid styles.' },
   { name: 'variables', title: 'Figlink: variables', blurb: 'Variables and collections: read, create, edit, bind, import from libraries.' },
   { name: 'components', title: 'Figlink: components and instances', blurb: 'Search and inspect components; edit properties; swap, detach and reset instances.' },
+  { name: 'comments', title: 'Figlink: comments', blurb: 'Read, add, reply to and delete file comments through the Figma REST API (needs FIGMA_TOKEN). Comments cannot be edited.' },
   { name: 'execute', title: 'Figlink: run Plugin API code', blurb: 'Escape hatch: run JavaScript with the full Figma Plugin API.' },
 ];
 

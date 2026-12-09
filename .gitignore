@@ -5,3 +5,7 @@ Thumbs.db
 .env
 .env.local
 .scratch-migration/
+
+# Private local instructions and installation data, at any depth.
+AGENTS.local.md
+.figlink-local/

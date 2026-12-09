@@ -63,7 +63,7 @@ test('grouped mode exposes a handful of tools, each with annotations', async () 
   const { client, close } = await mcp();
   const { tools } = await client.listTools();
   assert.ok(tools.length <= 10, `expected <= 10 tools, got ${tools.length}`);
-  assert.deepEqual(tools.map((t) => t.name).sort(), ['figma_capture', 'figma_components', 'figma_edit', 'figma_execute', 'figma_inspect', 'figma_session', 'figma_styles', 'figma_variables']);
+  assert.deepEqual(tools.map((t) => t.name).sort(), ['figma_board', 'figma_capture', 'figma_comments', 'figma_components', 'figma_edit', 'figma_execute', 'figma_inspect', 'figma_session', 'figma_styles', 'figma_variables']);
   for (const t of tools) assert.ok(t.annotations && typeof t.annotations.readOnlyHint === 'boolean', t.name);
   assert.equal(tools.find((t) => t.name === 'figma_inspect').annotations.readOnlyHint, true);
   assert.equal(tools.find((t) => t.name === 'figma_edit').annotations.readOnlyHint, false);
@@ -84,8 +84,11 @@ test('every v1 operation is reachable as a grouped action and as a granular tool
 test('operation ids are unique and every plugin command an op targets exists in the plugin', async () => {
   const ops = loadOps();
   assert.equal(new Set(ops.map((o) => o.id)).size, ops.length);
-  const { call } = loadPlugin();
-  const known = new Set((await call('ping')).commands);
+  // Every command must exist in at least one editor: Design-only and FigJam-only ones show up in one ping or the other.
+  const known = new Set([
+    ...(await loadPlugin().call('ping')).commands,
+    ...(await loadPlugin({}, { editorType: 'figjam' }).call('ping')).commands,
+  ]);
   // Commands issued by handler-based ops (split local/by-key variants and the link-server command)
   const indirect = ['bulk_apply_text_style', 'bulk_apply_text_style_by_key', 'bulk_apply_fill_variable', 'bulk_apply_fill_variable_by_key', 'bulk_set_variable_binding', 'bulk_set_variable_binding_by_key', 'screenshot_node'];
   const used = new Set([...ops.filter((o) => o.command && !o.noFile).map((o) => o.command), ...indirect]);
@@ -141,7 +144,9 @@ test('invalid params come back as a readable tool error with the signature', asy
 test('parse_link works without a connected plugin and rejects look-alike hosts', async () => {
   const { client, close } = await mcp();
   const ok = await client.callTool({ name: 'figma_session', arguments: { action: 'parse_link', params: { url: 'https://www.figma.com/design/ABC/x?node-id=1-2' } } });
-  assert.deepEqual(JSON.parse(ok.content[0].text), { fileKey: 'ABC', nodeId: '1:2', kind: 'design' });
+  assert.deepEqual(JSON.parse(ok.content[0].text), { fileKey: 'ABC', nodeId: '1:2', kind: 'design', editorType: 'figma' });
+  const board = await client.callTool({ name: 'figma_session', arguments: { action: 'parse_link', params: { url: 'https://www.figma.com/board/XYZ/x' } } });
+  assert.equal(JSON.parse(board.content[0].text).editorType, 'figjam');
   const bad = await client.callTool({ name: 'figma_session', arguments: { action: 'parse_link', params: { url: 'https://evil-figma.com/design/ABC/x' } } });
   assert.match(JSON.parse(bad.content[0].text).error, /Not a Figma/);
   await close();

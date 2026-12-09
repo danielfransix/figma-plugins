@@ -1,0 +1,24 @@
+{
+  "atoms": ["Button", "Badge", "Input", "Textarea", "Label", "Checkbox", "RadioGroup", "Switch", "Separator", "Skeleton", "Spinner", "Avatar", "ScrollArea", "ChatDatePill", "ChatDeliveryIndicator", "ChatTypingIndicator", "ChatReactionChip", "ChatUnreadDivider", "ChatJumpToLatestButton", "QuoteChip", "CommentChip"],
+  "molecules": ["Select", "SegmentedControl", "Tabs", "Toolbar", "Collapsible", "Empty", "Card", "Tooltip", "Popover", "Menu", "Dialog", "Composer", "ChatBubble", "ChatMessageBubble", "ChatReactionPicker", "ChatReplyPreview", "ChatStatusBar", "ChatEmptyState", "ToolActivityGroup", "Markdown", "QueuedMessages", "AgentPicker", "ShortcutControl", "SessionPicker", "ModelMenu"],
+  "organisms": ["ChatMessage", "MessageItem", "MessageList", "Header", "ChatComposer", "ConnectionPanel", "ConnectionCard", "SetupPanel", "PromptStack"],
+  "templates": ["ChatView"],
+  "gaps": [
+    { "name": "Notice", "level": "molecule", "why": "Status/alert line hand-written 20+ times as <p role=status|alert> in ChatView, ChatComposer, ModelMenu, QueuedMessages, SetupPanel, ConnectionPanel, CommentPicker." },
+    { "name": "Banner", "level": "molecule", "why": "Private to chat-view/Messages.tsx; the same notice/error block is needed in setup and prompts." },
+    { "name": "IconButton (remove / dismiss)", "level": "atom", "why": "RemoveButton in ChatComposer, an inline button in CommentPicker and QuoteChip, and the reply-preview close button are the same control." },
+    { "name": "StatusDot / ConnectionState", "level": "atom", "why": "ds-connection-dot/state in figlink.css, used from ConnectionPanel with no React component." },
+    { "name": "FormField (label + control + hint/error)", "level": "molecule", "why": "Field and Pick are private to setup/SetupPanel.tsx; the HTML system has ds-field." },
+    { "name": "MenuRow / NavRow / SubHeader", "level": "molecule", "why": "Hand-built in ModelMenu.tsx instead of using ui/menu items." },
+    { "name": "Expandable text", "level": "atom", "why": "Private to PromptStack.tsx; the same show-more pattern appears in Markdown code blocks and long queued messages." },
+    { "name": "OptionRow", "level": "molecule", "why": "Private to PromptStack.tsx; a labelled radio/checkbox row duplicated against Checkbox/Radio + Label." },
+    { "name": "SectionHeader + Divider (ds-section)", "level": "molecule", "why": "ds-section is a CSS class applied by hand in 13 places; every plugin repeats the same section title/divider." },
+    { "name": "Stepper / NumberField", "level": "molecule", "why": "Hand-built in 6+ plugin ui.html files (arrow-manager, mosaic, color-generator...). No shared component." },
+    { "name": "ColorField (swatch + hex)", "level": "molecule", "why": "Hand-built in color-generator and arrow-manager." },
+    { "name": "Slider", "level": "atom", "why": "Raw <input type=range> in several plugins." },
+    { "name": "Chip / ChipGroup", "level": "atom", "why": "Plugin filter chips are .chip HTML only." },
+    { "name": "ProgressBar and Steps", "level": "molecule", "why": "Relinker and linter draw their own." },
+    { "name": "LogPanel", "level": "organism", "why": "components.css .log-section/.log-entry is copy-pasted across plugins." },
+    { "name": "PluginShell (header, content, footer)", "level": "template", "why": "Only an HTML factory (pluginShell) in components.js; every plugin rewrites it." }
+  ]
+}

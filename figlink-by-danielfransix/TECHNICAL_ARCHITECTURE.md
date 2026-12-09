@@ -247,9 +247,13 @@ Runs inside Figma desktop. Has full access to the Figma Plugin API. Receives ser
 
 **On load:**
 ```javascript
-figma.ui.postMessage({ type: 'file_info', fileKey: figma.fileKey || figma.root.name, fileName: figma.root.name });
+figma.ui.postMessage({ type: 'file_info', fileKey, idSource, fileName, editorType, instanceId });
 ```
-`figma.fileKey` may be `null` on draft files; the file name is used as fallback key.
+**File identity** (`resolveFileIdentity`), best source first: `figma.fileKey` (`idSource: 'figma'`); an id Figlink stores in the document's plugin data under `figlinkFileId` (`'document'`, survives renames); a per-run random id when the file is read-only (`'ephemeral'`). The file name is never an identity. A duplicated file copies the stored id, so the relay refuses a `document` id that another live plugin run already holds and replies `id_conflict`; the UI forwards it and `regenerateFileId` issues a fresh id and announces again. `instanceId` is constant for one plugin run, so a reconnect is not mistaken for a duplicate.
+
+**Editor awareness.** `EDITOR_TYPE` is `figma.editorType`. `CAPABILITIES` come from `CAPABILITY_PROBES`: features Figma documents as Design-only (`components`, `styles`) follow the editor type, and board features (`nativeSticky`, `nativeConnector`, …) are probed from the API surface. `COMMAND_REQUIRES` maps commands to a capability; `handleCommand` refuses a gated command with a readable error, and commands not in the table are always attempted (fail open). `ping` returns `editorType`, `capabilities`, the commands this file can run, and `unavailable`.
+
+**Board objects.** `create_sticky`, `create_shape_with_text` and `create_connector` are FigJam-only. In a Design file `COMMAND_REQUIRES` refuses them with an error; nothing is imitated. Each is built by `configureOrRemove`, which removes the new node if any step of its setup throws, so a failed command leaves nothing behind. `getTextSublayer` is the one place that knows where an object's text lives (`TEXT.characters`, or `node.text` on stickies, shapes, connectors and table cells), and `serializeNode`, `find_nodes` and `set_characters` all go through it.
 
 **Constants defined at module level:**
 - `SETTABLE_PROPERTIES` — a `Set` of the only field names `setProperty` / `bulkSetProperty` may write. Protects against arbitrary property mutation.
@@ -346,6 +350,8 @@ return {
 
 ### `figma-plugin/ui.html` — Plugin UI
 
+**Error log.** `createLog(max)` (its own `<script id="log-core">`, no DOM) keeps the latest 200 `{ time, level, source, message, command? }` entries. The UI records failed commands (it remembers each forwarded request's command name until the reply arrives), link outages (once per outage, plus one entry on recovery), `type: 'log'` notes from `code.js` (never forwarded to the link server) and uncaught window errors. The panel renders with `textContent` only. Copying uses a selected `<textarea>` and `document.execCommand('copy')` because the plugin iframe may not allow `navigator.clipboard`; a failed copy is reported. `tests/ui-log.test.js` runs the real scripts against a fake DOM and WebSocket.
+
 The visible Figma panel. Bridges `code.js` and the WebSocket server via `postMessage`.
 
 **File identity flow:**
@@ -407,10 +413,10 @@ An HTTP server on port 39399 that exposes Figlink as typed MCP tools (`@modelcon
 
 **Two presentations of one registry** (`FIGLINK_MCP_TOOLS`):
 
-- **grouped (default):** 8 tools — `figma_session`, `figma_inspect`, `figma_edit`, `figma_capture`, `figma_styles`, `figma_variables`, `figma_components`, `figma_execute`. Input is `{ action, params, fileKey }`. The tool description lists every action as a signature with its first sentence; `action: "help"` returns full parameter docs. Params are validated with the action's schema and a failure returns a readable error with the signature. Annotations are set per tool (`readOnlyHint` only when every action is read-only; `destructiveHint` when any is).
+- **grouped (default):** 10 tools — `figma_session`, `figma_inspect`, `figma_edit`, `figma_board`, `figma_capture`, `figma_styles`, `figma_variables`, `figma_components`, `figma_comments`, `figma_execute`. Input is `{ action, params, fileKey }`. The tool description lists every action as a signature with its first sentence; `action: "help"` returns full parameter docs. Params are validated with the action's schema and a failure returns a readable error with the signature. Annotations are set per tool (`readOnlyHint` only when every action is read-only; `destructiveHint` when any is).
 - **granular:** one tool per action, named `figma_<id>`, with the per-action annotations. All 76 v1 names are preserved.
 
-Why grouped is the default: a client that loads every tool schema pays for roughly 100 definitions on every conversation. Eight grouped tools carry the same actions in a fraction of that, and the model picks an action from a compact list. The trade-off is that argument validation moves from the protocol layer into `tools.js`, which is why invalid params are covered by tests.
+Why grouped is the default: a client that loads every tool schema pays for roughly 100 definitions on every conversation. Nine grouped tools carry the same actions in a fraction of that, and the model picks an action from a compact list. The trade-off is that argument validation moves from the protocol layer into `tools.js`, which is why invalid params are covered by tests.
 
 **Result formatting** — `__figlink_result_type` envelopes from the plugin:
 
@@ -430,7 +436,7 @@ Text results longer than `FIGLINK_MCP_MAX_RESULT_CHARS` (default 400,000) are tr
 - Request bodies are limited to `FIGLINK_MCP_MAX_BODY` (16 MiB) and answered with `413`; at most `FIGLINK_MCP_MAX_SESSIONS` (50) sessions exist; sessions idle for an hour are closed.
 - OAuth discovery paths answer `404`, so clients fall back to the static token.
 
-**Tool coverage:** 100 actions. The 24 added in v1.1 cover the Plugin API through typings 1.143: `find_nodes`, `get_css`, `select_nodes`, `set_viewport`, `create_page`, `delete_page`, `group_nodes`, `ungroup_node`, `boolean_operation`, `flatten_to_vector`, `outline_stroke`, `create_component_from_node`, `detach_instance`, `reset_instance_overrides`, `set_instance_properties`, `list_fonts`, `create_style`, `apply_style`, `set_variable_meta`, `get_annotation_categories`, `add_annotation_category`, `get_plugin_data`, `set_plugin_data`, `save_version`, plus `SVG_STRING` / `JSON_REST_V1` export and `SECTION` / `STAR` / `POLYGON` creation. Plugin API areas without a typed action (motion and custom animation styles, Dev Resources, Code Connect) are reachable with `figma_execute`.
+**Tool coverage:** 109 actions (the five `figma_board` actions and the four `figma_comments` actions arrived in v1.2). `figma_comments` (`list_comments`, `add_comment`, `reply_comment`, `delete_comment`) uses the Figma REST API with a personal access token (`FIGMA_TOKEN`, scopes `file_comments:read` and `file_comments:write`) through `figlink-codebase/lib/figma-comments.js`, because the Plugin API has no comments support. The REST API cannot edit comment text and only lets the token owner delete their own comments. The same client backs `node tools/figma.js comments list|add|reply|delete`. The 24 added in v1.1 cover the Plugin API through typings 1.143: `find_nodes`, `get_css`, `select_nodes`, `set_viewport`, `create_page`, `delete_page`, `group_nodes`, `ungroup_node`, `boolean_operation`, `flatten_to_vector`, `outline_stroke`, `create_component_from_node`, `detach_instance`, `reset_instance_overrides`, `set_instance_properties`, `list_fonts`, `create_style`, `apply_style`, `set_variable_meta`, `get_annotation_categories`, `add_annotation_category`, `get_plugin_data`, `set_plugin_data`, `save_version`, plus `SVG_STRING` / `JSON_REST_V1` export and `SECTION` / `STAR` / `POLYGON` creation. Plugin API areas without a typed action (motion and custom animation styles, Dev Resources, Code Connect) are reachable with `figma_execute`.
 
 ---
 
@@ -588,7 +594,7 @@ The AI runs commands by executing `node tools/figma.js` in the terminal. Each co
 
 **Start:** `start-mcp.bat` / `start-mcp.command`.
 
-The AI connects to `http://localhost:39399` (or an ngrok URL with `?token=` for web AIs) and discovers 8 grouped tools covering 100 actions. Each tool invocation calls `bridge.sendCommand()` internally, reusing the same persistent WebSocket connection.
+The AI connects to `http://localhost:39399` (or an ngrok URL with `?token=` for web AIs) and discovers 10 grouped tools covering 109 actions. Each tool invocation calls `bridge.sendCommand()` internally, reusing the same persistent WebSocket connection.
 
 **Best for:** Any IDE with MCP support (Cursor, Claude Desktop, Copilot), or web-based AIs (Notion AI, Claude web, ChatGPT) via ngrok.
 
@@ -609,6 +615,31 @@ The AI connects to `http://localhost:39399` (or an ngrok URL with `?token=` for 
 ngrok http 127.0.0.1:39399
 ```
 Paste the ngrok Forwarding URL into the web AI's MCP endpoint field.
+
+---
+
+## Agent chat (built-in)
+
+A chat panel inside the plugin. It talks to a local **agent host** that runs the `claude` or `codex` CLI.
+
+```
+plugin ui.html (chat bundle) --ws 127.0.0.1:9002--> agent-host --spawn--> claude / codex
+plugin code.js (selection, screenshot, storage)                            |
+                                      agent reaches Figma via CLI tools or MCP (:9001 / :39399)
+```
+
+- **Start:** `start.js` launches `agent-host/server.js` next to the link server. The host prints a pairing token banner in the same terminal. The user pastes it in the Chat tab. `start.js` installs `agent-host` dependencies if missing and restarts the host if it crashes. It does not watch agent-host files, so live chats survive edits. If port 9002 is taken, it skips the host and keeps the link server running.
+- **Modes:** External agent (existing behaviour) or Built-in chat.
+- **Transport:** `cli` (agent runs `node tools/figma.js`, gets `prompts/system.md`) or `mcp` (`--mcp-config` for `http://localhost:39399/`; the user's other MCPs still load).
+- **Claude:** `claude --print --input-format stream-json --output-format stream-json --verbose`, one process per message, resumed with `--resume <sessionId>`. `--permission-prompt-tool stdio` turns tool approvals and `AskUserQuestion` into `can_use_tool` requests that the plugin shows. Modes: Ask, Accept edits, Bypass.
+- **Codex:** no approval prompts; Ask means read-only. Models come from `codex debug models`.
+- **Folder and sessions:** the user pastes a folder path. Sessions are the agent's own, saved per folder (they show in VS Code). One session should be used in one place at a time.
+- **Selection screenshot:** `code.js` exports a PNG of the first selected layer on request (`chat/export-selection`) and the UI always attaches it with node info.
+- **Ports:** 9001 link server, 9002 agent host (`FIGLINK_AGENT_PORT`), 39399 MCP.
+- **Security:** binds to `127.0.0.1` only, origin guard, pairing token (stored in `agent-host/.state/config.json`, gitignored), and a limit on bad `hello` attempts.
+- **Protocol:** `agent-host/PROTOCOL.md` is the contract for the websocket messages and the plugin `chat/*` messages.
+- **Tests:** `agent-host/test/smoke.test.js` and `chat-ui/src/host/*.test.ts` run with `npm test`. The `*.manual.js` adapter scripts call real CLIs and are not part of it.
+- **Rebuild the chat UI:** `cd chat-ui && npm install && npm run build`.
 
 ---
 

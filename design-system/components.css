@@ -1,3 +1,6 @@
+/* Legacy compatibility reference. New shared runtime: tokens.css + figlink.css.
+   FigUI3 is a separate library requiring its own bundled CSS and registration JS;
+   the historical warning below concerns unregistered elements. */
 /* ============================================================================
    Figma Plugins — Shared Reference Design System (components.css)
    ----------------------------------------------------------------------------

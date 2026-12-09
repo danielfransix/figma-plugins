@@ -1,0 +1,113 @@
+/* FigLink-specific layout. Shared controls and tokens come from design-system/. */
+@layer legacy-reset { * { box-sizing: border-box; margin: 0; padding: 0; } }
+:root {
+  --bg-canvas: var(--ds-bg); --bg-panel: var(--ds-bg-secondary);
+  --bg-surface: var(--ds-bg-secondary); --bg-hover: var(--ds-bg-hover);
+  --border: var(--ds-border); --border-sub: var(--ds-border);
+  --text-primary: var(--ds-text); --text-body: var(--ds-text);
+  --text-secondary: var(--ds-text-secondary); --text-muted: var(--ds-text-tertiary);
+  --accent: var(--ds-brand); --error: var(--ds-danger);
+  --warning: var(--ds-warning); --success: var(--ds-success);
+}
+html { color-scheme: light; }
+html.figma-dark { color-scheme: dark; }
+body {
+  font-family: var(--ds-font); font-size: var(--ds-font-size); line-height: 1.5;
+  background: var(--ds-bg); color: var(--ds-text);
+  display: flex; flex-direction: column; overflow-x: hidden; min-height: 100vh;
+}
+/* Chat fills the resized iframe. Only its setup/message region scrolls;
+   the document must not retain a second, shorter scrolling viewport. */
+body:has(#tab-chat:not([hidden])) { height: 100dvh; min-height: 0; overflow: hidden; }
+button { font-family: inherit; }
+#tab-status button:focus-visible, #logList:focus-visible, .tab-btn:focus-visible { outline: 2px solid var(--ds-focus); outline-offset: 2px; }
+.window-resize-handle:focus-visible { outline: 2px solid var(--ds-focus); outline-offset: 2px; }
+.window-resize-handle {
+  position: fixed; right: 4px; bottom: 4px; z-index: 100;
+  display: flex; align-items: center; justify-content: center; width: 20px; height: 20px;
+  min-width: 20px; max-width: 20px; min-height: 20px; max-height: 20px; flex: none; overflow: hidden;
+  padding: 0; border: 0; border-radius: var(--ds-radius-small); background: transparent;
+  color: var(--ds-text-tertiary); cursor: nwse-resize; touch-action: none;
+}
+.window-resize-handle svg { display: block; width: 12px; height: 12px; flex: none; pointer-events: none; }
+.window-resize-handle:active { color: var(--ds-text); }
+button:disabled { cursor: default; }
+[hidden] { display: none !important; }
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--ds-border-strong); border-radius: 6px; }
+.tabbar {
+  display: flex; align-items: center; gap: var(--ds-space-1); padding: var(--ds-vspace-3) var(--ds-inset);
+  border-bottom: 1px solid var(--ds-border); flex-shrink: 0;
+  position: sticky; top: 0; z-index: 20; background: var(--ds-bg);
+}
+.tab-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 28px; padding: 0 10px; border: 0; border-radius: var(--ds-radius);
+  background: transparent; color: var(--ds-text-secondary); font-size: var(--ds-font-size);
+  cursor: pointer; white-space: nowrap;
+}
+.tab-btn[aria-selected="true"] { background: var(--ds-bg-secondary); color: var(--ds-text); font-weight: 600; }
+.tab-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+#tab-chat { flex: 1 1 0; overflow: hidden; }
+#figlink-chat-root { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+#tab-status { gap: 0; }
+.connections-panel { flex-shrink: 0; }
+.main { display: flex; flex: none; min-height: 0; }
+.status-container { display: flex; flex-direction: column; gap: var(--ds-gap-related); row-gap: var(--ds-vgap-related); width: 100%; }
+.dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ds-text-tertiary); flex-shrink: 0; }
+.dot.connected { background: var(--ds-success); }
+.dot.connecting { background: var(--ds-warning); }
+.dot.error { background: var(--ds-danger); }
+.sub { min-width: 0; }
+.hint { display: none; flex-direction: column; gap: var(--ds-gap-related); row-gap: var(--ds-vgap-related); padding: var(--ds-inset-block) var(--ds-inset); border-top: 1px solid var(--ds-border); background: transparent; }
+.hint.visible { display: flex; }
+.hint-row { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: var(--ds-space-3); padding: var(--ds-vspace-1) 0; }
+.hint-os, .hint-action { font-size: var(--ds-font-size); color: var(--ds-text-secondary); }
+.hint-os { font-weight: 500; }
+.hint-action.active, .hint-os.active { color: var(--ds-text); }
+.hint-action code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; padding: 2px 4px; background: var(--ds-bg-secondary); border-radius: 4px; overflow-wrap: anywhere; }
+.hint-action em { font-style: normal; }
+.banner { display: none; flex-direction: column; gap: var(--ds-gap-related); row-gap: var(--ds-vgap-related); padding: var(--ds-inset-block) var(--ds-inset); border-top: 1px solid var(--ds-border); background: transparent; }
+.banner.visible { display: flex; }
+.banner-title { display: flex; align-items: center; gap: 6px; font-weight: 600; color: var(--ds-text); }
+.banner-body, .shortcut { color: var(--ds-text-secondary); font-size: var(--ds-font-size); }
+.reload-btn { align-self: flex-start; }
+.host-status { flex-shrink: 0; }
+.host-status:empty { display: none; }
+.host-status:not(:empty) { border-top: 1px solid var(--ds-border); }
+.host-status .figlink-connection { padding: 0; border: 0; }
+.log { border-top: 1px solid var(--ds-border); background: transparent; flex-shrink: 0; }
+.log-toggle { display: flex; width: 100%; align-items: center; gap: 8px; padding: 0 var(--ds-inset); height: 50px; background: transparent; border: 0; color: var(--ds-text-secondary); font-size: var(--ds-font-size); cursor: pointer; text-align: left; }
+.log-chevron { display: inline-flex; }
+.log-toggle[aria-expanded="true"] .log-chevron { transform: rotate(180deg); }
+.status-icon { display: inline-block; width: 16px; height: 16px; flex: 0 0 auto; background: currentColor; mask-size: contain; mask-position: center; mask-repeat: no-repeat; -webkit-mask-size: contain; -webkit-mask-position: center; -webkit-mask-repeat: no-repeat; }
+.log-count { min-width: 20px; padding: 0 6px; border-radius: 4px; background: var(--ds-control-bg); color: var(--ds-text-secondary); font-size: 11px; text-align: center; }
+.log-count.has-errors { color: var(--ds-danger); }
+.log-body { padding: var(--ds-vspace-3) var(--ds-inset) var(--ds-vgap-section); }
+.log-actions { display: flex; align-items: center; gap: var(--ds-gap-related); row-gap: var(--ds-vgap-related); margin-bottom: var(--ds-vspace-3); }
+.log-status { font-size: 11px; color: var(--ds-text-secondary); }
+.log-status.failed { color: var(--ds-danger); }
+.log-list { max-height: 180px; overflow-y: auto; background: var(--ds-control-bg); border: 0; border-radius: var(--ds-radius); font: 11px/1.5 ui-monospace, Menlo, Consolas, monospace; user-select: text; }
+.log-empty { padding: 12.5px 10px; color: var(--ds-text-secondary); font-family: var(--ds-font); }
+.log-row { padding: var(--ds-vspace-2) var(--ds-space-3); border-top: 1px solid var(--ds-border); overflow-wrap: anywhere; white-space: pre-wrap; }
+.log-row:first-child { border-top: 0; }
+.log-time, .log-source, .log-level-info { color: var(--ds-text-secondary); }
+.log-level-error { color: var(--ds-danger); }
+.log-level-warn { color: var(--ds-warning); }
+.footer { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: var(--ds-vspace-3) var(--ds-inset); border-top: 1px solid var(--ds-border); }
+.footer-brand { color: var(--ds-text); font-weight: 600; }
+.footer-version, .footer-sep { color: var(--ds-text-tertiary); font-size: 11px; }
+.footer-link { border: 0; padding: 0; background: transparent; color: var(--ds-text-secondary); font-size: 11px; cursor: pointer; white-space: nowrap; }
+.footer-link:last-child { margin-left: auto; }
+@media (hover: hover) and (pointer: fine) {
+  .window-resize-handle:hover { color: var(--ds-text-secondary); }
+  .tab-btn:hover { background: var(--ds-control-hover); color: var(--ds-text); }
+  .log-toggle:hover { background: transparent; color: var(--ds-text); }
+  .footer-link:hover { color: var(--ds-text); text-decoration: underline; }
+}
+@media (max-width: 380px) {
+  .footer { gap: var(--ds-gap-related); row-gap: var(--ds-vgap-related); padding-inline: var(--ds-inset); }
+  .footer-link { max-width: 130px; overflow: hidden; text-overflow: ellipsis; }
+}
+@media (prefers-reduced-motion: reduce) { .dot, .log-chevron { animation: none; transition: none; } }

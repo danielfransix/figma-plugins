@@ -1,0 +1,13 @@
+{
+  "name": "figlink-agent-host",
+  "version": "1.0.0",
+  "description": "Local host that runs Claude Code or Codex for the Figlink chat panel",
+  "private": true,
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test \"test/**/*.test.js\""
+  },
+  "engines": { "node": ">=22.13" },
+  "dependencies": { "ws": "^8.18.0" }
+}
