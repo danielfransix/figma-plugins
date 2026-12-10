@@ -4,12 +4,12 @@
 # (If macOS asks, click Open to allow it to run.)
 
 # Move to the directory containing this script
-cd "$(dirname "$0")"
+SCRIPT_DIR="$(cd -- "$(dirname -- "$0")" && pwd -P)" || exit 1
+cd "$SCRIPT_DIR" || exit 1
 
 # Source common Node.js paths (nvm, Homebrew, system installs)
-export PATH="/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin:/opt/homebrew/sbin:$PATH"
+export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:$PATH:/usr/bin:/bin"
 [ -s "$HOME/.nvm/nvm.sh" ] && \. "$HOME/.nvm/nvm.sh"
-[ -s "$HOME/.nvm/bash_completion" ] && \. "$HOME/.nvm/bash_completion"
 
 # Validate the runtime before JavaScript or dependency installation starts.
 node_help() {

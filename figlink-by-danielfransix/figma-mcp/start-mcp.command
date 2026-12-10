@@ -1,10 +1,10 @@
 #!/bin/bash
-cd "$(dirname "$0")"
+SCRIPT_DIR="$(cd -- "$(dirname -- "$0")" && pwd -P)" || exit 1
+cd "$SCRIPT_DIR" || exit 1
 
 # Finder does not necessarily inherit a developer terminal's Node.js paths.
-export PATH="/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin:/opt/homebrew/sbin:$PATH"
+export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:$PATH:/usr/bin:/bin"
 [ -s "$HOME/.nvm/nvm.sh" ] && \. "$HOME/.nvm/nvm.sh"
-[ -s "$HOME/.nvm/bash_completion" ] && \. "$HOME/.nvm/bash_completion"
 
 node_help() {
   echo "  Install a supported Node.js LTS release (minimum 22.13) from:"
@@ -35,29 +35,37 @@ echo "  ============================================================"
 echo ""
 
 # ── 1. Start Figlink link-server (ws://localhost:9001) ──────────
-FIGLINK_DIR="$(dirname "$0")/../figlink-codebase"
-cd "$FIGLINK_DIR"
+FIGLINK_DIR="$(cd "$SCRIPT_DIR/../figlink-codebase" && pwd -P)" || exit 1
 
-if [ ! -d "link-server/node_modules" ]; then
+# Install before opening another terminal, so a failure stays visible here.
+if [ ! -d "$FIGLINK_DIR/link-server/node_modules" ]; then
     echo "  Installing Figlink dependencies..."
-    (cd link-server && npm install)
+    (cd "$FIGLINK_DIR/link-server" && npm install) || exit 1
+fi
+if [ ! -d "$SCRIPT_DIR/node_modules" ]; then
+    echo "  Installing MCP dependencies..."
+    npm install || exit 1
 fi
 
 echo "  Starting Figlink server on ws://localhost:9001..."
-osascript -e 'tell app "Terminal" to do script "cd \"'"$FIGLINK_DIR"'\" && node start.js"' > /dev/null 2>&1 || true
-
-cd "$(dirname "$0")"
-
-# ── 2. Install MCP deps if needed ───────────────────────────────
-if [ ! -d "node_modules" ]; then
-    echo "  Installing MCP dependencies..."
-    npm install
-    echo ""
+# Pass paths as arguments, never interpolate them into AppleScript source.
+# The launcher restores Finder's Node paths and also checks host dependencies.
+if ! osascript - "$FIGLINK_DIR/Mac Start Figlink.command" "$PATH" <<'APPLESCRIPT'
+on run argv
+    tell application "Terminal"
+        do script "export PATH=" & quoted form of (item 2 of argv) & "; /bin/bash " & quoted form of (item 1 of argv)
+    end tell
+end run
+APPLESCRIPT
+then
+    echo "  Could not open Terminal to start Figlink. Check Terminal automation permissions."
+    exit 1
 fi
 
 # ── 3. Access token (required once the server is exposed through a tunnel) ──
 if [ -z "$FIGLINK_MCP_TOKEN" ]; then
-    FIGLINK_MCP_TOKEN="$(node -e "console.log(require('crypto').randomBytes(24).toString('hex'))")"
+    FIGLINK_MCP_TOKEN="$(node -e "console.log(require('crypto').randomBytes(24).toString('hex'))")" || exit 1
+    [ -n "$FIGLINK_MCP_TOKEN" ] || exit 1
 fi
 export FIGLINK_MCP_TOKEN
 
