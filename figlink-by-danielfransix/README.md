@@ -377,6 +377,8 @@ Prefer one tool per action (the v1 layout)? Start the server with `FIGLINK_MCP_T
 
 Figlink wraps the parts of the Plugin API that are worth a typed command and leaves the rest to `figma_execute`. New effect types (noise, texture, glass, progressive blur), shader paints and any other native paint or effect object pass straight through `create_node`, `set_node_raw`, `create_style` and `set_property`, with no allow-list in the way.
 
+See [Figlink capability findings](figlink-codebase/docs/capability-findings.md) for methods that worked in practice, observed limits and how to share new findings.
+
 | Area | Typed actions |
 |------|---------------|
 | Nodes | create (frame, component, rectangle, ellipse, line, text, vector, section, star, polygon), tree create with rollback, clone, move, resize, group / ungroup, boolean ops, flatten, outline stroke, create component from node |

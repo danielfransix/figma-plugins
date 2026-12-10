@@ -2,6 +2,8 @@
 
 Figlink is a WebSocket bridge that lets an AI agent read and write a live Figma file in real time. A Node.js server (`link-server/server.js`) listens on `ws://localhost:9001`. A Figma plugin connects to it and executes commands on the canvas. CLI tools (`tools/figma.js`, `tools/process.js`) send those commands.
 
+At session startup, read the relevant entries in `docs/capability-findings.md` in the Figlink installation, alongside `tools/` and `prompts/`. Follow its chat review and update instructions when you find reusable Plugin API or Figlink behavior.
+
 ---
 
 ## Reply formatting
@@ -55,8 +57,6 @@ node tools/figma.js fit_section_to_content '{"sectionId":"1:9"}'
 If a command is unavailable in the current file, tell the user it is unavailable and why. Do not rebuild it by hand from frames or lines unless the user asks for that.
 
 Text inside stickies, shapes and connectors is read and written with the normal commands (`get_nodes`, `find_nodes` with `text`, `set_characters`).
-
-FigJam scripting limits (seen in real runs). In `figma_execute`, do not set `textAlignVertical` on a FigJam shape or its label: it fails with `object is not extensible`, and FigJam already centres that text. Native Spec cards are `SPEC_BLOCK` nodes: they have no `resize`, and even reading `node.resize` throws, so do not probe for it. Check an unfamiliar node type with a small script before building a large one on it.
 
 Sections do not resize themselves. `fit_section_to_content` sizes a section around its children (default padding 100 on every side) without moving them on the page. Call it again after adding, moving or removing children.
 
