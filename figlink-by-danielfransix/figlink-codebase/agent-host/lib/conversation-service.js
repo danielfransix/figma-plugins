@@ -109,6 +109,11 @@ function createConversationService(ctx) {
     flushText(rec);
     persist(rec, () => append(rec, type, redact(event)), false);
   }
+  // Managed turns can begin with a FigLink context packet, so an adapter would
+  // derive the title from the packet's header. FigLink titles managed chats from
+  // the user's own first message instead and ignores the adapter's title.
+  const managedTitle = (rec) => rec.value.mode === "managed";
+  const titleFrom = (text) => String(text || "").replace(/\s+/g, " ").trim().slice(0, 80);
   function scopedEvent(rec, event) {
     const turnId = rec.value.inFlight?.messageId || "session";
     return { ...event, turnId, ...(event.id ? { id: turnId + ":" + event.id } : {}),
@@ -219,7 +224,8 @@ function createConversationService(ctx) {
         if (!chat.emitsEvidence) saveEvent(rec, event);
         if (rec.interrupting) return;
         if (event.type === "done") rec.turnDone = event;
-        if (event.type === "error") rec.turnError = event.message || "The agent reported an error.";
+        // A transient notice (for example a stream retry) is shown but is not the turn's outcome.
+        if (event.type === "error" && !event.transient) rec.turnError = event.message || "The agent reported an error.";
         if (event.type === "init" && (event.model || event.sessionId)) persist(rec, () => {
           if (event.model) binding(rec).resolvedModel = event.model;
           if (event.sessionId) { binding(rec).nativeSessionId = event.sessionId; rec.value.sessionId = event.sessionId; }
@@ -231,7 +237,7 @@ function createConversationService(ctx) {
     chat.on("session", (session) => {
       if (!valid()) return;
       try {
-        persist(rec, () => { binding(rec).nativeSessionId = session.sessionId; rec.value.sessionId = session.sessionId; if (session.title) rec.value.title = session.title; }, false);
+        persist(rec, () => { binding(rec).nativeSessionId = session.sessionId; rec.value.sessionId = session.sessionId; if (session.title && !managedTitle(rec)) rec.value.title = session.title; }, false);
         broadcast(rec, { type: "chat.session", ...base(rec) });
       } catch (error) { storageFailed(rec, error); }
     });
@@ -362,6 +368,7 @@ function createConversationService(ctx) {
       outgoingAttachments = validateAttachmentBatch(mergeAttachments(packet.attachments || [], job.attachments));
       persist(rec, () => {
         rec.value.queue.shift(); rec.value.inFlight = { ...job, status: "dispatching", through: packet.through };
+        if (managedTitle(rec) && !rec.value.title) rec.value.title = titleFrom(job.text) || undefined;
         append(rec, "user.message", { messageId: job.messageId, text: job.text, attachments: job.attachments, context: job.context });
         append(rec, "turn.dispatching", { messageId: job.messageId, through: packet.through });
       });

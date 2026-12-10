@@ -56,6 +56,8 @@ If a command is unavailable in the current file, tell the user it is unavailable
 
 Text inside stickies, shapes and connectors is read and written with the normal commands (`get_nodes`, `find_nodes` with `text`, `set_characters`).
 
+FigJam scripting limits (seen in real runs). In `figma_execute`, do not set `textAlignVertical` on a FigJam shape or its label: it fails with `object is not extensible`, and FigJam already centres that text. Native Spec cards are `SPEC_BLOCK` nodes: they have no `resize`, and even reading `node.resize` throws, so do not probe for it. Check an unfamiliar node type with a small script before building a large one on it.
+
 Sections do not resize themselves. `fit_section_to_content` sizes a section around its children (default padding 100 on every side) without moving them on the page. Call it again after adding, moving or removing children.
 
 ---

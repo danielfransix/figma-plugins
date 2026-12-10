@@ -281,3 +281,39 @@ test("Native adapters declare local-read capability across supported modes/trans
     }
   }
 });
+
+test("Codex marks a stream-retry notice transient and a real failure not transient", async (t) => {
+  const home = fixtureHome(t);
+  const harness = loadAdapter("codex", home);
+  const chat = harness.adapter.createChat({ folder: home, transport: "cli" });
+  const rec = eventsOf(chat);
+  await turn(harness, chat, [
+    { type: "thread.started", thread_id: "native-thread" },
+    { type: "error", message: "Reconnecting... 2/5 (stream disconnected before completion: os error 10054)" },
+    { type: "turn.completed" },
+  ]);
+  const retry = rec.ui.find((event) => event.type === "error");
+  assert.equal(retry.transient, true);
+  assert.equal(rec.ui.find((event) => event.type === "done").isError, false);
+  const second = harness.adapter.createChat({ folder: home, transport: "cli" });
+  const secondEvents = eventsOf(second);
+  await turn(harness, second, [{ type: "error", message: "unexpected EOF" }, { type: "turn.failed", error: { message: "Codex turn failed" } }]);
+  assert.ok(secondEvents.ui.filter((event) => event.type === "error").every((event) => !event.transient));
+  assert.equal(secondEvents.ui.find((event) => event.type === "done").isError, true);
+});
+
+test("Codex records a web search with its query once the query is known", async (t) => {
+  const home = fixtureHome(t);
+  const harness = loadAdapter("codex", home);
+  const chat = harness.adapter.createChat({ folder: home, transport: "cli" });
+  const rec = eventsOf(chat);
+  await turn(harness, chat, [
+    { type: "item.started", item: { id: "search-1", type: "web_search", query: "" } },
+    { type: "item.completed", item: { id: "search-1", type: "web_search", query: "figma plugin api spec block" } },
+    { type: "turn.completed" },
+  ]);
+  const uses = rec.evidence.filter((event) => event.type === "tool_use");
+  assert.equal(uses.length, 1);
+  assert.equal(uses[0].input.query, "figma plugin api spec block");
+  assert.equal(rec.evidence.filter((event) => event.type === "tool_result").length, 1);
+});

@@ -254,3 +254,44 @@ test("reused provider IDs stay distinct per turn and late old-adapter output is 
   assert.ok(snap.history.some((item) => item.id === "a:second:item_0"));
   assert.ok(!snap.history.some((item) => /Must not enter/.test(item.text || "")));
 });
+
+test("a transient stream-retry notice does not turn a completed turn into one needing recovery", async (t) => {
+  const f = fixture(t);
+  const conversationId = await f.start();
+  const queued = f.sendTurn("Do the work", "work");
+  const call = await queued;
+  call.chat.public({ type: "error", message: "Reconnecting... 2/5 (stream disconnected before completion)", transient: true });
+  await f.finish(call, conversationId);
+  const record = f.store.get(conversationId);
+  assert.ok(!record.recoveryRequired, "a retried stream that completed is not a failed turn");
+  assert.equal(f.store.events(conversationId, { after: 0, through: record.lastSequence, limit: 500 }).some((event) => event.type === "turn.unknown"), false);
+  // The notice itself is still delivered to the chat.
+  assert.ok(f.inbox.some((item) => item.type === "chat.event" && item.event.type === "error" && item.event.transient));
+});
+
+test("a real agent error still requires recovery and holds the queue", async (t) => {
+  const f = fixture(t);
+  const conversationId = await f.start();
+  const call = await f.sendTurn("Do the work", "work");
+  call.chat.public({ type: "error", message: "Codex turn failed" });
+  await f.finish(call, conversationId);
+  assert.equal(f.store.get(conversationId).recoveryRequired, true);
+});
+
+test("a managed chat is titled from the user's message, not the context packet", async (t) => {
+  const f = fixture(t);
+  const conversationId = await f.start();
+  const call = await f.sendTurn("  Map the   spec\ninto small cards ", "first");
+  call.chat.emit("session", { sessionId: call.chat.sessionId, title: "# FigLink historical conversation context This packet is conve" });
+  await f.finish(call, conversationId);
+  assert.equal(f.store.get(conversationId).title, "Map the spec into small cards");
+});
+
+test("a native chat keeps the title the agent reports", async (t) => {
+  const f = fixture(t);
+  const conversationId = await f.start("native");
+  const call = await f.sendTurn("Native turn", "native");
+  call.chat.emit("session", { sessionId: call.chat.sessionId, title: "Agent title" });
+  await f.finish(call, conversationId);
+  assert.equal(f.store.get(conversationId).title, "Agent title");
+});

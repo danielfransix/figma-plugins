@@ -1,4 +1,4 @@
-import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, InfoIcon, SearchIcon, XIcon } from "@ds/ui/icons";
+import { CheckIcon, ChevronDownIcon, ChevronLeftIcon, SearchIcon, XIcon } from "@ds/ui/icons";
 import { useMemo, useState } from "react";
 import type { ReactElement, ReactNode, SyntheticEvent } from "react";
 import { Button } from "@ds/ui/button";
@@ -15,7 +15,6 @@ import {
 import { Input } from "@ds/ui/input";
 import { Popover, PopoverPopup, PopoverTrigger } from "@ds/ui/popover";
 import { Tabs, TabsList, TabsTab } from "@ds/ui/tabs";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "@ds/ui/tooltip";
 import type { AgentId } from "@/host/protocol.ts";
 import { chatActions, useStore } from "@/host/useStore.ts";
 import { cn } from "@ds/lib/utils";
@@ -197,19 +196,10 @@ export function ModelMenu({ hasMessages, disabled = false, agentSwitchDisabled =
                     ))}
                   </TabsList>
                 </Tabs>
-                <div className="flex items-center gap-x-1 px-2 text-muted-foreground text-xs">
-                  <span>{mode === "native" && activeChatId ? "Another agent or model starts a new chat." : "Models"}</span>
-                  <Tooltip>
-                    <TooltipTrigger render={<Button type="button" size="icon-xs" variant="ghost" className="ds-info-trigger" aria-label="When changes apply" />}>
-                      <InfoIcon className="size-3.5" />
-                    </TooltipTrigger>
-                    <TooltipPopup className="max-w-56">{mode === "managed" ? "FigLink keeps this chat’s context. Agent and model switches wait for accepted work to finish." : "This native session keeps its agent and model. Other supported settings apply to a later message."}</TooltipPopup>
-                  </Tooltip>
+                <div className="relative min-w-0">
+                  <Input size="sm" aria-label="Search models" placeholder="Search models" value={query} onChange={(e) => setQuery(e.target.value)} spellCheck={false} className="[&>[data-slot=input]]:ps-8" />
+                  <SearchIcon aria-hidden="true" className="pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
                 </div>
-                  <div className="relative min-w-0">
-                    <Input size="sm" aria-label="Search models" placeholder="Search models" value={query} onChange={(e) => setQuery(e.target.value)} spellCheck={false} className="[&>[data-slot=input]]:ps-8" />
-                    <SearchIcon aria-hidden="true" className="pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                  </div>
                 <div className="flex max-h-48 flex-col overflow-y-auto" role="group" aria-label="Models">
                   {shown.map((m) => (
                     <Row

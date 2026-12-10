@@ -20,7 +20,7 @@ export const segmentedControlItemLayoutClassName =
   "gap-1.5 [&_svg:not([class*='opacity-'])]:opacity-80 [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:-mx-0.5 [&_svg]:shrink-0";
 
 export const segmentedControlIndicatorSurfaceClassName =
-  "rounded-md border-0 bg-[var(--ds-control-selected)] text-[var(--ds-text-selected)]";
+  "rounded-md border-0 bg-[var(--ds-accent)] text-[var(--ds-on-accent)]";
 
 const SegmentedControlContext: React.Context<SegmentedControlSize> =
   React.createContext<SegmentedControlSize>("default");
@@ -76,9 +76,9 @@ export function SegmentedControlItem({
   const defaultProps = {
     className: cn(
       "relative inline-flex shrink-0 cursor-pointer select-none items-center justify-center whitespace-nowrap rounded-md border-0 font-medium text-base text-muted-foreground outline-2 outline-transparent outline-offset-2 not-disabled:not-data-disabled:hover:text-foreground focus-visible:outline-[var(--ds-focus)] disabled:pointer-events-none disabled:opacity-100 disabled:text-[var(--ds-text-secondary)] data-disabled:pointer-events-none data-disabled:opacity-100 data-disabled:text-[var(--ds-text-secondary)] sm:text-sm",
-      "data-checked:bg-[var(--ds-control-selected)] data-checked:text-[var(--ds-text-selected)] data-checked:font-semibold data-checked:not-disabled:not-data-disabled:hover:bg-[var(--ds-selected-hover)]",
-      "aria-[current=page]:bg-[var(--ds-control-selected)] aria-[current=page]:text-[var(--ds-text-selected)] aria-[current=page]:font-semibold aria-[current=page]:not-disabled:not-data-disabled:hover:bg-[var(--ds-selected-hover)]",
-      "data-pressed:bg-[var(--ds-control-selected)] data-pressed:text-[var(--ds-text-selected)] data-pressed:font-semibold data-pressed:not-disabled:not-data-disabled:hover:bg-[var(--ds-selected-hover)]",
+      "data-checked:bg-[var(--ds-accent)] data-checked:text-[var(--ds-on-accent)] data-checked:font-semibold data-checked:not-disabled:not-data-disabled:hover:bg-[var(--ds-accent-hover)] data-checked:not-disabled:not-data-disabled:hover:text-[var(--ds-on-accent)]",
+      "aria-[current=page]:bg-[var(--ds-accent)] aria-[current=page]:text-[var(--ds-on-accent)] aria-[current=page]:font-semibold aria-[current=page]:not-disabled:not-data-disabled:hover:bg-[var(--ds-accent-hover)] aria-[current=page]:not-disabled:not-data-disabled:hover:text-[var(--ds-on-accent)]",
+      "data-pressed:bg-[var(--ds-accent)] data-pressed:text-[var(--ds-on-accent)] data-pressed:font-semibold data-pressed:not-disabled:not-data-disabled:hover:bg-[var(--ds-accent-hover)] data-pressed:not-disabled:not-data-disabled:hover:text-[var(--ds-on-accent)]",
       segmentedControlItemLayoutClassName,
       segmentedControlItemSizeClassNames[resolvedSize],
       className,

@@ -8,6 +8,7 @@ import { MessageList } from "./MessageList.tsx";
 import { QuoteButton } from "./QuoteButton.tsx";
 import { Button } from "@ds/ui/button";
 import { Input } from "@ds/ui/input";
+import { Spinner } from "@ds/ui/spinner";
 import { Label } from "@ds/ui/label";
 
 export function ChatView({ promptSlot, onOpenSetup }: { promptSlot?: ReactNode; onOpenSetup?: () => void }) {
@@ -62,7 +63,7 @@ export function ChatView({ promptSlot, onOpenSetup }: { promptSlot?: ReactNode; 
         <section className="ds-section flex shrink-0 flex-col gap-x-[var(--ds-gap-related,8px)] gap-y-[var(--ds-vgap-related,10px)]" aria-label="Host connection">
           <div className="flex items-center justify-between gap-x-3 gap-y-[var(--ds-vspace-3)]">
             <p className="m-0 min-w-0 text-xs leading-relaxed" role="status">
-              {connection === "connecting" ? "Reconnecting to the host…" : connection === "auth-failed" ? "Pair again to continue this chat." : "Connection lost. Reconnect to continue."}
+              {connection === "connecting" ? <span className="inline-flex items-center gap-x-2"><Spinner className="size-3 shrink-0" />Reconnecting to the host…</span> : connection === "auth-failed" ? "Pair again to continue this chat." : "Connection lost. Reconnect to continue."}
               <span className="block text-muted-foreground">Your conversation and draft remain here.</span>
             </p>
             {connection !== "auth-failed" && (
@@ -73,9 +74,9 @@ export function ChatView({ promptSlot, onOpenSetup }: { promptSlot?: ReactNode; 
           </div>
           {connection === "auth-failed" && (
             <form className="flex flex-col gap-x-1 gap-y-[var(--ds-vspace-1)]" onSubmit={(event) => { event.preventDefault(); if (token.trim()) void actions.connect(undefined, token.trim()); }}>
-              <Label htmlFor={tokenId}>Pairing token</Label>
+              <Label htmlFor={tokenId} className="sr-only">Pairing token</Label>
               <div className="flex items-start gap-x-[var(--ds-gap-related,8px)] gap-y-[var(--ds-vgap-related,10px)]">
-                <Input id={tokenId} className="min-w-0 flex-1" size="sm" type="password" autoComplete="off" value={token} onChange={(event) => setToken(event.target.value)} />
+                <Input id={tokenId} className="min-w-0 flex-1" size="sm" type="password" autoComplete="off" placeholder="Pairing token" value={token} onChange={(event) => setToken(event.target.value)} />
                 <Button size="sm" type="submit" disabled={!token.trim()}>Reconnect</Button>
               </div>
             </form>
@@ -109,7 +110,7 @@ export function ChatView({ promptSlot, onOpenSetup }: { promptSlot?: ReactNode; 
       )}
       <MessageList messages={chat.messages} busy={busy} />
       <QuoteButton />
-      {promptSlot && hasPrompts ? <div role="region" aria-label="Agent requests" className="flex min-h-0 max-h-[40%] flex-col gap-x-[var(--ds-gap-group,16px)] gap-y-[var(--ds-vgap-group,20px)] overflow-y-auto px-[var(--ds-inset,16px)] py-[var(--ds-vgap-group,20px)]">{promptSlot}</div> : null}
+      {promptSlot && hasPrompts ? <div role="region" aria-label="Agent requests" className="flex min-h-0 max-h-[40%] flex-col overflow-y-auto">{promptSlot}</div> : null}
       <ChatComposer
         draftScope={chat.draftScope || chat.conversationId || chat.chatId}
         carryDraftFrom={chat.carryDraftFrom}

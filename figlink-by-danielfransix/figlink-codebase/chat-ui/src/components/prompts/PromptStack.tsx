@@ -1,10 +1,10 @@
-import { useId, useState } from "react";
+import { Fragment, useId, useState } from "react";
 import type { ReactElement } from "react";
 import { Badge } from "@ds/ui/badge";
 import { ArrowLeftIcon } from "@ds/ui/icons";
 import { Button } from "@ds/ui/button";
 import { IconButton } from "@ds/ui/icon-button";
-import { InfoTip } from "@ds/ui/info-tip";
+import { InfoLabel } from "@/components/InfoLabel.tsx";
 import { Checkbox } from "@ds/ui/checkbox";
 import { Input } from "@ds/ui/input";
 import { DisclosureSummary } from "@ds/ui/disclosure";
@@ -55,14 +55,14 @@ function ToolSummary({ tool, input }: { tool: string; input: unknown }): ReactEl
   }
   if (!s.pairs.length) return null;
   return (
-    <dl className="flex flex-col gap-x-1.5 gap-y-[calc(6px*var(--ds-vertical-space-scale,1.25))] text-xs">
+    <dl className="grid min-w-0 grid-cols-[fit-content(40%)_minmax(0,1fr)] gap-x-2 gap-y-[var(--ds-vspace-1)] text-xs">
       {s.pairs.map((p) => (
-        <div key={p.key} className="flex min-w-0 gap-x-2 gap-y-[var(--ds-vspace-2)]">
-          <dt className="shrink-0 text-muted-foreground">{p.key}</dt>
-          <dd className="min-w-0 flex-1">
+        <Fragment key={p.key}>
+          <dt className="py-[var(--ds-vspace-2)] leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">{p.key}</dt>
+          <dd className="min-w-0">
             <Expandable text={p.value} maxChars={120} maxLines={3} />
           </dd>
-        </div>
+        </Fragment>
       ))}
     </dl>
   );
@@ -84,40 +84,45 @@ function PermissionCard({ request }: { request: PermissionRequest }): ReactEleme
     setSendError(sent ? null : "Response not sent. Try again while connected. Your reason is still shown below.");
   };
   return (
-    <section className="ds-section flex min-w-0 flex-col gap-x-3 gap-y-[var(--ds-vspace-3)]" aria-labelledby={titleId}>
-      <div className="flex items-center justify-between gap-x-2 gap-y-[var(--ds-vspace-2)]">
-        <span className="flex items-center gap-x-1">
-          <span id={titleId} className="font-medium text-xs">Review tool request</span>
-          <InfoTip>Approve this tool call once, or deny it and tell the agent what to change.</InfoTip>
-        </span>
+    <section className="ds-section flex min-h-0 min-w-0 flex-col gap-y-[var(--ds-vspace-3)]" aria-labelledby={titleId}>
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-[var(--ds-vspace-1)]">
+        <InfoLabel label={<span id={titleId} className="font-medium text-xs">Review tool request</span>}>
+          Approve this tool call once, or deny it and tell the agent what to change.
+        </InfoLabel>
         <Badge variant="warning" className="max-w-[60%] truncate" title={request.tool}>{request.tool}</Badge>
       </div>
-      <ToolSummary tool={request.tool} input={request.input} />
-      {request.description && <p className="text-muted-foreground text-xs [overflow-wrap:anywhere]">{request.description}</p>}
-      {request.input !== undefined && <details className="min-w-0 text-xs">
-        <DisclosureSummary>Full tool input</DisclosureSummary>
-        <div className="mt-[var(--ds-vspace-2)]"><Expandable text={JSON.stringify(request.input, null, 2) ?? String(request.input)} code maxLines={12} maxChars={1200} /></div>
-      </details>}
-      {denying && (
-        <div className="flex flex-col gap-x-1 gap-y-[var(--ds-vspace-1)]">
-        <label className="text-xs font-medium" htmlFor={reasonId}>Reason for denying (optional)</label>
-        <Input
-          id={reasonId}
-          size="sm"
-          autoFocus
-          placeholder="Reason (optional)"
-          value={reason}
-          disabled={done}
-          onChange={(e) => setReason(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") answer(false, reason.trim() || undefined);
-          }}
-        />
+      <div className="min-h-0 overflow-y-auto">
+        <div className="ds-stack ds-stack--related">
+          <ToolSummary tool={request.tool} input={request.input} />
+          {request.description && <p className="text-muted-foreground text-xs [overflow-wrap:anywhere]">{request.description}</p>}
+          {request.input !== undefined && (
+            <details className="min-w-0 text-xs">
+              <DisclosureSummary>Full tool input</DisclosureSummary>
+              <div className="mt-[var(--ds-vspace-2)]"><Expandable text={JSON.stringify(request.input, null, 2) ?? String(request.input)} code maxLines={12} maxChars={1200} /></div>
+            </details>
+          )}
+          {denying && (
+            <div className="flex flex-col gap-y-[var(--ds-vspace-1)]">
+              <label className="text-xs font-medium" htmlFor={reasonId}>Reason for denying (optional)</label>
+              <Input
+                id={reasonId}
+                size="sm"
+                autoFocus
+                placeholder="Reason (optional)"
+                value={reason}
+                disabled={done}
+                onChange={(e) => setReason(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") answer(false, reason.trim() || undefined);
+                }}
+              />
+            </div>
+          )}
+          {!connected && <p className="m-0 text-muted-foreground text-xs" role="status">The host is disconnected. This tool call cannot be approved.</p>}
+          {sendError && <p className="m-0 text-destructive-foreground text-xs" role="alert">{sendError}</p>}
         </div>
-      )}
-      {!connected && <p className="m-0 text-muted-foreground text-xs" role="status">The host is disconnected. This tool call cannot be approved.</p>}
-      {sendError && <p className="m-0 text-destructive-foreground text-xs" role="alert">{sendError}</p>}
-      <div className="flex flex-wrap justify-end gap-x-2 gap-y-[var(--ds-vspace-2)]">
+      </div>
+      <div className="flex shrink-0 flex-wrap justify-end gap-x-2 gap-y-[var(--ds-vspace-2)]">
         {denying ? (
           <>
             <IconButton label="Back" disabled={done} onClick={() => setDenying(false)}><ArrowLeftIcon /></IconButton>
@@ -163,8 +168,11 @@ function QuestionBlock({ q, draft, disabled, onChange }: { q: PromptQuestion; dr
     <div className="flex min-w-0 flex-col gap-x-2 gap-y-[var(--ds-vspace-2)]" role="group" aria-labelledby={questionId}>
       <div className="flex items-start gap-x-2 gap-y-[var(--ds-vspace-2)]">
         {q.header && <Badge variant="secondary" size="sm" className="mt-0.5 max-w-[40%] truncate" title={q.header}>{q.header}</Badge>}
-        <p id={questionId} className="min-w-0 font-medium text-sm [overflow-wrap:anywhere]">{q.question}</p>
-        {q.multiSelect && q.options.length > 0 && <InfoTip>Choose all that apply.</InfoTip>}
+        <p id={questionId} className="min-w-0 font-medium text-sm [overflow-wrap:anywhere]">
+          {q.multiSelect && q.options.length > 0 ? (
+            <InfoLabel label={<span className="min-w-0">{q.question}</span>}>Choose all that apply.</InfoLabel>
+          ) : q.question}
+        </p>
       </div>
       {q.options.length === 0 ? otherInput : q.multiSelect ? (
         <div className="flex flex-col gap-x-2 gap-y-[var(--ds-vspace-2)]">
@@ -229,10 +237,9 @@ function QuestionCard({ request }: { request: QuestionRequest }): ReactElement {
   };
   return (
     <section className="ds-section flex min-w-0 flex-col gap-x-4 gap-y-[var(--ds-vspace-4)]" aria-label="Question from the agent">
-      <div className="flex items-center gap-x-1">
-        <span className="font-medium text-muted-foreground text-xs">Question from the agent</span>
-        <InfoTip>Answer each question to continue.</InfoTip>
-      </div>
+      <InfoLabel label={<span className="font-medium text-muted-foreground text-xs">Question from the agent</span>}>
+        Answer each question to continue.
+      </InfoLabel>
       {questions.map((q, i) => (
         <QuestionBlock
           key={`${i}:${q.question}`}
@@ -256,8 +263,9 @@ export function PromptStack(): ReactElement | null {
   const questions = useStore((s) => s.questionRequests);
   const total = permissions.length + questions.length;
   if (total === 0) return null;
+  const singlePermission = total === 1 && permissions.length === 1;
   return (
-    <div className="flex max-h-[60vh] flex-col gap-x-3 gap-y-[var(--ds-vspace-3)] overflow-y-auto">
+    <div className={`flex flex-col gap-y-[var(--ds-vspace-3)] ${singlePermission ? "min-h-0" : "shrink-0"}`}>
       {total > 1 && <div className="px-1 text-muted-foreground text-xs">{total} requests pending</div>}
       {permissions.map((r) => <PermissionCard key={r.requestId} request={r} />)}
       {questions.map((r) => <QuestionCard key={r.requestId} request={r} />)}

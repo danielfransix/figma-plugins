@@ -15,7 +15,7 @@ import type { ComposerValue } from "@ds/ui/composer";
 import { Spinner } from "@ds/ui/spinner";
 import { QuoteChip } from "./QuoteChip.tsx";
 import type { DraftAttachment } from "@/host/store.ts";
-import { InfoTip } from "@ds/ui/info-tip";
+import { InfoLabel } from "@/components/InfoLabel.tsx";
 import { Popover, PopoverCreateHandle, PopoverDescription, PopoverPopup, PopoverTitle, PopoverTrigger } from "@ds/ui/popover";
 import { cn } from "@ds/lib/utils";
 import { ModelMenu } from "./ModelMenu.tsx";
@@ -350,12 +350,9 @@ export function ChatComposer({
                 </PopoverTrigger>
                 <PopoverPopup side="top" align="end" inset="compact">
                   <div className="flex flex-col gap-y-[var(--ds-vspace-1)]">
-                    <div className="flex items-center gap-x-1">
-                      <PopoverTitle className="text-xs">Attach selection</PopoverTitle>
-                      <InfoTip label="How to change the attachment shortcut">
-                        Change the shortcut with the gear icon at the top.
-                      </InfoTip>
-                    </div>
+                    <PopoverTitle className="text-xs">
+                      <InfoLabel label="Attach selection">Change the shortcut with the gear icon at the top.</InfoLabel>
+                    </PopoverTitle>
                     {(!canAttachSelection || shortcutLabel) && (
                       <PopoverDescription className="text-xs">
                         {!connected ? "Reconnect to attach layers." : !canAttachSelection ? (

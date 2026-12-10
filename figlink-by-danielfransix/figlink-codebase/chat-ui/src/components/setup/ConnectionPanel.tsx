@@ -3,7 +3,6 @@ import { Button } from "@ds/ui/button";
 import { Input } from "@ds/ui/input";
 import { Label } from "@ds/ui/label";
 import { DisclosureSummary } from "@ds/ui/disclosure";
-import { InfoTip } from "@ds/ui/info-tip";
 import type { ConnectionStatus } from "@/host/client.ts";
 
 export type ConnectionPanelProps = {
@@ -85,12 +84,9 @@ export function ConnectionPanel({ presentation = "setup", connection, error, hos
       ) : (
         <form className="flex flex-col gap-x-[var(--ds-gap-related,8px)] gap-y-[var(--ds-vgap-related,10px)]" onSubmit={(event) => { event.preventDefault(); if (token.trim() && !connecting) onConnect(); }}>
           <div className="flex flex-col gap-x-1 gap-y-[var(--ds-vspace-1)]">
-            <div className="flex items-center gap-x-1">
-              <Label htmlFor={tokenId}>Pairing token</Label>
-              <InfoTip>{connecting ? "Checking the pairing token…" : "Copy the token from your local agent host."}</InfoTip>
-            </div>
+            <Label htmlFor={tokenId} className="sr-only">Pairing token</Label>
             <div className="flex items-start gap-x-[var(--ds-gap-related,8px)] gap-y-[var(--ds-vgap-related,10px)]">
-              <Input id={tokenId} className="min-w-0 flex-1" autoComplete="off" aria-describedby={actionableError ? errorId : hintId} aria-invalid={connection === "auth-failed" || undefined} disabled={connecting} onChange={(event) => onTokenChange(event.target.value)} placeholder="Paste token" size="sm" spellCheck={false} type="password" value={token} />
+              <Input id={tokenId} className="min-w-0 flex-1" autoComplete="off" aria-describedby={actionableError ? errorId : hintId} aria-invalid={connection === "auth-failed" || undefined} disabled={connecting} onChange={(event) => onTokenChange(event.target.value)} placeholder="Pairing token" size="sm" spellCheck={false} type="password" value={token} />
               <Button disabled={!token.trim() || connecting} size="sm" type="submit">{connecting ? "Connecting…" : "Connect"}</Button>
             </div>
             {actionableError ? <p id={errorId} className="m-0 text-destructive-foreground text-xs leading-relaxed" role="alert">{actionableError}</p>

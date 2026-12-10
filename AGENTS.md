@@ -6,6 +6,7 @@ Repository: `danielfransix/figma-plugins`.
 
 - Confirm the actual Git root and `origin` before changing code. Read any folder-specific `AGENTS.md` that applies to the task.
 - If an `AGENTS.local.md` is present, read it for local preferences and private context. It is optional; a clean clone must work without it or any private Notion account.
+- Before changing the agent host, its adapters or the agent prompt, or before debugging a FigLink chat, read the repository memory's page on FigLink host and FigJam scripting failure lessons if you can reach it through `AGENTS.local.md`. It records how to inspect a chat database safely, known failure causes and decisions not to reverse. Without it, rely on the developer guide and the current source.
 - Keep personal links, credentials, local instructions and generated conversation data out of tracked files. Do not copy private guidance into public documentation.
 - Read the relevant local docs and current source. Preserve unrelated uncommitted changes. Follow the user's current scope and instructions about builds, tests and validation.
 - Use clear, simple writing. State what changed and distinguish source inspection, a successful build and verified runtime behavior.

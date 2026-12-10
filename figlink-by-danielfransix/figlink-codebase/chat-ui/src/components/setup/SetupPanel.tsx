@@ -3,8 +3,9 @@ import type { ReactNode } from "react";
 import { Button } from "@ds/ui/button";
 import { Input } from "@ds/ui/input";
 import { DisclosureSummary } from "@ds/ui/disclosure";
-import { InfoTip } from "@ds/ui/info-tip";
+import { InfoLabel } from "@/components/InfoLabel.tsx";
 import { Label } from "@ds/ui/label";
+import { Spinner } from "@ds/ui/spinner";
 import { CheckIcon } from "@ds/ui/icons";
 import { SegmentedControl, SegmentedControlItem } from "@ds/ui/segmented-control";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "@ds/ui/select";
@@ -78,12 +79,10 @@ export function Segmented<T extends string>(props: {
 }
 
 function Field(props: { label: string; htmlFor?: string; hint?: ReactNode; children: ReactNode }) {
+  const label = <Label htmlFor={props.htmlFor} className="cursor-inherit">{props.label}</Label>;
   return (
     <div className="flex flex-col gap-x-1 gap-y-[var(--ds-vspace-1)]">
-      <div className="flex items-center gap-x-1">
-        <Label htmlFor={props.htmlFor}>{props.label}</Label>
-        {props.hint ? <InfoTip>{props.hint}</InfoTip> : null}
-      </div>
+      {props.hint ? <InfoLabel label={label}>{props.hint}</InfoLabel> : <div className="flex items-center">{label}</div>}
       {props.children}
     </div>
   );
@@ -351,7 +350,7 @@ function SetupPanel() {
                 options={AGENT_OPTIONS.map((option) => ({ ...option, label: `${option.label}${agents && !agents[option.value].installed ? " (not installed)" : ""}` }))}
                 value={effectiveAgent}
               />
-              {!agents ? <p className="text-muted-foreground text-xs" role="status">Checking available agents…</p>
+              {!agents ? <p className="m-0 flex items-center gap-x-2 text-muted-foreground text-xs" role="status"><Spinner className="size-3 shrink-0" />Checking available agents…</p>
                 : !agentInstalled ? <p className="text-muted-foreground text-xs">Choose an installed agent, or install {AGENT_NAMES[effectiveAgent]} on this computer and reconnect.</p>
                 : null}
             </div>

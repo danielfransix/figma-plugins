@@ -8,8 +8,8 @@
   --ds-fallback-secondary: #f5f5f5;
   --ds-fallback-hover: #eee;
   --ds-fallback-text: #1e1e1e;
-  --ds-fallback-text-secondary: #626262;
-  --ds-fallback-text-tertiary: #737373;
+  --ds-fallback-text-secondary: #5b6572;
+  --ds-fallback-text-tertiary: #6f7986;
   --ds-fallback-border: #e6e6e6;
   --ds-fallback-border-strong: #b3b3b3;
   --ds-fallback-danger: #bd2915;
@@ -36,24 +36,29 @@
   --ds-success: var(--figma-color-text-success, var(--ds-fallback-success));
   --ds-warning: var(--figma-color-text-warning, var(--ds-fallback-warning));
   --ds-focus: var(--ds-border-strong);
+  /* Figma blue, used for the active segment/tab and primary buttons. */
+  --ds-accent: var(--figma-color-bg-brand, var(--ds-fallback-brand));
+  --ds-accent-hover: var(--figma-color-bg-brand-hover, var(--ds-fallback-brand-hover));
+  --ds-accent-pressed: color-mix(in srgb, var(--ds-accent) 85%, #000);
+  --ds-on-accent: #fff;
   /* Controls are defined by surfaces, not perimeter strokes. Borders are for
      subtle section dividers; focus/selection use a paired surface and text. */
-  --ds-bg-selected: color-mix(in srgb, var(--ds-text) 10%, var(--ds-bg-secondary));
+  --ds-bg-selected: color-mix(in srgb, var(--ds-accent) 14%, var(--ds-bg));
   --ds-text-selected: var(--ds-text);
   --ds-control-bg: var(--ds-bg-secondary);
-  --ds-control-hover: color-mix(in srgb, var(--ds-text) 8%, var(--ds-control-bg));
-  --ds-choice-bg: color-mix(in srgb, var(--ds-text) 14%, var(--ds-control-bg));
-  --ds-choice-hover: color-mix(in srgb, var(--ds-text) 8%, var(--ds-choice-bg));
+  --ds-control-hover: color-mix(in srgb, var(--ds-accent) 8%, var(--ds-control-bg));
+  --ds-choice-bg: color-mix(in srgb, var(--ds-text) 10%, var(--ds-control-bg));
+  --ds-choice-hover: color-mix(in srgb, var(--ds-accent) 10%, var(--ds-choice-bg));
   --ds-switch-thumb: var(--ds-text);
   --ds-control-selected: var(--ds-bg-selected);
   --ds-control-danger: var(--figma-color-bg-danger-tertiary, color-mix(in srgb, var(--ds-danger) 12%, var(--ds-bg-secondary)));
   --ds-control-danger-hover: color-mix(in srgb, var(--ds-danger) 8%, var(--ds-control-danger));
-  --ds-selected-hover: color-mix(in srgb, var(--ds-text) 8%, var(--ds-bg-selected));
+  --ds-selected-hover: color-mix(in srgb, var(--ds-accent) 8%, var(--ds-bg-selected));
   --ds-container-bg: var(--ds-bg-secondary);
   --ds-overlay-bg: var(--ds-bg);
-  --ds-overlay-border: color-mix(in srgb, var(--ds-text) 10%, var(--ds-overlay-bg));
+  --ds-overlay-border: color-mix(in srgb, var(--ds-text) 8%, var(--ds-overlay-bg));
   --ds-overlay-text: var(--ds-text);
-  --ds-overlay-hover: color-mix(in srgb, var(--ds-text) 8%, var(--ds-overlay-bg));
+  --ds-overlay-hover: color-mix(in srgb, var(--ds-accent) 8%, var(--ds-overlay-bg));
   --ds-overlay-selected: var(--ds-bg-selected);
   --ds-overlay-selected-text: var(--ds-text-selected);
   --ds-scroll-fade-size: 24px;

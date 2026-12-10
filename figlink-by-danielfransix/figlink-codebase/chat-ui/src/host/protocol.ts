@@ -85,7 +85,7 @@ export type ChatEvent =
   | { type: "tool_result"; toolUseId: string; isError: boolean; content: string }
   | { type: "usage"; inputTokens: number; outputTokens: number; costUsd?: number }
   | { type: "done"; sessionId: string; isError: boolean; result?: string }
-  | { type: "error"; message: string };
+  | { type: "error"; message: string; transient?: boolean };
 
 /** One past conversation entry replayed by chat.history (chronological, at most the last 200). */
 export type HistoryItem =

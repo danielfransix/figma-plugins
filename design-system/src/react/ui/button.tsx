@@ -31,7 +31,7 @@ export const buttonVariants = cva(
       },
       variant: {
         default:
-          "bg-primary text-primary-foreground disabled:bg-[var(--ds-control-bg)] data-disabled:bg-[var(--ds-control-bg)] aria-disabled:bg-[var(--ds-control-bg)] not-disabled:not-data-disabled:not-aria-disabled:hover:bg-[var(--ds-brand-hover)] not-disabled:not-data-disabled:not-aria-disabled:active:bg-[var(--ds-brand-pressed)] not-disabled:not-data-disabled:not-aria-disabled:data-pressed:bg-[var(--ds-brand-pressed)] *:data-[slot=button-loading-indicator]:text-[var(--ds-text-secondary)]",
+          "bg-[var(--ds-accent)] text-[var(--ds-on-accent)] disabled:bg-[var(--ds-control-bg)] data-disabled:bg-[var(--ds-control-bg)] aria-disabled:bg-[var(--ds-control-bg)] not-disabled:not-data-disabled:not-aria-disabled:hover:bg-[var(--ds-accent-hover)] not-disabled:not-data-disabled:not-aria-disabled:active:bg-[var(--ds-accent-pressed)] not-disabled:not-data-disabled:not-aria-disabled:data-pressed:bg-[var(--ds-accent-pressed)] *:data-[slot=button-loading-indicator]:text-[var(--ds-text-secondary)]",
         destructive:
           "bg-destructive text-[var(--figma-color-text-ondanger,#fff)] disabled:bg-[var(--ds-control-bg)] data-disabled:bg-[var(--ds-control-bg)] aria-disabled:bg-[var(--ds-control-bg)] not-disabled:not-data-disabled:not-aria-disabled:hover:bg-[var(--figma-color-bg-danger-hover,var(--destructive))] not-disabled:not-data-disabled:not-aria-disabled:active:bg-[var(--figma-color-bg-danger-pressed,var(--destructive))] not-disabled:not-data-disabled:not-aria-disabled:data-pressed:bg-[var(--figma-color-bg-danger-pressed,var(--destructive))] *:data-[slot=button-loading-indicator]:text-[var(--ds-text-secondary)]",
         "destructive-outline":

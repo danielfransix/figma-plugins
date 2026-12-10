@@ -78,7 +78,9 @@ function ToolMessage({ m, active = true }: { m: Msg<"tool">; active?: boolean })
         {m.status === "running" && active ? (
           <Spinner className="size-3.5 shrink-0" />
         ) : m.status === "running" ? (
-          <InfoIcon className="size-3.5 shrink-0 text-muted-foreground" aria-label="No result recorded" />
+          <span className="inline-grid size-3.5 shrink-0 place-items-center text-muted-foreground">
+            <InfoIcon className="size-3" aria-label="No result recorded" />
+          </span>
         ) : m.status === "ok" ? (
           <CheckIcon className="size-3.5 shrink-0 text-success" />
         ) : (
@@ -160,7 +162,7 @@ function Banner({ kind, text }: { kind: "notice" | "error"; text: string }): Rea
       role={error ? "alert" : "status"}
       className={`flex items-start gap-x-2 gap-y-[var(--ds-vspace-2)] rounded-lg px-3 py-[calc(10px*var(--ds-vertical-space-scale,1.25))] text-xs leading-relaxed ${error ? "bg-destructive/8 text-destructive-foreground dark:bg-destructive/16" : "bg-info/8 text-info-foreground dark:bg-info/16"}`}
     >
-      {error ? <AlertCircleIcon className="mt-px size-3.5 shrink-0" /> : <InfoIcon className="mt-px size-3.5 shrink-0" />}
+      {error ? <AlertCircleIcon className="mt-px size-3.5 shrink-0" /> : <InfoIcon className="mt-px size-3 shrink-0" />}
       <span className="min-w-0 whitespace-pre-wrap break-words">{text}</span>
     </div>
   );

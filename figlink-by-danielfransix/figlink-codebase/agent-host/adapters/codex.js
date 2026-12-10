@@ -126,6 +126,9 @@ function normPath(p) {
 
 const INSTR_RE = /<figlink_instructions>[\s\S]*?<\/figlink_instructions>\s*/;
 
+// "Reconnecting... 2/5 (stream disconnected ...)": Codex is retrying, not failing.
+const TRANSIENT_ERROR_RE = /^Reconnecting\.\.\.\s*\d+\s*\/\s*\d+/i;
+
 function cleanTitle(text) {
   return String(text || "").replace(INSTR_RE, "").replace(/\s+/g, " ").trim().slice(0, 80);
 }
@@ -563,7 +566,9 @@ function createChat(opts) {
             }
             break;
           case "web_search":
-            if (phase === "started" || (phase === "completed" && !started.has(id))) toolUse(id, "web_search", { query: item.query });
+            // Codex starts a search with an empty query and fills it in on completion.
+            // Wait for the query rather than recording a search with no query.
+            if ((phase === "started" && item.query) || (phase === "completed" && !started.has(id))) toolUse(id, "web_search", { query: item.query || "" });
             if (phase === "completed") toolResult(id, false, item.query || "");
             break;
           case "error":
@@ -613,7 +618,13 @@ function createChat(opts) {
             break;
           }
           case "error":
-            if (ev.message) emitEvent({ type: "error", message: String(ev.message) });
+            if (ev.message) {
+              const message = String(ev.message);
+              // Codex retries a dropped stream by itself and says so with a plain
+              // error event. A real failure still ends with turn.failed or a
+              // process exit, which report the error and a failed done event.
+              emitEvent({ type: "error", message, ...(TRANSIENT_ERROR_RE.test(message) ? { transient: true } : {}) });
+            }
             break;
           default:
             break;

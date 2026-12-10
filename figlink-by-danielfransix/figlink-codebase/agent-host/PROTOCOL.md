@@ -105,7 +105,7 @@ type ChatEvent =
   | { type: "tool_result"; toolUseId: string; isError: boolean; content: string /* max 4000 chars */ }
   | { type: "usage"; inputTokens: number; outputTokens: number; costUsd?: number }
   | { type: "done"; sessionId: string; isError: boolean; result?: string }
-  | { type: "error"; message: string };
+  | { type: "error"; message: string; transient?: boolean /* a retry notice (for example "Reconnecting... 2/5"), not the turn outcome */ };
 ```
 
 Custom answers: the answer string for a question is either an option label or the user's own text.

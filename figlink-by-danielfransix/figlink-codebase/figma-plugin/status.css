@@ -78,7 +78,7 @@ button:disabled { cursor: default; }
 .host-status:not(:empty) { border-top: 1px solid var(--ds-border); }
 .host-status .figlink-connection { padding: 0; border: 0; }
 .log { border-top: 1px solid var(--ds-border); background: transparent; flex-shrink: 0; }
-.log-toggle { display: flex; width: 100%; align-items: center; gap: 8px; padding: 0 var(--ds-inset); height: 50px; background: transparent; border: 0; color: var(--ds-text-secondary); font-size: var(--ds-font-size); cursor: pointer; text-align: left; }
+.log-toggle { display: flex; width: 100%; align-items: center; gap: 8px; padding: 0 var(--ds-inset); height: 50px; background: transparent; border: 0; color: var(--ds-text); font-size: var(--ds-font-size); cursor: pointer; text-align: left; }
 .log-chevron { display: inline-flex; }
 .log-toggle[aria-expanded="true"] .log-chevron { transform: rotate(180deg); }
 .status-icon { display: inline-block; width: 16px; height: 16px; flex: 0 0 auto; background: currentColor; mask-size: contain; mask-position: center; mask-repeat: no-repeat; -webkit-mask-size: contain; -webkit-mask-position: center; -webkit-mask-repeat: no-repeat; }

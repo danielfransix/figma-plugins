@@ -4,8 +4,9 @@
 .ds-button { appearance: none; display: inline-flex; align-items: center; justify-content: center; gap: var(--ds-space-2); min-width: 0; min-height: var(--ds-control-height); padding: 0 var(--ds-space-3); border: 0; border-radius: var(--ds-radius); background: var(--ds-control-bg); color: var(--ds-text); font: 500 var(--ds-font-size)/var(--ds-line-height) var(--ds-font); white-space: nowrap; cursor: pointer; }
 .ds-button:hover:not(:disabled):not(.ds-button--ghost):not(.ds-text-action):not(.ds-info-trigger) { background: var(--ds-control-hover); }
 .ds-button:active:not(:disabled):not(.ds-button--ghost):not(.ds-text-action):not(.ds-info-trigger) { background: var(--ds-control-selected); }
-.ds-button--primary { background: var(--ds-brand); border-color: transparent; color: var(--ds-onbrand); }
-.ds-button--primary:hover:not(:disabled), .ds-button--primary:active:not(:disabled) { background: var(--ds-brand-hover); }
+.ds-button--primary { background: var(--ds-accent); border-color: transparent; color: var(--ds-on-accent); }
+.ds-button--primary:hover:not(:disabled) { background: var(--ds-accent-hover); }
+.ds-button--primary:active:not(:disabled) { background: var(--ds-accent-pressed); }
 .ds-button--ghost { border-color: transparent; background: transparent; }
 .ds-button--ghost:hover:not(:disabled), .ds-button--ghost:active:not(:disabled) { background: transparent; opacity: 0.7; }
 .ds-button--danger { color: var(--ds-danger); }

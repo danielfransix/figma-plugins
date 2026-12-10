@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { Select, SelectGroup, SelectGroupLabel, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "@ds/ui/select";
+import { Select, SelectGroup, SelectGroupLabel, SelectItem, SelectPopup, SelectSeparator, SelectTrigger, SelectValue } from "@ds/ui/select";
 import { CheckIcon } from "@ds/ui/icons";
 import { AgentIcon } from "@/components/chat-view/AgentIcon.tsx";
 import type { AgentId, ChatMode, ConversationSummary, Session } from "@/host/protocol.ts";
@@ -139,7 +139,8 @@ export function SessionPicker({ sessions, conversations = NO_CONVERSATIONS, valu
             <span className="flex size-4 shrink-0 items-center justify-center" aria-hidden="true">{selectedKey === NEW_SESSION ? <CheckIcon className="size-4" /> : null}</span>
           </span>
         </SelectItem>
-        {managed.length > 0 && <SelectGroup><SelectGroupLabel>FigLink chats</SelectGroupLabel>{managed.map(row)}</SelectGroup>}
+        {managed.length > 0 && <SelectGroup><SelectGroupLabel>FigLink sessions</SelectGroupLabel>{managed.map(row)}</SelectGroup>}
+        {managed.length > 0 && native.length > 0 && <SelectSeparator />}
         {native.length > 0 && <SelectGroup><SelectGroupLabel>Native sessions</SelectGroupLabel>{native.map(row)}</SelectGroup>}
       </SelectPopup>
     </Select>

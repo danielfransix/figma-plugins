@@ -5,13 +5,15 @@ import { Avatar, AvatarFallback } from "@ds/ui/avatar";
 import { Button } from "@ds/ui/button";
 import { IconButton } from "@ds/ui/icon-button";
 import { Input } from "@ds/ui/input";
-import { Popover, PopoverPopup, PopoverTrigger } from "@ds/ui/popover";
+import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "@ds/ui/popover";
 import { Spinner } from "@ds/ui/spinner";
 import { cn } from "@ds/lib/utils";
 import { authorName, filterThreads, shortText, sortThreads } from "@/host/comments.ts";
 import type { CommentAttachment } from "@/host/protocol.ts";
 import { chatActions, useStore } from "@/host/useStore.ts";
 import { effectiveFileKey } from "@/host/store.ts";
+
+const commentDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
 
 /** Paste-a-link field that saves the file key for the current file. Shared by the picker and the header. */
 export function FileLinkField({ onSaved }: { onSaved?: () => void }): ReactElement {
@@ -51,13 +53,14 @@ export function CommentPicker({ disabled }: { disabled?: boolean }): ReactElemen
       <PopoverTrigger render={<Button type="button" size="icon-sm" variant="ghost" aria-label="Attach Figma comments" title="Attach Figma comments" disabled={disabled} />}>
         <MessageSquareIcon />
       </PopoverTrigger>
-      <PopoverPopup side="top" align="end" inset="compact" className="w-80 max-w-[calc(100vw-24px)]">
-        <div className="flex w-full min-w-0 flex-col gap-x-2 gap-y-[var(--ds-vspace-2)]">
+      <PopoverPopup side="top" align="end" inset="compact" className="w-[22rem] max-w-[calc(100vw-24px)]">
+        <div className="flex w-full min-w-0 flex-col gap-y-[var(--ds-vspace-2)]">
+          <PopoverTitle className="text-xs leading-normal">Figma comments</PopoverTitle>
           {!fileKey ? (
             <p className="m-0 text-muted-foreground text-xs">This plugin cannot read the file key. Paste a link to this Figma file.</p>
           ) : (
             <div className="relative">
-              <SearchIcon className="pointer-events-none absolute start-2 top-2 size-3.5 text-muted-foreground" />
+              <SearchIcon className="pointer-events-none absolute start-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search comments" aria-label="Search comments" className="ps-7" />
             </div>
           )}
@@ -70,27 +73,56 @@ export function CommentPicker({ disabled }: { disabled?: boolean }): ReactElemen
           )}
           {comments.status === "loading" && <div className="flex items-center gap-x-2 gap-y-[var(--ds-vspace-2)] text-muted-foreground text-xs"><Spinner className="size-3" /> Loading comments</div>}
           {comments.status === "ready" && threads.length === 0 && <p className="m-0 text-muted-foreground text-xs">{query ? "No matching comments." : "No comments in this file."}</p>}
-          <ul className="m-0 flex max-h-64 list-none flex-col gap-x-1 gap-y-[var(--ds-vspace-1)] overflow-y-auto p-0">
-            {threads.map((t) => {
-              const id = "comment-" + t.id;
-              const on = attached.has(id);
-              return (
-                <li key={t.id}>
-                  <button
-                    type="button"
-                    aria-pressed={on}
-                    onClick={() => (on ? actions.removeAttachment(id) : actions.attachComment(t))}
-                    className={cn("flex w-full cursor-pointer items-start gap-x-2 gap-y-[var(--ds-vspace-2)] rounded-md bg-transparent p-2 text-start text-[var(--ds-overlay-text)] text-xs hover:text-muted-foreground active:text-muted-foreground", on && "bg-[var(--ds-overlay-selected)] hover:bg-[var(--ds-selected-hover)]")}
-                  >
-                    <span className="min-w-0 flex-1">
-                      <span className="flex gap-x-1 gap-y-[var(--ds-vspace-1)] font-medium"><span className="truncate">{authorName(t.author)}</span><span className="shrink-0 font-normal text-muted-foreground">{t.resolvedAt ? "resolved" : "open"}{t.replies.length ? ` · ${t.replies.length} ${t.replies.length === 1 ? "reply" : "replies"}` : ""}</span></span>
-                      <span className="line-clamp-2 break-words">{t.message}</span>
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
+          {threads.length > 0 && (
+            <ul aria-label="Comment threads" className="m-0 max-h-[clamp(0px,calc(var(--available-height)-88px),16rem)] list-none divide-y divide-border overflow-y-auto p-0">
+              {threads.map((thread) => {
+                const id = "comment-" + thread.id;
+                const isAttached = attached.has(id);
+                const author = authorName(thread.author);
+                const createdAt = Date.parse(thread.createdAt ?? "");
+                const initials = author.trim().split(/\s+/, 2).map((word) => Array.from(word)[0]).join("").toUpperCase();
+                const replyCount = thread.replies.length;
+
+                return (
+                  <li key={thread.id}>
+                    <button
+                      type="button"
+                      aria-pressed={isAttached}
+                      onClick={() => (isAttached ? actions.removeAttachment(id) : actions.attachComment(thread))}
+                      className={cn(
+                        "flex w-full cursor-pointer items-start gap-x-2 rounded-md px-2 py-2.5 text-start text-xs text-[var(--ds-overlay-text)] outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--ds-focus)]",
+                        isAttached
+                          ? "bg-[var(--ds-overlay-selected)] hover:bg-[var(--ds-selected-hover)]"
+                          : "bg-transparent hover:bg-[var(--ds-overlay-hover)]",
+                      )}
+                    >
+                      <Avatar aria-hidden="true" className="size-6 [--avatar-size:24px]">
+                        <AvatarFallback>{initials}</AvatarFallback>
+                      </Avatar>
+                      <span className="flex min-w-0 flex-1 flex-col gap-y-[var(--ds-vspace-1)]">
+                        <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
+                          <span className="max-w-full truncate font-semibold">{author}</span>
+                          {Number.isFinite(createdAt) && (
+                            <time className="shrink-0 text-muted-foreground" dateTime={thread.createdAt}>
+                              {commentDate.format(createdAt)}
+                            </time>
+                          )}
+                        </span>
+                        <span className="line-clamp-2 break-words leading-normal">{thread.message}</span>
+                        {(replyCount > 0 || thread.resolvedAt) && (
+                          <span className="flex flex-wrap items-center gap-x-2 text-muted-foreground">
+                            {replyCount > 0 && <span>{replyCount} {replyCount === 1 ? "reply" : "replies"}</span>}
+                            {thread.resolvedAt && <span>Resolved</span>}
+                          </span>
+                        )}
+                      </span>
+                      {isAttached && <CheckIcon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </div>
       </PopoverPopup>
     </Popover>

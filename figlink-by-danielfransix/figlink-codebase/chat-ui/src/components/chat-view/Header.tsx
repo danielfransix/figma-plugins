@@ -29,6 +29,7 @@ export function Header({
   const [linkOpen, setLinkOpen] = useState(false);
   const fileName = useStore((s) => s.fileInfo?.fileName);
   const hasKey = useStore((s) => !!effectiveFileKey(s));
+  const chatTitle = chat.title || "New chat";
   const switching = !!chat.pendingSwitch;
   const workspaceDisabled = !connected || busy || chat.starting || switching;
   const workspaceReason = !connected ? "Reconnect before changing workspace."
@@ -39,32 +40,37 @@ export function Header({
     <header className="flex shrink-0 flex-col gap-x-[var(--ds-gap-related,8px)] gap-y-[var(--ds-vgap-related,10px)] border-b px-[var(--ds-inset,16px)] py-[var(--ds-vspace-3)]">
       <div className="flex items-center gap-x-[var(--ds-gap-related,8px)] gap-y-[var(--ds-vgap-related,10px)]">
         <div className="flex min-w-0 flex-1 items-center gap-x-1">
-          <h1 className="m-0 min-w-0 truncate font-semibold text-sm leading-normal" title={chat.title || "New chat"}>
-            {chat.title || "New chat"}
+          <h1 className="m-0 min-w-0 font-semibold text-sm leading-normal">
+            {fileName ? (
+              <Popover open={linkOpen} onOpenChange={setLinkOpen}>
+                <Tooltip disabled={linkOpen}>
+                  <TooltipTrigger
+                    render={hasKey ? <span tabIndex={0} className="cursor-help" /> : (
+                      <PopoverTrigger render={<button type="button" className="cursor-pointer text-inherit" aria-label={`${chatTitle}: File context and file link`} />} />
+                    )}
+                    className="group inline-flex min-w-0 max-w-full items-center gap-x-1 rounded-sm text-left align-top"
+                  >
+                    <span className="min-w-0 truncate">{chatTitle}</span>
+                    <InfoIcon aria-hidden="true" className="size-3 shrink-0 text-muted-foreground group-hover:text-foreground" />
+                  </TooltipTrigger>
+                  <TooltipPopup side="bottom" align="start">
+                    <span className="block max-w-64 truncate" title={fileName}>Working in {fileName}</span>
+                  </TooltipPopup>
+                </Tooltip>
+                {!hasKey && (
+                  <PopoverPopup side="bottom" align="start" className="w-72 max-w-[calc(100vw-1rem)]">
+                    <div className="flex min-w-0 flex-col gap-y-[var(--ds-vgap-related,10px)]">
+                      <p className="m-0 truncate text-muted-foreground text-xs" title={fileName}>Working in {fileName}</p>
+                      <details className="min-w-0 text-xs">
+                        <DisclosureSummary>Add file link</DisclosureSummary>
+                        <div className="mt-[var(--ds-vspace-2)]"><FileLinkField onSaved={() => setLinkOpen(false)} /></div>
+                      </details>
+                    </div>
+                  </PopoverPopup>
+                )}
+              </Popover>
+            ) : <span className="block truncate" title={chatTitle}>{chatTitle}</span>}
           </h1>
-          {fileName && (hasKey ? (
-            <Tooltip>
-              <TooltipTrigger render={<Button variant="ghost" size="icon-xs" aria-label="File context" className="ds-info-trigger shrink-0" />}>
-                <InfoIcon />
-              </TooltipTrigger>
-              <TooltipPopup side="bottom" align="start"><span className="block max-w-64 truncate" title={fileName}>Working in {fileName}</span></TooltipPopup>
-            </Tooltip>
-          ) : (
-            <Popover open={linkOpen} onOpenChange={setLinkOpen}>
-              <PopoverTrigger render={<Button variant="ghost" size="icon-xs" aria-label="File context and file link" className="ds-info-trigger shrink-0" />}>
-                <InfoIcon />
-              </PopoverTrigger>
-              <PopoverPopup side="bottom" align="start" className="w-72 max-w-[calc(100vw-1rem)]">
-                <div className="flex min-w-0 flex-col gap-y-[var(--ds-vgap-related,10px)]">
-                  <p className="m-0 truncate text-muted-foreground text-xs" title={fileName}>Working in {fileName}</p>
-                  <details className="min-w-0 text-xs">
-                    <DisclosureSummary>Add file link</DisclosureSummary>
-                    <div className="mt-[var(--ds-vspace-2)]"><FileLinkField onSaved={() => setLinkOpen(false)} /></div>
-                  </details>
-                </div>
-              </PopoverPopup>
-            </Popover>
-          ))}
         </div>
         <Popover open={settingsOpen} onOpenChange={setSettingsOpen}>
           <PopoverTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Chat settings" title="Chat settings" />}>
