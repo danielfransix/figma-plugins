@@ -59,7 +59,7 @@ export function ToolbarInput({
   return (
     <ToolbarPrimitive.Input
       className={cn(
-        "h-8 min-w-0 rounded-md border-0 bg-[var(--ds-control-bg)] px-2 text-foreground caret-[var(--ds-brand)] outline-none shadow-none placeholder:text-muted-foreground not-disabled:not-read-only:hover:bg-[var(--ds-control-hover)] focus:bg-[var(--ds-control-selected)] focus:not-disabled:not-read-only:hover:bg-[var(--ds-selected-hover)] aria-invalid:bg-[var(--ds-control-danger)] aria-invalid:not-disabled:not-read-only:hover:bg-[var(--ds-control-danger-hover)] aria-invalid:text-destructive-foreground aria-invalid:caret-[var(--ds-danger)] disabled:cursor-default disabled:opacity-100 disabled:text-[var(--ds-text-secondary)] read-only:caret-transparent read-only:focus:bg-[var(--ds-control-bg)]",
+        "h-8 min-w-0 rounded-md border border-transparent bg-[var(--ds-control-bg)] px-2 text-foreground caret-[var(--ds-brand)] outline-none shadow-none placeholder:text-muted-foreground not-disabled:not-read-only:hover:border-[var(--ds-border-strong)] focus:border-[var(--ds-border-strong)] aria-invalid:bg-[var(--ds-control-danger)] aria-invalid:not-disabled:not-read-only:hover:bg-[var(--ds-control-danger-hover)] aria-invalid:text-destructive-foreground aria-invalid:caret-[var(--ds-danger)] disabled:cursor-default disabled:opacity-100 disabled:text-[var(--ds-text-secondary)] read-only:caret-transparent read-only:focus:bg-[var(--ds-control-bg)]",
         className,
       )}
       data-slot="toolbar-input"

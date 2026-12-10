@@ -23,7 +23,7 @@ export function Textarea({
       className={
         cn(
           !unstyled &&
-            "relative inline-grid w-full rounded-lg border border-transparent bg-[var(--ds-control-bg)] text-base shadow-none ring-0 transition-colors not-has-disabled:not-has-[[readonly]]:not-has-focus:not-has-[[aria-invalid=true]]:hover:bg-[var(--ds-control-hover)] not-has-disabled:not-has-[[readonly]]:not-has-focus:has-[[aria-invalid=true]]:hover:bg-[var(--ds-control-danger-hover)] has-focus:bg-[var(--ds-control-selected)] has-[[aria-invalid=true]]:bg-[var(--ds-control-danger)] has-[[aria-invalid=true]]:has-focus:bg-[var(--ds-control-danger)] has-disabled:cursor-not-allowed has-[[readonly]]:cursor-text sm:text-sm",
+            "relative inline-grid w-full rounded-lg border border-transparent bg-[var(--ds-control-bg)] text-base shadow-none ring-0 transition-colors not-has-disabled:not-has-[[readonly]]:not-has-focus:not-has-[[aria-invalid=true]]:hover:border-[var(--ds-border-strong)] not-has-disabled:not-has-[[readonly]]:not-has-focus:has-[[aria-invalid=true]]:hover:bg-[var(--ds-control-danger-hover)] has-focus:border-[var(--ds-border-strong)] has-[[aria-invalid=true]]:bg-[var(--ds-control-danger)] has-[[aria-invalid=true]]:has-focus:bg-[var(--ds-control-danger)] has-disabled:cursor-not-allowed has-[[readonly]]:cursor-text sm:text-sm",
           className,
         ) || undefined
       }

@@ -166,8 +166,8 @@ function QuestionBlock({ q, draft, disabled, onChange }: { q: PromptQuestion; dr
   );
   return (
     <div className="flex min-w-0 flex-col gap-x-2 gap-y-[var(--ds-vspace-2)]" role="group" aria-labelledby={questionId}>
-      <div className="flex items-start gap-x-2 gap-y-[var(--ds-vspace-2)]">
-        {q.header && <Badge variant="secondary" size="sm" className="mt-0.5 max-w-[40%] truncate" title={q.header}>{q.header}</Badge>}
+      <div className="flex min-w-0 flex-col items-start gap-x-2 gap-y-[var(--ds-vspace-2)]">
+        {q.header && <Badge variant="secondary" size="sm" className="max-w-full truncate" title={q.header}>{q.header}</Badge>}
         <p id={questionId} className="min-w-0 font-medium text-sm [overflow-wrap:anywhere]">
           {q.multiSelect && q.options.length > 0 ? (
             <InfoLabel label={<span className="min-w-0">{q.question}</span>}>Choose all that apply.</InfoLabel>

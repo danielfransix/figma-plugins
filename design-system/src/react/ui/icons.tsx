@@ -15,6 +15,7 @@ export {
   ArrowElbowDownLeftIcon as CornerDownLeftIcon,
   ArrowElbowDownRightIcon as CornerDownRightIcon,
   FileIcon,
+  ImageIcon,
   InfoIcon,
   PaperclipIcon,
   QueueIcon,

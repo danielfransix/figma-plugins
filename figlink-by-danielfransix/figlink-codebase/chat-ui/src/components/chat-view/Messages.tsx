@@ -5,6 +5,7 @@ import { Badge } from "@ds/ui/badge";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ds/ui/collapsible";
 import { Spinner } from "@ds/ui/spinner";
 import type { ChatMessage } from "@/host/store.ts";
+import { ImageChip } from "./ImageChip.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { limitChips, truncateResult } from "./text.ts";
 import { displayToolName, formatToolInput, summarizeToolInput } from "./toolSummary.ts";
@@ -20,13 +21,7 @@ function UserMessage({ m, image }: { m: Msg<"user">; image?: string }): ReactEle
         <div className="flex max-w-[90%] flex-wrap items-center justify-end gap-x-2 gap-y-[var(--ds-vspace-2)]">
           {extras.map((x, i) =>
             x.kind === "image" ? (
-              <img
-                key={i}
-                src={`data:${x.mime};base64,${x.data}`}
-                alt={x.name}
-                title={x.name}
-                className="h-16 w-auto max-w-32 rounded-lg object-cover"
-              />
+              <ImageChip key={i} src={`data:${x.mime};base64,${x.data}`} name={x.name} />
             ) : (
               <Badge key={i} variant="secondary" size="lg" className="max-w-48" title={x.kind === "file" ? x.path : x.text}>
                 <FileIcon />
@@ -44,7 +39,7 @@ function UserMessage({ m, image }: { m: Msg<"user">; image?: string }): ReactEle
       {(m.attachments.nodes > 0 || m.attachments.image) && (
         <div className="flex max-w-[90%] flex-wrap items-center justify-end gap-x-2 gap-y-[var(--ds-vspace-2)]">
           {image && (
-            <img src={image} alt="Selection screenshot" className="h-12 w-auto max-w-28 rounded-lg object-cover" />
+            <ImageChip src={image} name="Screenshot" />
           )}
           {shown.map((n, i) => (
             <Badge key={i} variant="secondary" size="lg" className="max-w-36">

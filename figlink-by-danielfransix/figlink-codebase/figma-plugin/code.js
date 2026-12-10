@@ -126,7 +126,8 @@ function regenerateFileId() {
   if (typeof postChatFileInfo === 'function') postChatFileInfo();
 }
 
-figma.showUI(__html__, { width: 500, height: 300, title: 'Figlink', themeColors: true });
+// First open: portrait 2:3. A size the user chose later is restored on chat/ready.
+figma.showUI(__html__, { width: 400, height: 600, title: 'Figlink', themeColors: true });
 announceFileInfo();
 if (fileIdentity.idSource === 'ephemeral') {
   logToUi('warn', 'This file is read-only, so Figlink could not store an id in it. It uses an id that lasts only for this session.');
@@ -309,9 +310,7 @@ figma.ui.onmessage = async (msg) => {
   }
   // UI control messages (not Figma API commands)
   if (msg.type === 'resize') {
-    if (chatUserSized) return; // the user sized the window with the chat's resize handle
-    figma.ui.resize(500, msg.height);
-    return;
+    return; // the window keeps its portrait default or the size the user chose with the resize handle
   }
   if (msg.type === 'close_plugin') {
     figma.closePlugin();

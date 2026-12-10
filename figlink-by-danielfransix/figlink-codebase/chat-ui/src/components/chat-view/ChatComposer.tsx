@@ -1,5 +1,5 @@
 import { ArrowUpIcon, BoxSelectIcon, FileIcon, PaperclipIcon, SquareIcon, XIcon } from "@ds/ui/icons";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { ClipboardEvent, DragEvent, KeyboardEvent, ReactElement } from "react";
 import { Button } from "@ds/ui/button";
 import { IconButton } from "@ds/ui/icon-button";
@@ -11,7 +11,7 @@ import {
   ComposerSubmit,
   getComposerText,
 } from "@ds/ui/composer";
-import type { ComposerValue } from "@ds/ui/composer";
+import type { ComposerTokenPart, ComposerValue } from "@ds/ui/composer";
 import { Spinner } from "@ds/ui/spinner";
 import { QuoteChip } from "./QuoteChip.tsx";
 import type { DraftAttachment } from "@/host/store.ts";
@@ -22,6 +22,7 @@ import { ModelMenu } from "./ModelMenu.tsx";
 import { QueuedMessages } from "./QueuedMessages.tsx";
 import { composerSubmitMode, isMacPlatform } from "@/host/composer-keys.ts";
 import type { QueueItem } from "@/host/protocol.ts";
+import { ImageChip } from "./ImageChip.tsx";
 import { CommentChip, CommentPicker } from "./CommentPicker.tsx";
 
 const mac = isMacPlatform(typeof navigator === "undefined" ? undefined : navigator);
@@ -78,14 +79,7 @@ const chipClass = "flex h-6 max-w-40 min-w-0 items-center gap-x-1 gap-y-[var(--d
 /** One attachment inside the field: layer, image thumbnail, file or "+N more". */
 function AttachmentChip({ d, onRemove }: { d: Exclude<DraftAttachment, { kind: "quote" }>; onRemove: () => void }): ReactElement {
   if (d.kind === "comment") return <CommentChip comment={d.thread} onRemove={onRemove} />;
-  if (d.kind === "image") {
-    return (
-      <div className="relative size-9 shrink-0" title={d.name}>
-        <img src={`data:${d.mime};base64,${d.data}`} alt={d.name} className="size-9 rounded-md object-cover" />
-        <RemoveButton name={d.name} onRemove={onRemove} className="absolute -end-1.5 -top-1.5 bg-background" />
-      </div>
-    );
-  }
+  if (d.kind === "image") return <></>; // images live inline in the field as tokens
   if (d.kind === "node") {
     return (
       <div className={chipClass} title={`${d.name} (${d.nodeType.toLowerCase()})`}>
@@ -206,6 +200,36 @@ export function ChatComposer({
   const quotes = drafts.filter((d): d is Extract<DraftAttachment, { kind: "quote" }> => d.kind === "quote");
   const uploading = drafts.some((d) => d.kind === "file" && d.status === "uploading");
 
+  // Images sit inline in the field as chips. Drafts own the data; tokens in the value mirror them:
+  // a new image draft gets a token, a token the user deletes drops its draft, an orphan token is stripped.
+  const knownImages = useRef(new Set<string>());
+  const imageDrafts = drafts.filter((d): d is Extract<DraftAttachment, { kind: "image" }> => d.kind === "image");
+  useEffect(() => {
+    const ids = new Set(imageDrafts.map((d) => d.id));
+    const tokenIds = new Set(value.flatMap((p) => (p.type !== "text" && p.kind === "image" ? [p.id] : [])));
+    let next: ComposerValue = value;
+    const added: ComposerTokenPart[] = [];
+    for (const d of imageDrafts) {
+      if (!knownImages.current.has(d.id)) {
+        knownImages.current.add(d.id);
+        if (!tokenIds.has(d.id)) added.push({ type: "mention", id: d.id, label: d.name, trigger: "", kind: "image", text: "" });
+      } else if (!tokenIds.has(d.id)) {
+        onRemoveAttachment(d.id); // the user deleted the chip from the text
+      }
+    }
+    const stripped = next.some((p) => p.type !== "text" && p.kind === "image" && !ids.has(p.id));
+    if (stripped) next = next.filter((p) => !(p.type !== "text" && p.kind === "image" && !ids.has(p.id)));
+    if (added.length) next = [...next, ...added, { type: "text", text: " " }];
+    if (next !== value) changeValue(next);
+    for (const id of [...knownImages.current]) if (!ids.has(id)) knownImages.current.delete(id);
+  });
+  const renderToken = (token: ComposerTokenPart) => {
+    if (token.kind !== "image") return undefined;
+    const d = imageDrafts.find((x) => x.id === token.id);
+    if (!d) return null;
+    return <ImageChip src={`data:${d.mime};base64,${d.data}`} name={d.name} onRemove={() => onRemoveAttachment(d.id)} className="mx-0.5 inline-flex align-middle [--ds-control-bg:var(--ds-bg)]" />;
+  };
+
   const submit = async (v: ComposerValue, steer = false) => {
     if (!connected || sendDisabled || sending.current) return;
     const submittedText = getComposerText(v);
@@ -292,7 +316,7 @@ export function ChatComposer({
           submitDisabled={!connected || sendDisabled || uploading || submitting}
           className="[--composer-max-rows:6] [--composer-padding:var(--ds-gap-related,8px)]"
         >
-          {drafts.length > 0 && (
+          {drafts.some((d) => d.kind !== "image") && (
             <div className="flex flex-wrap items-center gap-x-[var(--ds-gap-related,8px)] gap-y-[var(--ds-vgap-related,10px)] px-2 pt-[var(--ds-vspace-2)] [--ds-control-bg:var(--ds-bg)]" aria-label="Attachments">
               {drafts.map((d) => d.kind === "quote" ? null : (
                 <AttachmentChip key={d.id} d={d} onRemove={() => onRemoveAttachment(d.id)} />
@@ -301,7 +325,7 @@ export function ChatComposer({
             </div>
           )}
           <ComposerInput
-            render={<textarea rows={1} />}
+            renderToken={renderToken}
             className="py-2 leading-normal"
             placeholder={!connected ? "Keep writing. Reconnect to send." : sendDisabled ? "Keep writing. Your draft is kept." : busy ? "Write the next message…" : "Ask the agent…"}
             aria-label="Message"

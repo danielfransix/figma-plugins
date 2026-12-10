@@ -51,7 +51,7 @@ export function ShortcutControl(): ReactElement {
       <div className="flex items-center gap-x-2 gap-y-[var(--ds-vspace-2)]">
         <TooltipProvider>
           <Tooltip>
-            <TooltipTrigger render={<kbd tabIndex={0} className="flex h-8 min-w-0 flex-1 items-center truncate rounded-md bg-[var(--ds-control-bg)] px-2 font-medium font-sans text-sm hover:bg-[var(--ds-control-hover)] sm:h-7" aria-live="polite" aria-atomic="true" />}>
+            <TooltipTrigger render={<kbd tabIndex={0} className="flex h-8 min-w-0 flex-1 items-center truncate rounded-md border border-transparent bg-[var(--ds-control-bg)] px-2 font-medium font-sans text-sm hover:border-[var(--ds-border-strong)] sm:h-7" aria-live="polite" aria-atomic="true" />}>
               {recording ? "Press the new shortcut..." : label}
             </TooltipTrigger>
             <TooltipPopup className="max-w-64">{hint}</TooltipPopup>
