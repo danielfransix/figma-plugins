@@ -3,6 +3,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
+// Resolve symlinks and Windows 8.3 names so path assertions match what the OS reports (/private/var, RUNNER~1).
+const TMP = fs.realpathSync.native(os.tmpdir());
 const path = require("node:path");
 const vm = require("node:vm");
 const crypto = require("node:crypto");
@@ -15,14 +17,14 @@ const { persistAttachments, validateAttachmentBatch, MAX_BYTES } = require("../l
 const cleanups = new Map();
 
 function temporary(t) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "figlink-storage-test-"));
+  const root = fs.mkdtempSync(path.join(TMP, "figlink-storage-test-"));
   const initialCwd = process.cwd();
   cleanups.set(root, []);
   t.after(() => {
     for (const cleanup of cleanups.get(root).reverse()) cleanup();
     cleanups.delete(root);
     const actual = path.resolve(root);
-    assert.equal(path.dirname(actual), path.resolve(os.tmpdir()));
+    assert.equal(path.dirname(actual), path.resolve(TMP));
     assert.ok(path.basename(actual).startsWith("figlink-storage-test-"));
     const relative = path.relative(actual, process.cwd());
     if (!relative || (!relative.startsWith(".." + path.sep) && !path.isAbsolute(relative))) process.chdir(initialCwd);

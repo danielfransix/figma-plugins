@@ -3,6 +3,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
+// Resolve symlinks and Windows 8.3 names so path assertions match what the OS reports (/private/var, RUNNER~1).
+const TMP = fs.realpathSync.native(os.tmpdir());
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { createStore } = require("../lib/conversation-store");
@@ -13,7 +15,7 @@ const hash = bytes => crypto.createHash("sha256").update(bytes).digest("hex");
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l1sAAAAASUVORK5CYII=", "base64");
 
 function fixture(t) {
-  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "figlink-context-transfer-"));
+  const temporary = fs.mkdtempSync(path.join(TMP, "figlink-context-transfer-"));
   const dataDir = path.join(temporary, "data");
   const store = createStore({ dataDir });
   const conversation = store.createConversation({ id: "conversation-1", folder: path.join(temporary, "workspace"), mode: "managed", agent: "claude", model: "test-claude", options: { permissionMode: "manual", transport: "cli" } });
@@ -22,7 +24,7 @@ function fixture(t) {
   t.after(() => {
     store.close();
     const resolved = path.resolve(temporary);
-    assert.equal(path.dirname(resolved), path.resolve(os.tmpdir()));
+    assert.equal(path.dirname(resolved), path.resolve(TMP));
     assert.ok(path.basename(resolved).startsWith("figlink-context-transfer-"));
     fs.rmSync(resolved, { recursive: true, force: true });
   });

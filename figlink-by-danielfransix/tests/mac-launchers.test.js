@@ -2,6 +2,8 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
+// Resolve symlinks and Windows 8.3 names so path assertions match what the OS reports (/private/var, RUNNER~1).
+const TMP = fs.realpathSync.native(os.tmpdir());
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const root = path.resolve(__dirname, '../figlink-codebase');
@@ -17,7 +19,7 @@ for (const relative of scripts) test(`${relative}: Bash syntax and LF encoding`,
 });
 
 function runLauncher(relative, overrides = {}) {
-  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'figlink-mac-'));
+  const temp = fs.mkdtempSync(path.join(TMP, 'figlink-mac-'));
   const install = path.join(temp, `install space 'quote' \"double\" ü`);
   // Windows filenames cannot contain double quotes; apostrophes and Unicode still exercise quoting.
   const base = process.platform === 'win32' ? install.replaceAll('"', '') : install;
@@ -40,7 +42,7 @@ function runLauncher(relative, overrides = {}) {
     env: { ...process.env, HOME: shellPath(home), BASH_ENV: shellPath(bashEnv), QA_BIN: shellPath(bin), PATH: shellPath(bin) + ':/usr/bin:/bin', QA_LOG: shellPath(log), QA_APPLE: shellPath(apple), ...overrides },
   });
   const output = { ...result, log: fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '', apple: fs.existsSync(apple) ? fs.readFileSync(apple, 'utf8') : '', codebase: shellPath(codebase), mcp: shellPath(mcp) };
-  assert.equal(path.dirname(path.resolve(temp)), path.resolve(os.tmpdir()));
+  assert.equal(path.dirname(path.resolve(temp)), path.resolve(TMP));
   assert.ok(path.basename(temp).startsWith('figlink-mac-'));
   fs.rmSync(temp, { recursive: true, force: true });
   return output;
