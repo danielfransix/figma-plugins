@@ -2,6 +2,8 @@
 @import "tailwindcss";
 @source "./src/react";
 
+/* Tailwind v4 wraps hover: in @media (hover:hover), which is false in some Windows/touch and embedded webviews, so no hover state paints. Plugin windows are desktop UI: match :hover directly. */
+@custom-variant hover (&:hover);
 @custom-variant dark (&:is(.dark *, [data-ds-theme=dark] *));
 
 /* Options share one text inset. Selection and navigation use fills, not a
@@ -16,26 +18,25 @@
 [data-slot="select-item"][aria-selected="true"]:not([data-disabled])[data-highlighted] {
   background: var(--ds-selected-hover);
 }
-@media (hover: hover) and (pointer: fine) {
-  [data-slot="composer"]:not([data-disabled]):not([data-readonly]):not(:has([data-slot="composer-input"]:focus)):hover {
-    border-color: var(--ds-overlay-border);
-  }
-  [data-slot="composer-item"]:not(:disabled):not([data-disabled]):hover {
-    background: var(--ds-overlay-hover);
-  }
-  /* Retain the field's own surface on a filled card; a faint inset edge
-     distinguishes hover without adding layout width or a persistent ring. */
-  :is([data-slot="select-trigger"], [data-slot="select-button"]):not(:disabled):not([data-disabled]):not([aria-invalid="true"]):not([data-popup-open]):hover {
-    background: var(--ds-control-hover);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ds-text) 18%, transparent);
-  }
-  [data-slot="select-item"]:not([data-disabled]):hover {
-    background: var(--ds-overlay-hover);
-  }
-  [data-slot="select-item"][aria-selected="true"]:not([data-disabled]):hover {
-    background: var(--ds-selected-hover);
-  }
+[data-slot="composer"]:not([data-disabled]):not([data-readonly]):not(:has([data-slot="composer-input"]:focus)):hover {
+  border-color: var(--ds-overlay-border);
 }
+[data-slot="composer-item"]:not(:disabled):not([data-disabled]):hover {
+  background: var(--ds-overlay-hover);
+}
+/* Retain the field's own surface on a filled card; a faint inset edge
+   distinguishes hover without adding layout width or a persistent ring. */
+:is([data-slot="select-trigger"], [data-slot="select-button"]):not(:disabled):not([data-disabled]):not([aria-invalid="true"]):not([data-popup-open]):hover {
+  background: var(--ds-control-hover);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ds-text) 18%, transparent);
+}
+[data-slot="select-item"]:not([data-disabled]):hover {
+  background: var(--ds-overlay-hover);
+}
+[data-slot="select-item"][aria-selected="true"]:not([data-disabled]):hover {
+  background: var(--ds-selected-hover);
+}
+
 
 /* Compact panel: the plugin window is ~380px wide, so apply the "sm:" (desktop) sizes always. */
 @theme {

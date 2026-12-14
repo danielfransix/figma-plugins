@@ -89,11 +89,11 @@ export function standardHost(token = "good", opts?: { queue?: boolean }) {
           echo({ type: "chat.accepted", chatId: msg.chatId, messageId: msg.messageId });
           if (!r.busy) {
             r.busy = true;
-            ws.receive({ type: "chat.user_message", chatId: msg.chatId, messageId: msg.messageId, text: msg.text, attachments: msg.attachments });
+            ws.receive({ type: "chat.user_message", chatId: msg.chatId, messageId: msg.messageId, text: msg.text, ...(msg.displayText !== undefined ? { displayText: msg.displayText } : {}), attachments: msg.attachments });
             emitState(ws, msg.chatId);
             return;
           }
-          r.queue.push({ messageId: msg.messageId, text: msg.text, attachments: (msg.attachments || []).length });
+          r.queue.push({ messageId: msg.messageId, text: msg.text, ...(msg.displayText !== undefined ? { displayText: msg.displayText } : {}), attachments: (msg.attachments || []).length });
           emitQueue(ws, msg.chatId);
           emitState(ws, msg.chatId);
           if (msg.steer) steer(ws, msg.chatId, msg.messageId);
@@ -143,7 +143,7 @@ export function standardHost(token = "good", opts?: { queue?: boolean }) {
         break;
       case "chat.send":
         echo({ type: "chat.accepted", chatId: msg.chatId, messageId: msg.messageId });
-        ws.receive({ type: "chat.user_message", chatId: msg.chatId, messageId: msg.messageId, text: msg.text, attachments: msg.attachments });
+        ws.receive({ type: "chat.user_message", chatId: msg.chatId, messageId: msg.messageId, text: msg.text, ...(msg.displayText !== undefined ? { displayText: msg.displayText } : {}), attachments: msg.attachments });
         break;
       case "chat.start":
         echo({ type: "chat.started", chatId: msg.chatId, sessionId: msg.sessionId || "sess-1", title: "Hello" });

@@ -100,12 +100,11 @@ button:disabled { cursor: default; }
 .footer-version, .footer-sep { color: var(--ds-text-tertiary); font-size: 11px; }
 .footer-link { border: 0; padding: 0; background: transparent; color: var(--ds-text-secondary); font-size: 11px; cursor: pointer; white-space: nowrap; }
 .footer-link:last-child { margin-left: auto; }
-@media (hover: hover) and (pointer: fine) {
-  .window-resize-handle:hover { color: var(--ds-text-secondary); }
-  .tab-btn:hover { background: var(--ds-control-hover); color: var(--ds-text); }
-  .log-toggle:hover { background: transparent; color: var(--ds-text); }
-  .footer-link:hover { color: var(--ds-text); text-decoration: underline; }
-}
+.window-resize-handle:hover { color: var(--ds-text-secondary); }
+.tab-btn:hover { background: var(--ds-control-hover); color: var(--ds-text); }
+.log-toggle:hover { background: transparent; color: var(--ds-text); }
+.footer-link:hover { color: var(--ds-text); text-decoration: underline; }
+
 @media (max-width: 380px) {
   .footer { gap: var(--ds-gap-related); row-gap: var(--ds-vgap-related); padding-inline: var(--ds-inset); }
   .footer-link { max-width: 130px; overflow: hidden; text-overflow: ellipsis; }

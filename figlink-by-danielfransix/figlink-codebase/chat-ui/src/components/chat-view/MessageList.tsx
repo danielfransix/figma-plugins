@@ -6,6 +6,7 @@ import { useChatScroll } from "@/components/chat/hooks/use-chat-scroll";
 import { ChatEmptyState } from "@/components/chat/chat-states";
 import { Spinner } from "@ds/ui/spinner";
 import type { ChatMessage } from "@/host/store.ts";
+import { SubagentRow } from "./SubagentNavigation.tsx";
 import { MessageItem, ToolActivityGroup } from "./Messages.tsx";
 
 type MessageRow =
@@ -16,10 +17,20 @@ export function MessageList({
   messages,
   busy,
   image,
+  onOpenSubagent,
+  emptyTitle,
+  onFork,
+  forkingMessageId,
+  forkDisabledReason,
 }: {
   messages: ChatMessage[];
   busy: boolean;
   image?: string;
+  onOpenSubagent?: (id: string) => void;
+  emptyTitle?: string;
+  onFork?: (messageId: string) => void;
+  forkingMessageId?: string;
+  forkDisabledReason?: string;
 }): ReactElement {
   const { rows, latestToolGroupId } = useMemo(() => {
     const rows: MessageRow[] = [];
@@ -59,8 +70,8 @@ export function MessageList({
     >
       {messages.length === 0 ? (
         <ChatEmptyState
-          icon={<MessageSquareIcon />}
-          title="Start a conversation"
+          icon={<MessageSquareIcon weight="regular" />}
+          title={emptyTitle || "Start a conversation"}
         />
       ) : (
         rows.map((row, index) => {
@@ -75,7 +86,7 @@ export function MessageList({
             <div key={row.id} className="min-w-0" style={{ marginBlockStart: spacing }}>
               {row.kind === "tools"
                 ? <ToolActivityGroup messages={row.messages} working={row.id === workingToolGroupId} />
-                : <MessageItem message={row.message} image={row.id === lastUserId ? image : undefined} />}
+                : row.message.kind === "subagent" ? <SubagentRow agent={row.message} onOpen={onOpenSubagent} /> : <MessageItem message={row.message} image={row.id === lastUserId ? image : undefined} onFork={onFork} forkingMessageId={forkingMessageId} forkDisabledReason={forkDisabledReason} />}
             </div>
           );
         })

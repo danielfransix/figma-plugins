@@ -19,6 +19,7 @@ function scrub(msg) {
 
 const logger = {
   quiet: false,
+  verbose: process.env.FIGLINK_DEBUG_LOGS === "1",
   line(color, tag, text) {
     if (logger.quiet) return;
     console.log(paint("dim", ts()) + " " + paint(color, tag) + " " + text);
@@ -26,8 +27,11 @@ const logger = {
   info: (t) => logger.line("cyan", "[host]", t),
   warn: (t) => logger.line("yellow", "[warn]", t),
   error: (t) => logger.line("red", "[err ]", t),
-  in: (msg) => logger.line("green", "[ in ]", short(scrub(msg), 600)),
-  out: (msg) => logger.line("cyan", "[out ]", short(scrub(msg), 600)),
-  adapter: (id, text) => logger.line("dim", "[" + id + "]", short(String(text).replace(/\s+$/, ""), 1200)),
+  in: (msg) => { if (logger.verbose) logger.line("green", "[ in ]", short(scrub(msg), 600)); },
+  out: (msg) => {
+    if (logger.verbose) logger.line("cyan", "[out ]", short(scrub(msg), 600));
+    else if (msg.type === "chat.event" && msg.event?.type === "error" && !msg.event.transient) logger.warn("Agent reported an error. Open its conversation to inspect the details.");
+  },
+  adapter: (id, text) => { if (logger.verbose) logger.line("dim", "[" + id + "]", short(String(text).replace(/\s+$/, ""), 1200)); },
 };
 module.exports = logger;

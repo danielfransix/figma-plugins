@@ -1,42 +1,277 @@
 # Figlink capability findings
 
-This guide records what worked through Figlink, where attempts failed, and how to repeat the useful parts. Each finding describes the setup tested. Figlink and the Figma Plugin API change, so check the current API and use a small, reversible test when trying a new approach.
+This guide records tested Figlink setups, successes, failures and repeatable methods. Figlink and the Figma Plugin API change; check the current API and test new approaches with small, reversible changes.
 
 ## Maintain this guide
 
-- At the start and close of a Figlink session, review the relevant chats and tool results available to you. Look for reusable methods, errors and changes to earlier findings.
-- Search this guide and the existing Figlink docs first. Add new evidence to the matching entry. Leave it alone if it already covers the finding. Use an existing document when it already owns the topic, and link to it here when helpful.
-- Record the date, editor, command or API, node type, and version when known. Include the steps that worked or the error observed, and how the result was checked. Use a shareable source or describe the test in a sentence. Omit private file names, IDs, library keys, credentials and raw transcripts.
+- At each Figlink session’s start and close, review available relevant chats and tool results for reusable methods, errors and updates to earlier findings.
+- Search this guide and existing Figlink docs first. Add evidence to the matching entry only if it adds information. Keep topics in their existing owner documents; link here when helpful.
+- Record the date, editor, command or API, node type, and version when known. Include working steps or the observed error, verification, and a shareable source or one-sentence test description. Omit private file names, IDs, library keys, credentials and raw transcripts.
+
+## Formatting data in canvas scripts
+
+On 13 December 2026, Figlink Design execution reported that Intl was undefined before a payroll table could be built. Format amounts in the Node client before passing data to the plugin, or use a plain JavaScript formatter for the required number format. A plain formatter rendered grouped NGN amounts across all three completed Design screens.
+## Cross-file design foundations
+
+In a 14 December 2026 Figma Design dashboard build, an inherited max height kept a linked navigation rail shorter than its workspace even after resizing and setting Fill container. Clearing the instance's max height let the rail match the workspace without editing the master. Readback and export confirmed the utility controls aligned with the bottom of the panel.
+
+On 13 December 2026, Figlink 1.2.0 copied three local collections, 1,134 variables, 137 text styles and 17 effect styles between two Figma Design files. The `copy_foundations` bulk operation creates variables in each collection's `variableIds` order, then remaps aliases and style bindings to the new local IDs. Write batches of 25 with a three-second pause completed. A fresh read verified collection membership order, modes, variable metadata, values, aliases, and exposed style properties and bindings. Separate reads confirmed the resulting text and effect style order. Figma's Plugin API does not expose OpenType features on text styles, so this method cannot reproduce those settings.
+
+On 13 December 2026, Figlink 1.2.0 relinked the text and color bindings inside a copied Design frame, including layers nested in linked instances. Match variables by collection, name and type, and styles by name and type. Apply the matching local mode before changing color aliases. Replace aliases in each gradient stop while preserving the paint array and its transforms. Switch text and effect style IDs before checking for leftover overrides. Fresh reads found all text, paint, gradient, effect and theme visibility bindings local, with the mode preserved and all 22 instances still linked.
+
+On 13 December 2026, switching populated Design frames to Auto Layout temporarily expanded fixed-height covers to fit artwork that was still in the flow. Save cover sizes and artwork geometry before changing `layoutMode`. After assigning absolute positioning to the artwork, restore the intended fixed height, artwork bounds and fill-width sizing. Readback and exports confirmed the original section spacing, an 888 px minimum-height hero and a clipped horizontal carousel with a wider, hugging track.
+
+## Agent host
+
+### Transient retries and chat title provenance
+
+On 10 December 2026, source and saved journal review found that a Codex `Reconnecting... n/m` notice could incorrectly mark a subsequently successful turn unknown and hold queued work. Matching retry notices are now shown with `transient` and excluded from the turn outcome; other error wording, `turn.failed` and failing process exits retain failure handling. Verify the later terminal event before diagnosing a connection failure.
+
+Managed chat titles now come from the user's first message, not the adapter's context-packet header. Native chats keep their agent's title. Web searches are recorded once their query is known, rather than saving the initially empty query. The first managed turn still carries a context packet even without a prior handoff; changing that behavior requires a continuity decision. Source tests and the full host suite/UI typecheck passed for this change; live Codex and the installed plugin were not re-tested in that review. The separate FigJam failures are recorded under [FigJam](#figjam). See [safe chat diagnosis](for-developers.md#diagnose-a-chat-safely).
+
+### Development reload and browser guidance
+
+On 13 December 2026, Figlink added opt-in development mode: `node start.js --watch`. UI source saves rebuild the bundle; an owned host cooperatively restarts only after active requests, turns, queues, approvals, tool gates and subagents are idle. Failed or superseded source validation keeps the running services. Relay edits require manual restart after work finishes; replacing a relay while another client can send Figma commands is not covered by the host's idle check. Figma does not hot-replace running plugin code or HTML: close and rerun the plugin after notification. Tests exercised real filesystem changes and isolated service lifecycle behavior; no live provider/installed-plugin reconnect timing was measured. Details and counts belong in [chat verification](chat-verification.md).
+
+The same update requires OpenCode Browse for Figlink browser work, including inspiration and browser QA. Use Browse MCP tools or its CLI, and report setup blockers instead of substituting standalone Playwright. Browse 0.4.0 with a connected Edge extension read a test tab and checked production UI fixtures in Light/Dark. Provider fixtures verify that current instructions reach CLI/MCP and resumed Codex adapters; live-model compliance was not tested. See the [installation and usage guide](opencode-browse.md).
+
+### Reopening chats and keeping selection attachments linked to their sources
+
+On 13 December 2026, Codex traced a same-chat Resume that reattached the saved conversation but left setup open. The active chat ID intentionally stayed unchanged; the composition root hid setup only on an ID change. Close setup after the explicit successful start/resume result instead. Failed resume must keep setup and drafts visible; reattachment must not create another session, send a message or replay a tool operation.
+
+Selection capture previously exported only the first selected node but tagged its image with all selected IDs. Capture now snapshots each requested source ID/name and returns individual image records plus per-node errors. Each screenshot represents one node. Keep the request ID, original draft ID and draft scope through asynchronous exports, removal, retries and conversation switches. A late result belongs to its source draft and must clear capture-in-progress state even for drafts saved outside the active conversation. Sending waits for its selected screenshots to finish. Details and screenshots each use an attachment slot: the 30-item message limit fits at most 15 pairs without other attachments. Count/byte limits and failed sources remain visible without silently dropping screenshots.
+
+Saved layer chips now carry file/node identity and select/reveal their source node, switching pages when necessary. Different known files use a validated Figma node URL. Screenshot chips retain their preview. Older attachments may use only their own saved turn context; never infer their file from the currently open document, because node IDs can repeat across files. Missing source identity, changed files and deleted nodes return a correlated recoverable error.
+
+Verification used runtime mocks and store tests: 533 runtime/host tests passed with one skipped, and all 150 UI/setup tests passed. Typecheck, production build and Storybook build passed. Native Edge review of light/dark component fixtures confirmed layer-click feedback, the separate screenshot dialog and a visible missing-layer error. This review did not reload the installed Figma plugin or perform a live Figma node operation. Payload contract: [the host protocol](../agent-host/PROTOCOL.md).
+
+### Destination context budgets and archive-backed checkpoints
+
+On 12 December 2026, Codex traced `CONTEXT_INSTRUCTIONS_OVERFLOW` to the managed handoff's byte cap, separate from the provider's context window. A host restart followed by reviewed recovery can require a fresh handoff even when the user keeps the same model. Check the saved binding, delivery cursor and recovery journal before attributing that warning to exhausted model context.
+
+Figlink now prepares destination budgets through native CLI controls and model metadata. A controls-only check against the installed CLIs, without sending a user/model turn, returned an effective 475,000-token Codex catalogue budget (estimated) and a 1,000,000-token Claude native context budget with 20,185 tokens already occupied (reported). These configuration-specific observations are not universal model limits. Claude's native `initialize` then `get_context_usage` control is implemented in the [official Agent SDK](https://github.com/anthropics/claude-agent-sdk-python/blob/main/src/claude_agent_sdk/_internal/query.py). Retain only scalar limits and usage; context breakdowns can include private file and tool information.
+
+The 1 GiB installation ceiling does not establish provider capacity. Visible request counts currently use a conservative UTF-8 byte estimate, with explicit output, hidden-overhead, image and safety reserves. Unsupported discovery remains unknown and blocks a handoff. Oversized history uses an extractive checkpoint backed by immutable complete non-thinking evidence, including records already delivered to earlier bindings. It selects exact records and discloses omissions; it is not a generated semantic summary or a guarantee that all active constraints are inline. Retrieve relevant originals in bounded sections instead of requiring the whole archive in one context window. Contract: [the host protocol](../agent-host/PROTOCOL.md).
+
+The host suite passed 340 tests with one skipped; all 125 UI host tests, the UI typecheck, production build and Storybook build passed. A three-turn synthetic read-only handoff passed Claude `haiku` → Codex `gpt-6.2-sol` → Claude `haiku`, recalling both invented codewords and retaining Claude's original native session identity. Turn times were about 4.33, 27.75 and 4.56 seconds. The harness now accepts `FIGLINK_SMOKE_CLAUDE_MODEL` and `FIGLINK_SMOKE_CODEX_MODEL` so supported model IDs are selectable without editing it. This small continuity check does not establish large-history retrieval quality, exact token counting or lossless summarization. No Figma node or Plugin API operation was involved.
+
+### Saved image previews depend on the running host
+
+On 11 December 2026, Codex traced a failing Figlink image preview through a read-only copy of the conversation database and managed artifact storage. The saved image's SHA-256, MIME type and derived managed path were valid. Source inspection confirmed that `chat.attachment_preview` retains the request ID and visible chat ID. There was no local host listener during diagnosis; this does not establish its state when the earlier failure occurred.
+
+Check the saved reference and original bytes separately from host availability. Building the plugin HTML does not reload an already running host. Older hosts may reject `chat.attachment_preview` as an unknown message. Keep the request's failure reason visible: disconnected host, unsupported host request and missing original need different recovery. Hover and dialog error states should retain usable preview dimensions. Request contract: [the host protocol](../agent-host/PROTOCOL.md). This finding records source and saved-file inspection, not a successful live preview.
+
+During queue updates and dispatch, the client also replaced pending-send inline image bytes with canonical artifact references. Retain those already-loaded bytes in the bounded, conversation-scoped preview cache before replacing the row. This avoids a second host request for recently sent images, even during brief disconnection. History restored in a new client still needs saved-image retrieval.
+
+After Daniel approved focused checks and host startup in the same session, the 61 focused tests, chat typecheck and production build passed. An authenticated WebSocket request through an isolated production host returned all 56,844 bytes of the reported saved image; byte comparison and its recorded SHA-256 matched. The synthetic test used separate storage and changed no user conversation. The updated local host was started on port 9002 and the installed plugin reported Connected. Native hover and dialog rendering remain unverified: the available Chat view was at setup, and native accessibility input could not reach the other tab reliably. These observations do not certify the installed image-preview interaction.
+
+### Sub-agent visibility and runtime lifetime
+
+On 11 December 2026, Codex reviewed Figlink 1.2.0 source and saved public tool evidence from Codex CLI 0.171.0. The provider recorded successful `spawn_agent` results with a `task_name`, and `list_agents` returned entries with `agent_name` and `agent_status`. The Figlink chat journal contained no corresponding `subagent` events. During diagnosis, the Codex adapter created those events only from native `collabAgentToolCall` items with `receiverThreadIds`. Provider public launch results and Figlink normalized events are separate evidence; check both when sub-agent rows are missing.
+
+The host also closed each provider adapter and its execution gate after every parent turn. Cleanup could end child runtimes even after a successful parent response. A later status check in the reviewed run listed only the parent. An absent child or lost runtime has an unconfirmed outcome; launch results establish neither continued activity nor completion.
+
+Event/runtime contract: [the agent-host protocol](../agent-host/PROTOCOL.md). Verify public provider events, parent-turn completion, child activity between turns, reconnect history and explicit stop separately when changing this behavior. This finding records source inspection and saved public evidence; it does not establish that a modified host or the live plugin passed runtime validation. No Figma node or Plugin API operation was involved.
 
 ## Figma Design
 
 These findings come from Figlink `figma_execute` runs on 10 December 2026. The exact Figma desktop build was unavailable.
 
+### Import outline SVGs into wrapping frames
+
+On 11 December 2026, Figlink imported 2,680 SVGs into 26 Figma Design frames using one `figma_execute` batch per letter. Pass the original SVG to `figma.createNodeFromSvg` to keep the resulting vector layers editable. Append the imported artwork before turning on Auto Layout. Set padding and spacing, enable horizontal wrap, set horizontal sizing to Fixed, resize to the target width, set `maxWidth`, then set vertical sizing to Hug. Setting the width before padding and wrap left one single-icon frame narrower than its artwork.
+
+A fresh canvas read confirmed the 26 frames, the 1,000 px maximum, and vector artwork in every icon. A representative export showed 14 wrapped rows. Repeat with `import_outline_icons` in [bulk-operations.js](../tools/bulk-operations.js). [Figma layoutWrap API](https://developers.figma.com/docs/plugins/api/properties/nodes-layoutwrap/)
+
+For a companion Filled catalog, `import_filled_icons` accepts the existing Outline section as the layout reference. A live run on 11 December 2026 created a separate section with 26 letter frames and 2,680 main components. A fresh read confirmed matching frame bounds, wrapping, spacing and white fill bindings. A rerun verified all 26 completed frames and created no duplicates.
+
+### Convert imported icon frames in place
+
+On 11 December 2026, a Figma Design run converted 2,680 icon frames across 26 wrapping Auto Layout frames. Use `figma.createComponentFromNode(icon)` on each icon root and skip roots that are already components. Run one batch per parent frame. Before-and-after reads confirmed that each name, position, 24 × 24 size and direct artwork child ID survived. The wrapping frames retained their bounds and fills. A temporary 24 × 24 instance resolved to its main component. [Figma createComponentFromNode API](https://developers.figma.com/docs/plugins/api/properties/figma-createcomponentfromnode/)
+
+### Expand transformed SVG strokes without moving the artwork
+
+On 11 December 2026, calling `outlineStroke()` on vectors in imported groups returned page-level geometry with incorrect placement. Stage a clone directly on the current page and assign the original absolute transform before expansion. Preserve any original fill as its own layer. Measure the stroke-only clone's rendered bounds against the expanded vector, then place the result in the destination component using its transform relative to a 24 px source artboard at the page origin. The `repair_outline_catalog` bulk operation uses this method for supplied SVGs without masks, effects, or group opacity. A fresh read confirmed unchanged component IDs and frame order, visible expanded geometry, and no remaining targeted strokes. Exports of all 157 changed icons were compared with their source renders.
+
+On 13 December 2026, `expand_outline_catalog_strokes` used live artwork instead of source SVGs. It expanded 3,826 centered vector strokes in 946 main components, preserving the component IDs and existing stroke widths. It ran in batches of up to 24 components with a two-second pause between batches. Dashed strokes expanded into their visible dash segments. The operation checks for inert groups before moving their expanded children into the component and verifies that no live stroke remains.
+
+The before-and-after PNG comparison covered all 946 components at 4×. The median overlap of the half-alpha silhouettes was 100%, and the lowest overlap was 99.25%.
+
+### Split a design page while preserving original layers
+
+On 11 December 2026, Figlink 1.2.0 used `figma_execute` to split five Design pages. `move_node` only changes coordinates. To move original layers across pages, use `appendChild` on the destination `SectionNode` or `PageNode`. Use `figma.root.insertChild` to put the new page directly after the source. Call `loadAsync()` before reading the children of an inactive page. Save the original positions first and apply a shared translation to the moved layers after reparenting. Resize enclosing sections from their child bounds using `resizeWithoutConstraints`.
+
+A fresh read confirmed page order and destination membership. In-script checks confirmed retained IDs for moved frames, sections and nested native Specs, and retained relative positions for moved groups. The test file had no prototype flows on the affected pages. [Figma appendChild API](https://developers.figma.com/docs/plugins/api/properties/nodes-appendchild/)
+
+In another Figma Design test on 11 December 2026 with Figlink 1.2.0, cloning a frame in a horizontal section placed the clone on the page. Inserting it with `section.insertChild(sourceIndex + 1, copy)` placed it after the original. The section placed the copy at its existing gap and shifted later siblings despite direct `x` and `y` assignments. Re-read the clone's parent, coordinates and neighbouring bounds after insertion.
+
+On 12 December 2026, `SectionNode.clone()` preserved an existing Design section's horizontal flow and fit-to-content behavior in a `figma_execute` run. Append the section copy to its destination, then append the original review layers to the copy in reading order. The copy placed native Spec blocks and frames in one row and grew to fit. A fresh read verified the original child IDs and sizes, row alignment and section bounds across 81 copies. Check the enclosing sections too. Some resized and shifted siblings automatically when the route grew. Fixed sections needed their bounds and sibling positions updated using the prior spacing.
+
+In a second Figma Design test on 12 December 2026, calling `frame.appendChild(sectionCopy)` returned without throwing, but the copy stayed outside the frame. Verify the actual parent after reparenting a Section. A native vertical Section cloned from an existing template accepted the horizontal Section copies and the standalone frames. Both renamed templates kept their direction and fit-to-content behavior. Tree readback and comparison-row exports confirmed nesting and original design frame IDs.
+
+### Native Spec documents on a design canvas
+
+On 11 December 2026, Figlink 1.2.0 could inspect the bounds and parents of native `SPEC_BLOCK` nodes, but `figma.spec` was undefined in its `figma_execute` session. Figma’s official `use_figma` connector exposed `figma.spec` in the same Design file. Use `createOnCanvasAsync({ title, content })` to create a document, append the returned node to its section, and set its position. Pass `{ specNodeId }` to `getContent` to verify the document markdown.
+
+The connector rejected scripts over 50,000 characters. For a new document with a long body, create it with a unique temporary paragraph, then replace that paragraph with each chunk and a new continuation paragraph using `editContent`. Split at Markdown block boundaries and omit the continuation paragraph from the final chunk. Verify the start and end of the saved document and its placement after the batch.
+
 ### Replaceable screenshots in component slots
 
+On 14 December 2026, Figlink migrated customized list rows from native slots to component properties in Figma Design. Capture placed content before replacing the slot and restore each authored override through the new properties. Normalize spacing by instance scale for inherited-row comparisons. Use equivalent ancestor modes and clipping when comparing preview exports. A mixed-style description needed separate prefix and body fields to preserve emphasis. Compact nested badges kept their original height when set to Hug contents after a variant change. Readback verified the displayed content, dimensions, and badge properties across 131 linked rows.
+
 To convert a frame inside a main component into a slot, add a `SLOT` component property with an empty string as the default. Bind the frame through `componentPropertyReferences.slotContentId` using the returned property key. The `slot` and `content` reference keys were rejected in the probe. For a new slot, Figma also documents `component.createSlot()`. [Figma component property guide](https://developers.figma.com/docs/plugins/working-with-component-properties/#add-slot-properties)
+
+On 13 December 2026, Figlink Design used the same `SLOT` property key for content frames in several variants of a table-cell set. Each frame appeared as a native `SLOT` in the corresponding instance and accepted existing editable content. Re-resolve inserted content through the current slot children after reflows or cloning. A saved direct ID could stop resolving while its rendered counterpart remained available through the slot hierarchy. Placing the entire table inside an additional panel slot made some nested instance children inaccessible through the Plugin API. Moving the sections back into an Auto Layout frame over a linked panel surface restored access to the table header's saved tooltip reaction.
 
 For a screenshot that scales with the card, set the slot to vertical auto layout, fill the parent width and hug the height. Give the default placeholder its own height. In an instance, replace that placeholder with a separate screenshot layer. Set the layer's width to Fill container, size it to the image's original proportions, and call `lockAspectRatio()` after sizing it. Figma documents how the lock affects later layout resizing. [Figma aspect ratio API](https://developers.figma.com/docs/plugins/api/properties/nodes-targetaspectratio/)
 
 In a fresh test instance, an 800 × 500 screenshot filled a 380 px slot and rendered at 380 × 237.5 px. A 254 px minimum on the slot kept extra space below the image. Moving that height to the placeholder let the slot hug the screenshot.
 
+### Shadow Effect Styles on rescaled specimens
+
+On 12 December 2026, assigning a local Effect Style to an authored master linked its normal-size descendants. Some already rescaled instance layers baked in the scaled offsets, blur and spread and kept an empty `effectStyleId`. Assigning the master style directly to two such specimens preserved their rendered geometry but left the field empty. Confirm the source by inspecting the corresponding instance or master layer and multiplying its shadow geometry by the effective `InstanceNode.scaleFactor`. The 97 baked specimen shadows in the audit matched their styled sources. Save the authored recipe once rather than creating a separate style for each preview scale.
+
+### Audit and bind gradient stops across modes
+
+On 14 December 2026, Figlink set a shared sheen to run top to bottom in Figma Design. For a rotated layer, project its normalized local coordinates onto the canvas vertical axis using its absolute transform and dimensions. Use a common plot coordinate system when neighboring rotated arcs should share the same highlight. A fresh paint audit checked the projected direction, and Light and Dark exports confirmed horizontal bands across heatmap tiles.
+
+On 14 December 2026, Figlink removed a lower shade from shared surface gradients in Figma Design. Edit the authored paints first so linked instances inherit the shorter gradient. Keep the original highlight stops and extend the transparent highlight with its existing alias to position 1. Then scan instance paint overrides and edit only those that still carry the old recipe. A fresh file-wide scan found zero uses of the retired stop pairs. Light and Dark exports confirmed that the semantic base colors and inset edges still rendered.
+
+On 12 December 2026, a Figma Design audit used the official Plugin API connector after Figlink canvas requests timed out. Reassign each editable gradient paint with its original transform, blend and positions, and set the selected stops’ `boundVariables.color` aliases. COLOR variables can hold the individual stop RGBA values, including zero alpha. Set the transparent stop’s RGB to the same hue as the visible end when the paint is a surface fade. Updating master paints propagated bindings to their linked instances. A fresh per-page read confirmed every color-bearing gradient was bound in the audited file. Structural alpha masks retained their original ramps. Page-wide reads fit the connector limit when grouped by stop recipe with counts and a few source examples.
+
+### Share a two-layer, mode-aware app canvas
+
+On 13 December 2026, a single paint style was tested for the app canvas and then replaced by one linked background component. Its lower frame binds its solid fill to the semantic page role. Its upper frame binds the gradient stops to Light and Dark RGBA variables. Pin both frames to all edges of the component and pin the background instance to all edges of the screen with stretch constraints. Figma verified the inherited widths and heights, including linked screens resized narrower than their masters. Desktop and payroll exports matched the previous paint style in both modes. A fractional-scale mobile export differed only in its rightmost pixel column. The previous paint style had zero live references and was removed.
+
+### Freeze colors in an editable comparison copy
+
+On 12 December 2026, Figlink duplicated a Figma Design dashboard, recursively detached instances inside the copy, and resolved each bound COLOR variable against its consumer mode. It baked the resolved values into solid fills, strokes, gradient stops and effects, preserving gradient positions and transforms. Clearing each Effect Style before restoring its resolved effects kept the copy independent. Freeze visibility driven by theme artwork variables when the comparison must stay in one theme. A fresh read found zero linked instances or color bindings in the copy, with corresponding layer bounds matching the source within half a pixel.
+
+### Move staged components into an existing library
+
+On 12 December 2026, Figlink 1.2.0 moved Design components from a freeform staging frame into Auto Layout library shelves and existing variant sets. Figma retained the main component IDs and instance links. Reparenting could apply Fill sizing to a master, and merging a variant into a set could adopt that set's existing default for a same-named component property. Record master dimensions and instance text and swap values before moving. Set library master sizing explicitly, then check the configured instance values and both mode renders. The dashboard check caught a campaign card stretching to its shelf width and default labels replacing unoverridden sample text. Restoring the master size and setting the intended instance properties resolved both.
+
+A 12 December 2026 Figlink Design edit used combineAsVariants on two existing components, retaining their IDs and the linked prototype instances. Figma moved an existing Boolean property to the new set and issued a new key. Read componentPropertyDefinitions from the set, not an individual variant. Use the set key when binding the matching child in the other variant. Test the Boolean and placement switch on temporary instances, and check existing instance dimensions and reactions after grouping.
+
+On 13 December 2026, Figlink 1.2.0 used `combineAsVariants([regular, bold], frame, index)` to add a native Weight property inside an existing wrapping catalog. Inserting the set at the original component's index preserved catalog order and the Regular master ID. Moving a previously grouped set back into the frame preserved both variant IDs. The catalog's sibling frames needed to be repositioned as their Auto Layout heights changed. Figma PNG exports confirmed the paired layout still wrapped at the original width. Temporary instances switched between both variant IDs with `setProperties({ Weight: 'Bold' })` and the equivalent Regular setting.
+
+To thicken editable filled icon paths, use a temporary centered stroke with round joins, call `outlineStroke()`, then union and flatten the expanded edge with a copy of the original fill. Restore each layer's paint and opacity and keep clipping masks separate from the expansion. A 0.45 px expansion added to a 1.50 px band measured 1.95 px in a Figma render. The bulk operation keeps variants on a 24 × 24 grid and fits artwork inward when the added edge would otherwise spill outside it.
+
+### Filter popovers inside dropdown variants
+
+On 13 December 2026, Figlink Design verified that a Select variant could contain a linked instance of another variant from the same component set. The composed variant exposed its nested filters and option rows. Configure a nested Combobox with its own State and result labels. For an absolute Combobox popup that overlaps later list rows, enable itemReverseZIndex on the owning Auto Layout component so the earlier filter row paints above the list. After swapping the placed instances in place, Light and Dark PNG exports matched the original views. The old masters reported zero instances via getInstancesAsync() before the old set was removed from its shelf.
+
+### Change gray roles in one semantic mode
+
+On 13 December 2026, Figlink Design updated 56 Light values in the semantic COLOR collection. Opaque grays alias the existing Neutral palette. Translucent stops and effects use RGB from the Neutral swatch with the original alpha. Read back every value in both modes. A fresh read found no Slate or Blue Neutral as a Light gray source, the selected dropdown kept its semantic bindings, and eight before-and-after Dark PNG exports matched.
+
+### Expose labels after extracting a repeated chip
+
+On 13 December 2026, Figlink Design replaced loose selected-value frames with linked chip instances. Binding a parent text property directly to a text sublayer of a nested instance failed because Figma prohibits setting component property references on instance sublayers. Expose the nested chip instances and restore each placed label through the chip property. Verify rendered text and linkage before removing the unused parent text definitions. Light and Dark exports confirmed the same labels on the shared chips.
+
+### Preserve intrinsic size when swapping dropdown parts
+
+On 13 December 2026, a composed Select used two instance-swap properties with component-set preferred values and a Boolean panel visibility property. Swapping a fixed-size nested panel from a 280 × 191 list to a 408 × 502 filter panel kept the old instance dimensions and clipped the new contents. A Hug root on each panel variant, with the original fixed-width surface inside it, let the nested panel and Select resize on swap. The linked trigger and panel remained independently editable. Before-and-after Light and Dark PNG exports matched the original closed, open, and multiple-selection examples and six migrated instances.
+
+### Flag slots in nested component instances
+
+Figlink 1.2.0 on 11 December 2026 used the main component's native createSlot() for flags and a shared text property for country names. A cloned flag retained its old x/y inside a freeform slot, so place replacement art at the slot origin after appending it. The theme test kept the custom flag and label when switching variants. Setting isExposedInstance on the chips in the parent component also made the nested instances discoverable from the availability-row instance. A temporary row instance accepted new content in a nested flag slot.
+
+
 ### Optional content in an instance
 
 Add a `BOOLEAN` property with `false` as the default. In the main component, bind the enclosing layer's `componentPropertyReferences.visible` to the returned property key. This puts the visibility control in the instance properties. In the test, the main component and nine instances reported `false`, and the exported views showed the content collapsed. [Figma component property guide](https://developers.figma.com/docs/plugins/working-with-component-properties/)
 
+A 13 December 2026 Figlink Design edit replaced transparent spacer frames with linked instances. Unbind the old frame's visibility reference before hiding it during a staged replacement. Hiding it while both layers referenced the same Boolean hid the new spacer too. Bind the new instance to the existing Boolean and expose its own Size variant. Side spacer instances filled the cell height while Size changed their fixed widths. Top and bottom spacers filled a vertical container's width while retaining their fixed heights. Toggling a configured side off and back on retained its selected size.
+
+On 13 December 2026, a Figlink Design edit used exposed nested Badge instances and six Boolean visibility references for a reusable table cell. Set `isExposedInstance` on each named Badge in the cell master, then resolve the badges through the cell instance's `exposedInstances` to configure their existing label and tone properties. Badges retained configured labels and tones across plain/banded cell switches. A max width on the nested Badge and a truncating max width on its label let six chips fit on two lines at a 176 px cell width while preserving natural widths for short labels.
+
+In the same Design edit, script calls to resize or bind width on nested chart marks did not change their rendered geometry. A proportional alpha mask using a magnitude preset instance and a separate color instance scaled with the table width. Expose the configured chart plot inside the cell and define the series controls on the plot set, so those controls are absent from simpler table cells. Compare visible plot geometry after regrouping and explicitly check the absolute baseline height. A conversion of an Auto Layout plot retained the bar positions but shrank the baseline to 1 px until its plot master height was restored to 64 px.
+
+### Link editable text to a node in the same file
+
+On 11 December 2026, a Figlink 1.2.0 Design session used `setRangeHyperlink(0, label.length, { type: "NODE", value: sourceNode.id })` on a small source label. A fresh `getRangeHyperlink` read returned the exact source node ID on all 17 labels. A same-file Figma node URL set with type `URL` also read back as type `NODE`. The test verified saved destinations and rendered labels; it did not exercise editor link activation.
+
+On 12 December 2026, Figlink preserved URL and same-file node links when replacing loose CTA text with linked Button instances. Set the component's label and icon properties first, resolve its rendered text child, load its font, then apply the original range hyperlink to that child. Verify the instance's main component and read the link back from the child after any variant change. This preserves the Figma canvas label link.
+
+On 12 December 2026, a Design file audit found that swapped glyphs could keep a black fill even when the Button's icon slot had a stroke bound to the label foreground. Inspect the rendered vector after the swap. Preserve each active solid fill/stroke’s other paint fields and assign the label’s color variable with `figma.variables.setBoundVariableForPaint`. Correct the optional glyphs in the master variants first, then re-read live instances for overrides that still differ. A fresh full-file read verified color parity on 103 visible labeled Buttons with icons. Temporary Hover, Focus and Disabled samples also matched, and exports confirmed the visible colors.
+
+A 13 December 2026 Badge edit used a Boolean visibility property on each icon container and an instance swap property on the linked Reicon glyph inside its alpha mask. Bind the tint rectangle to the same role as the label. This retained the 12 px display size and foreground color when either 24 px Reicon master was swapped. Independent visibility and swaps read back on both Filled and Text only variants.
+
+A 13 December 2026 Design edit cloned the Text only Badge variants inside the existing set and reused the foreground paint as a semantic stroke. An inside stroke still added 2 px to the hugging dimensions with strokesIncludedInLayout enabled. Disabling it aligned the Outlined and Filled dimensions and restored five variants per row. Rebinding all four corner variables to the full-radius token rounded the existing masters in place. Readback and Light/Dark exports confirmed the shape and stroke, and a configured instance retained its label and Reicon swaps when switching treatment.
+
+A 13 December 2026 Figlink Design edit added four Badge tones by cloning a filled variant and rebinding the cloned label, icon controls and semantic paints to the existing set properties. The first creation returned IDs a later call could not resolve; a fresh inventory confirmed the additions were absent. Recreating them with an explicit `figma.commitUndo()` succeeded on fresh readback. `swapComponent()` retained the existing label and dimensions and removed the redundant paint overrides in the tested badges. Fresh reads confirmed 144 linked instances with inherited fills, and both theme exports resolved the expected foregrounds.
+
+
+On 12 December 2026, a Figlink Design test cloned a Select variant inside its component set. The cloned label lost its reference to the shared text property, even though the instance still accepted property updates. Reattach the shared property key through componentPropertyReferences.characters and verify the rendered characters. An instance swapped from a fixed-width variant also retained child sizing overrides. Reset those overrides on the scoped instance, then restore its intended label and instance settings. Fresh reads and exports confirmed the label and content-width trigger in both modes.
+
+On 13 December 2026, a Figlink Design edit extended Dropdown option with optional supporting text next to its label and a transparent checked state. Existing default renders stayed identical. A borderless open Combobox anchored its native results panel as an absolute child so the input still measured 44 px high. The two placed picker variants inherited the same editable month options. A test instance kept an edited status when the picker switched from the run list to year search.
+
+On 12 December 2026, a Figlink Design test pinned a mobile nav by making it a bottom-constrained sibling of a clipped vertical scroll viewport. The viewport reached the bottom edge so content passed behind the nav. Bottom padding on its content frame let the final row clear the nav. A top-level temporary copy confirmed the scroll behavior in Figma Preview. The backdrop fill bound to an opaque color variable read back at full opacity, and exports were identical with or without Background Blur. Using the resolved color as a translucent solid paint produced different exports with the effect enabled and disabled.
+
+On 12 December 2026, a Figma Design Figlink test faded a pinned translucent nav backdrop to clear at its top edge. Use a progressive Background Blur with a zero start radius at y=0 and the existing full radius at the top inset divided by the backdrop height. Match the tint gradient to those normalized points and keep the tint steady below the transition. Fresh reads preserved the progressive settings and a scrolled export showed the backdrop fading into the content.
+
+In a 12 December 2026 Figlink Design token consolidation, getVariableByIdAsync still returned a variable after remove(). Fresh reads of its collection variableIds and getLocalVariablesAsync both excluded it. Verify retirement against collection membership and the local inventory, and audit node, style and variable aliases before removing a shared role.
+
 ### Auto layout setup order
 
-- Set both sizing axes explicitly when creating a frame that should hug its children. The script left the counter axis fixed when it relied on `layoutMode` alone. Apply the intended axis sizing after `resize()`, which can leave an axis fixed.
+- Set both sizing axes explicitly when creating a frame that should hug its children. A 10 December 2026 Design build left the counter axis fixed at 100 px when it relied on `layoutMode` alone. Set `primaryAxisSizingMode` and `counterAxisSizingMode` to `AUTO` after the final `resize()`, which can leave an axis fixed.
+- A 12 December 2026 Figlink Design edit traced narrow messages inside a wider sheet to fixed message rows and text widths, plus nested Hug overrides. Set the sheet and the content inside its manual scroll viewport to stretch horizontally, set message rows to Fill, and let capped text wrap and hug vertically. Reapply Fill on nested instances with conflicting overrides. Resizing a temporary overlay verified propagation at 320, 540 and 640 px. Phone and tablet exports verified the resulting line wraps and alignment.
 - Append a child to its auto-layout parent before setting its `layoutSizingHorizontal` to `FILL` or its `layoutPositioning` to `ABSOLUTE`. Setting those properties before the child had an auto-layout parent failed in the build.
+
+- When converting an existing manual frame, record its dimensions and child positions before enabling Auto Layout. In the 11 December 2026 Design test, enabling layout expanded some frames from their former child positions. Restore the measured dimensions after applying flow and absolute positioning, then set the intended hug axes. For an artwork-only frame, clear padding before restoring its dimensions so the vector composition keeps its scale.
+- In the 10 December 2026 build, setting a nested instance's text to `FILL` let it wrap. Apply that override to the instance that needs wrapping; changing the master collapsed its hugging parents.
+
+### Script staging and node lifecycle
+
+A 10 December 2026 Figma Design build found that nodes reject custom fields such as `node.__w`. Keep script metadata in separate JavaScript objects. `createInstance()` inserted each instance on the current page, including unused warm-up instances. Appending a node to a new parent retained its local x/y rather than its page position. Record geometry before reparenting, then restore the intended placement.
+
+Build long scripts in stages, checking a render after parts and again after composition. Failed stages can leave stray page children; compare the page inventory and remove only the temporary nodes the script owns. In that build, instance-swap and Boolean properties belonged on the component set, with each relevant layer bound through `componentPropertyReferences`; bindings could differ between variants.
 
 ### Translucent paint and focus rings
 
+- On 14 December 2026, Figlink 1.2.0 applied a shared bar gradient and sharp inner shadows to the painted arcs of a stepped donut. Compose the gradient's axes with each arc's relative rotation around the normalized center so the sheen faces the same direction across arcs. Keep the semantic base fills and the existing stripe mask. Figma exports verified the finish in Light and Dark, and fresh reads confirmed all 12 chart instances inherited it.
+
+- On 14 December 2026, Figlink 1.2.0 found a speckled diagonal seam in a transparent Design badge that inherited a gradient overlay from a filled variant. The PNG export also showed an opaque wedge. Removing both inner shadows on a temporary copy left the diagonal artifact. Hiding the gradient overlay removed it in Light and Dark exports and kept the linked badge's outline, inset edges and text. Audit nested copies after changing the source badge instance. One dashboard inherited a saved visibility override and needed the same scoped visibility change.
+- A separate inset-outline badge defect came from component-level inner shadows affecting the label on a transparent surface. Moving the stroke and effects to an absolute, stretch-constrained border rectangle isolated the label from both shadows. Keeping the original component stroke at zero opacity preserved stroke-inclusive Auto Layout sizing. Enlarged exports showed clean glyphs, and all 48 linked badges inherited a border with matching dimensions.
+
 - A variable-bound solid paint rendered opaque when the script set `opacity` on that paint. A plain solid paint with explicit opacity produced the intended translucency in that build.
+- In Figma Design on 11 December 2026, Figlink could bind the opaque stop of an editable gradient using `gradientStops[].boundVariables.color`. The fading stops used the same RGB values with explicit alpha, and the whole gradient used paint opacity to control its strength. Fresh reads confirmed the variable binding and enclosing-frame exports showed the expected fade.
 - An inner shadow applied to a button frame obscured parts of the focus ring inside it. Moving the fill, stroke and shadow to a sibling surface rectangle preserved the ring. Capture a parent with enough padding to see any ring drawn outside the button's bounds.
+- On 12 December 2026, a Figlink `figma_execute` run applied native `NOISE` and `INNER_SHADOW` effects to an absolute surface rectangle behind the text in six Design frames. A negative vertical offset on the inner shadow created a crisp lower edge. The card bounds and text positions matched the pre-edit read, and the effects rendered in both a detail export and the enclosing hero. [Figma effect API](https://developers.figma.com/docs/plugins/api/Effect/)
+- An absolute rectangle can follow a Button component's hug-content sizing. Size the ring to the button surface plus equal offsets, then set its horizontal and vertical constraints to `STRETCH`. With clipping disabled, the ring extends beyond the button while keeping the same spacing. Verified in Figlink 1.2.0 with label overrides on 15 Figma Design instances, including a medium button that grew from 85 to 289 px.
+- On 13 December 2026, changing the shared Ghost Button to 24 px updated inherited horizontal padding, while saved height and line-height overrides could keep linked cards at the previous size. Inspect both the button bounds and its label in fresh reads. Correct geometry on the nested Button used by the card master, then check placed cards for remaining labeled-instance overrides. Existing prototype links and icon swaps survived the scoped geometry updates.
 
 ### Import components by library key
 
 The Figlink lookup returned no remote matches by name. A library search that returned published keys let the script import the component set through `figma.importComponentSetByKeyAsync(key)`. Use `figma.importComponentByKeyAsync(key)` for a single component. Check access to the library when an import fails.
+
+### Translate browser glass surfaces into editable layers
+
+A captured CSS `mask-composite: exclude` ring became a filled shape when its mask was omitted. Keep the ring layer clipped to the outer rounded frame, then place an inset rectangle in the surface color above the ring and below the content. Set the inset and corner radius from the source. For a white-to-transparent highlight, use white RGB channels at both stops and change alpha. Copying CSS transparent black into the Figma stop darkened the surface. Both repairs were checked in PNG exports from Figlink 1.2.0 on 10 December 2026.
+
+### Preserve web image placement and SVG colors
+
+On 10 December 2026, `createNodeFromSvg` dropped embedded raster images in a Figma Design build. Decode a base64 raster and use an image fill instead. The tested WebP import was unsupported; converting it to PNG allowed the image fill.
+
+On 13 December 2026, a Figma Design import through Figlink used the browser’s computed image placement. For CSS object-fit: cover, calculate the cover scale from the image and layer dimensions. Set imageTransform on a CROP paint to the visible width and height fractions, with translation equal to the remaining fraction times the CSS object-position on each axis. For a width-scaled CSS background positioned at the top, place the image at its computed dimensions inside a clipped frame. Figma’s SVG importer dropped colors written as computed lab() and oklch() values. Resolve those colors to sRGB before createNodeFromSvg. Browser and Figma PNG renders verified the crop and background alignment. The affected icon fills were visible in the export.
+
+On 13 December 2026, a Figma Design frame exported with three blank image rectangles immediately after a batch replaced their CROP paints. A fresh Figlink read already showed the new image hashes. A later export of the same frame rendered all three portraits without another canvas edit. If a first export is blank after an image replacement, check the saved hashes and retry the export before rewriting the fills.
+
+### Check artwork blend modes over the real background
+
+On 11 December 2026, a masked group exported blue by itself in Figlink 1.2.0 in Figma Design. Exporting the enclosing frame with `exportAsync({ format: 'PNG', contentsOnly: false })` showed that an ellipse using `COLOR_BURN` rendered cyan over the actual backdrop. Switching the ellipse to `NORMAL` kept its bound blue fill. Check both the artwork and its enclosing frame when the artwork uses a backdrop-dependent blend mode.
+
+### Draw native vectors from path data
+
+On 11 December 2026, a Figlink 1.2.0 Design session used a native VectorNode for a halftone illustration. The vectorPaths setter rejected the tested path with relative h/v commands. Absolute M/L/Z commands worked for the same shape, and clearing the node's default strokes produced filled microsquares in the exported frame.
+
+On 13 December 2026, a Figlink Design thumbnail check found black marks in PNG exports even though the raw vector's fill read back as a muted blue. Importing the same dot geometry through createNodeFromSvg with an explicit sRGB fill produced editable colored marks. Fresh blog and news card exports confirmed the result; use a rendered export alongside the paint readback.
+
+
+### Import a static WebGL snapshot
+
+A browser canvas read with `toDataURL()` produced an empty image even though its WebGL scene was visible. In the browser, hide the surrounding copy and controls with `visibility: hidden` to preserve layout, keep the canvas visible, and screenshot its clipped stage with a transparent background. Check that the PNG has nonzero alpha before importing it with `figma.createImage()`. Add the image behind editable copy at the measured stage bounds. A Figlink 1.2.0 PNG export confirmed the artwork and copy composited correctly on 10 December 2026.
 
 ## FigJam
 
@@ -44,3 +279,33 @@ These findings come from Figlink `figma_execute` runs on 10 December 2026. The e
 
 - **Shape labels** are centered by FigJam. Setting `textAlignVertical` on a shape or its label failed with `object is not extensible`.
 - **Native Spec cards** appeared as `SPEC_BLOCK`. Reading `node.resize` threw, including a `typeof node.resize` check. Inspect the node's type before probing its methods.
+
+### Horizontal overflow in Design prototypes
+
+On 12 December 2026, Figlink set a Design frame’s overflow to horizontal using `FrameNode.overflowDirection = 'HORIZONTAL'`. The setter rejected `HORIZONTAL_SCROLLING`. Enable `clipsContent` on the viewport and make its child rail wider than the viewport. A fresh read confirmed the overflow setting and a 250 px scroll range. Exports at the start and with a temporary copy of the rail shifted to its end confirmed that the last card fit fully inside the viewport. This checked layout and the saved setting, not a Present-mode scroll gesture.
+
+### Place floating panels in native Design prototypes
+
+On 12 December 2026, Figlink used a native overlay for a panel that needed to sit at a viewport edge. When the destination frame's overlay position is read-only, use a transparent frame the same size as the source viewport and position the panel inside it with the desired insets. Open the transparent frame with a native overlay interaction. Wire Close Overlay on the visible close control. Give the conversation its own clipped vertical viewport and place the composer beside it in the panel layout. Figma Present verified opening and dismissing the panel at two widths and scrolling the conversation while the composer stayed fixed. [Figma Plugin API overlay actions](https://developers.figma.com/docs/plugins/api/Action/)
+
+A responsive prototype also showed that setting a new OVERLAY reaction to a destination nested in an ordinary frame was rejected. The same destination was accepted as a direct child of a native Section. Reparented source and destination frames retained their IDs and canvas positions. Present verified the portrait overlay opened from the bottom dock.
+
+On 13 December 2026, an existing native Section with horizontal flow repositioned frames even after the plugin assigned x and y. A new freeform native Section inside it kept temporary frame positions as assigned. Move each original prototype frame directly into that freeform Section. Verify parent, bounds and overlay and swap destinations before deleting duplicates. Exports confirmed the new two-column arrangement, and all eight saved interaction checks passed.
+
+When componentizing portrait flows, keep the existing outer prototype frames as stable destinations. Put the new linked instances inside them and move each local overlay or drag action to its matching trigger on the instance. Clear explicit mode at every overridden level on the shared masters, including nested panel wrappers and instances. Conversion dropped the old root fixed-child count, and the dock remained bottom-constrained outside the independent vertical viewport. Light and Dark exports, all six destinations, and close actions were checked.
+
+On 13 December 2026, a Figlink Design edit used `setReactionsAsync` on an optional icon frame inside each linked table-cell instance to preserve a tooltip without adding a button to the cell layout. Keep the overlay action on the instance child so the shared cell master stays reusable. A fresh read found the saved `ON_CLICK` and `OVERLAY` actions on the three icon frames and the existing `CLOSE` action on the overlay. Light and Dark exports verified the icon spacing and visibility. The click was checked by readback.
+
+On 13 December 2026, Figlink bound a nested sidebar instance visibility property to a prototype Boolean, so the launcher could toggle an existing dashboard in place. Set Variable accepts a NOT expression that references the Boolean itself, and the close action can assign false. Changing the default during verification hid the sidebar and let the adjacent Fill column reflow. Readback confirmed the instance binding and both actions; Present clicks were not exercised.
+
+A 12 December 2026 Figlink Design edit added two draggable sheet heights using same-size transparent overlay frames with bottom-aligned sheets. Clone the resting overlay so the internal layer names match, then set ON_DRAG on each handle to SWAP to the other overlay with SMART_ANIMATE. Both directions, the existing Close Overlay action, and the pinned composer read back in the Plugin API. PNG exports verified both heights and the centered handle. The drag gesture itself was not exercised in Present.
+
+To extend an editable fixed-pitch dot grid across a resizable sheet, measure the pitch from the source vector network. Repeat the vector at a whole-pitch interval from the right edge, apply MAX horizontal constraints, and clip the artwork frame. Preserve mode visibility and the vertical gradient on each tile. A fresh read after resizing from 296 to 1440 px verified continuous coverage and constant pitch. Phone and tablet exports confirmed the existing vertical fade.
+
+For a transparent fade on scrollable content over artwork, place an alpha mask and the scroll frame inside a clipped wrapper. On the PaidGuide test, a scroll frame with its own Clip content enabled exported past the mask. Clip the wrapper instead and leave the inner frame set to vertical overflow. Apply stretch constraints to the mask and viewport, pin the fade band to the mask bottom, and add at least that much bottom padding to the scroll content. Pixel comparison confirmed the thin bubble edge disappeared. The scroll configuration read back, and Present scrolling was not exercised in this check.
+
+On 13 December 2026, the same mask structure worked for horizontal pay details nested in a vertical scroller. The mask fades the last nine percent of the viewport. The wide track has 32 px of blank end padding, allowing the last metric to clear the fade at the simulated end position. Light and Dark exports at 390 and 360 px verified the fades and visible metric values. Native horizontal overflow was read back; Present touch scrolling was not exercised.
+
+### Fill a horizontal rail until its controls reach minimum width
+
+On 12 December 2026, Figlink verified a horizontal navigation component in Figma Design. Put a Fill container Auto Layout row inside a clipped horizontal-scroll viewport. Give the row a minimum width equal to the sum of its control minimums, gaps and side padding. Each control uses Fill width and keeps its square minimum. Pin a surface-colored gradient over the viewport edge as a non-scrolling sibling. Match its width to the trailing padding so it covers only empty padding at fit and after scrolling to the end. Native Present verified that the final icon became fully visible after scrolling below the fit width.

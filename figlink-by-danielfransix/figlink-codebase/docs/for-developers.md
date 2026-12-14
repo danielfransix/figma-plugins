@@ -1,14 +1,16 @@
 # Figlink for Developers
 
-Figlink gives an AI assistant full read/write access to a live Figma file through a local WebSocket bridge. For developers, this means you can automate the design side of your workflow the same way you already automate everything else.
+Figlink gives AI assistants full read/write access to live Figma files through a local WebSocket bridge, letting developers automate design work like other workflows.
 
 ## Local setup and runtime
 
-Use **Node.js 22.13.0 or newer**. The conversation store uses Node's built-in `node:sqlite` `DatabaseSync`; installing FigLink does not require compiling an npm SQLite driver. The launcher stops with an actionable message before starting services when Node is older. Install a supported release from [nodejs.org](https://nodejs.org/en/download), reopen the terminal, and run the existing launcher again.
+Browser tasks performed with Figlink must use **OpenCode Browse** MCP tools or CLI for inspiration research, interactions, captures and local preview checks. Follow [OpenCode Browse setup](opencode-browse.md); do not use standalone Playwright or Playwright MCP as an automatic fallback. Configure each provider's browser access separately from Figlink's Figma MCP endpoint.
 
-From `figlink-codebase`, run `node start.js`, or use the Windows `.bat` / macOS `.command` launcher. The existing launcher installs missing runtime dependencies. Claude Code and Codex must be installed and authenticated separately by the user. FigLink does not run their login commands or copy their authentication into its conversation store.
+Use **Node.js 22.13.0 or newer**. The conversation store uses Node's built-in `node:sqlite` `DatabaseSync`, without compiling an npm SQLite driver. With older Node, the launcher stops before starting services and explains the required action. Install a supported release from [nodejs.org](https://nodejs.org/en/download), reopen the terminal, and run the existing launcher again.
 
-Public repository instructions are self-contained. A clean clone does not require access to an owner's Notion workspace. `AGENTS.local.md` is an optional ignored file for private preferences and references. For example, put this in your own local file without adding it to Git:
+From `figlink-codebase`, run `node start.js`, or use the Windows `.bat` / macOS `.command` launcher. The launcher installs missing runtime dependencies. Users install and authenticate Claude Code and Codex separately; FigLink neither runs their login commands nor copies their authentication into its conversation store.
+
+Public instructions are self-contained; a clean clone needs no owner's Notion access. The optional, ignored `AGENTS.local.md` holds private preferences and references. For example, add this locally without committing it:
 
 ```markdown
 # Local instructions
@@ -18,33 +20,41 @@ Public repository instructions are self-contained. A clean clone does not requir
 - Keep credentials, private links and generated conversation data out of public files.
 ```
 
-The root ignore rules match `AGENTS.local.md` and `.figlink-local/` at any depth. Existing tracked content and Git history are separate from ignore rules; review them explicitly before sharing a repository. Do not put secrets in a tracked example.
+The root ignore rules match `AGENTS.local.md` and `.figlink-local/` at any depth. Ignore rules do not cover tracked content or Git history; review both before sharing a repository. Do not put secrets in a tracked example.
+
+### Development watch mode
+
+Run `node start.js --watch` in `figlink-codebase`, or `npm run dev` in its parent `figlink-by-danielfransix`. `FIGLINK_DEV_WATCH=1` is the environment alternative. This launcher must own services it reloads; it leaves others' services running.
+
+The watcher coalesces source saves, validates JavaScript/JSON changes and serializes UI builds. It ignores tests, dependencies, generated bundles and conversation data to avoid rebuild loops. Saves during a build are revalidated before reload. Failed validation or builds retain running services.
+
+Host reload uses a cooperative IPC request. The host checks all conversations and pending requests, including active turns, preparation, queues, approvals, tools and running subagents. Only when idle does it freeze new requests, close owned runtimes and storage, and exit for launcher restart. It never forces busy work to stop. Relay edits require manual restart after work finishes: external clients may use it between host calls, so the watcher never disconnects it automatically. External service ownership also prevents automatic host replacement. Clients reconnect to persisted chats with provider-native session identifiers retained for the next turn. Persisted identity does not prove an old provider process survived restart.
+
+Runtime/UI changes notify the plugin after validation/build. Figma cannot hot-swap running plugin code; close and rerun it to load changes. A rebuilt bundle does not prove the installed plugin loaded it. Launcher and watcher implementation changes require restarting the launcher. Finish active work before manual restart; never replay uncertain operations to hide an interrupted update.
 
 ### Where conversation data lives
 
-The default directory is `figlink-codebase/.figlink-local/`, resolved from the FigLink installation rather than the terminal's working directory or the project chosen in the plugin. Choosing another project does not move the store. Conversations retain their own workspace, and separate FigLink installations use separate local stores.
+The default `figlink-codebase/.figlink-local/` directory resolves from the FigLink installation, not the terminal's working directory or selected project. Project changes do not move the store. Conversations retain their workspace; separate installations have separate stores.
 
-Set `FIGLINK_DATA_DIR` in the shell or the ignored `figlink-codebase/.env` file to choose another location. A relative path resolves from `figlink-codebase`; use an absolute path when the data should remain in one place after moving the installation. For example:
-
-In `.env`, use your own writable path outside the checkout. For example, on Windows:
+Set `FIGLINK_DATA_DIR` in the shell or the ignored `figlink-codebase/.env` file to choose another location. Relative paths resolve from `figlink-codebase`; use an absolute path to keep data in place when moving the installation. In `.env`, choose your own writable path outside the checkout. Windows example:
 
 ```dotenv
 FIGLINK_DATA_DIR=C:/Users/your-name/FigLinkData
 ```
 
-On macOS, the corresponding example is `FIGLINK_DATA_DIR=/Users/your-name/FigLinkData`. Replace the example user name and path; do not copy both settings. A custom directory inside the checkout is not automatically covered by the `.figlink-local/` ignore rule.
+On macOS, the corresponding example is `FIGLINK_DATA_DIR=/Users/your-name/FigLinkData`. Replace the example user name and path; use only one setting. A custom directory inside the checkout is not automatically covered by the `.figlink-local/` ignore rule.
 
-Leave the variable unset for the default. An explicit injected `dataDir` takes precedence; the legacy `stateDir` injection remains a compatibility alias. These injection options are for code integrations, not command-line flags. A shell variable takes precedence over a value loaded from `.env`.
+Unset uses the default. An injected `dataDir` takes precedence; legacy `stateDir` remains a compatibility alias. Both are code-integration options, not command-line flags. A shell variable takes precedence over a value loaded from `.env`.
 
 The store and its attachment, handoff and backup directories are generated locally. `config.json` contains the pairing token and remembered folders; it is not conversation content. SQLite files and their sidecars stay under the ignored data directory. Startup preserves existing data, rejects unsupported schemas instead of downgrading them, and must not silently replace unreadable configuration. An eligible legacy `agent-host/.state/config.json` is migrated without rotating a valid pairing token or replacing a newer destination configuration.
 
-Ignored data is not a backup. Ordinary Git updates should preserve it, but deleting the installation or using a destructive clean can remove it. Keep exports outside the checkout. A moved installation uses its new default directory unless you move the local data with it or set an explicit override. Do not share local configuration, native CLI credentials or unreviewed conversation exports.
+Ignored data is not a backup. Ordinary Git updates should preserve it; deleting the installation or a destructive clean can remove it. Keep exports outside the checkout. A moved installation uses its new default directory unless you move the local data with it or set an explicit override. Do not share local configuration, native CLI credentials or unreviewed conversation exports.
 
 The conversation-mode changes are staged source work. Native session is the initial default, and managed handoff remains unverified until the permission-gated validation in [the implementation plan](conversation-modes-plan.md) is completed. A successful build does not establish correct recovery, context transfer or platform behavior.
 
 ### Export and restore local conversations
 
-The offline data tool is `agent-host/data.js`. Run it from `figlink-codebase`; from the repository root, use the full `figlink-by-danielfransix/figlink-codebase/agent-host/data.js` path. It does not start the host, an agent or a provider session.
+The offline `agent-host/data.js` tool starts no host, agent or provider session. Run it from `figlink-codebase`, or use `figlink-by-danielfransix/figlink-codebase/agent-host/data.js` from the repository root.
 
 **Stop the launcher and every host using this data directory first.** Both operations require the local writer lock. The launcher and data CLI load the same ignored `figlink-codebase/.env`; a `FIGLINK_DATA_DIR` already set in the shell takes precedence. The data CLI loads configuration without prompting for a token or signing in to a provider. Use the same override as the host, or leave it unset for the installation default. The selected project folder never chooses the data directory.
 
@@ -54,13 +64,13 @@ Export syntax:
 node agent-host/data.js export <new external directory>
 ```
 
-The destination must not exist, its parent directory must exist, and it must be outside the active local data directory. Choose a destination outside the checkout as well. For example, replace the path below with your own existing backup parent and new export-directory name:
+The destination must not exist; its parent must exist. Place it outside both the active data directory and checkout. Replace this example with your existing backup parent and a new export-directory name:
 
 ```text
 node agent-host/data.js export "C:/Users/your-name/Backups/FigLink-2026-12-09"
 ```
 
-On macOS, an equivalent destination is `/Users/your-name/Backups/FigLink-2026-12-09`. The export contains a consistent `conversations.sqlite` snapshot, the managed `attachments/` and `handoffs/` files, and `manifest.json` with sizes, SHA-256 checksums, format version and coverage. It excludes `config.json`, pairing tokens and provider-native session files. Excluding those files does not make arbitrary conversation text or tool output secret-free; review an export before sharing it.
+On macOS, an equivalent destination is `/Users/your-name/Backups/FigLink-2026-12-09`. The export contains a consistent `conversations.sqlite` snapshot, the managed `attachments/` and `handoffs/` files, and `manifest.json` with sizes, SHA-256 checksums, format version and coverage. It excludes `config.json`, pairing tokens and provider-native session files. Conversation text and tool output may still contain secrets; review exports before sharing.
 
 Restore syntax:
 
@@ -68,7 +78,7 @@ Restore syntax:
 node agent-host/data.js restore <export directory>
 ```
 
-Restore targets the local directory selected by `FIGLINK_DATA_DIR`, or the installation default when unset. It does not merge into an existing conversation database: the target must have no `conversations.sqlite` or SQLite sidecars and must have empty `attachments/` and `handoffs/` directories. Existing configuration and pairing credentials are left untouched. To retain the old installation data, choose a new data directory instead of deleting the original.
+Restore targets the local directory selected by `FIGLINK_DATA_DIR`, or the installation default when unset. It does not merge into an existing conversation database: the target must have no `conversations.sqlite` or SQLite sidecars and must have empty `attachments/` and `handoffs/` directories. Existing configuration and pairing credentials stay untouched. To retain old data, choose a new data directory rather than delete the original.
 
 For example, in Windows PowerShell, after stopping the host:
 
@@ -84,19 +94,32 @@ export FIGLINK_DATA_DIR="/Users/your-name/FigLinkData-Restored"
 node agent-host/data.js restore "/Users/your-name/Backups/FigLink-2026-12-09"
 ```
 
-Keep that same override when starting the host again, or save it in your ignored `.env`. These examples choose a separate data directory; they do not modify the workspace selected in a conversation.
+Keep the same override when restarting the host, or save it in ignored `.env`. These examples change the data directory, not a conversation's selected workspace.
 
-The restore implementation verifies the manifest, checksums and supported schema before publishing data. It relocates data-backed artifact paths while preserving workspace paths for explicit review on another machine. Restored FigLink-chat bindings require fresh context delivery; unfinished or uncertain work requires recovery review rather than automatic replay. Restored Native sessions cannot resume from this export alone because their provider-owned history is absent. Start a fresh chat; a future verified native-history import is not an available command here.
+Restore verifies the manifest, checksums and supported schema before publishing data. It relocates data-backed artifact paths while preserving workspace paths for explicit review on another machine. Restored FigLink-chat bindings require fresh context delivery; unfinished or uncertain work requires recovery review rather than automatic replay. Restored Native sessions cannot resume from this export alone because their provider-owned history is absent. Start a fresh chat; a future verified native-history import is not an available command here.
 
-Success prints a JSON summary of paths, file counts and coverage, without printing messages or credentials. The original export is retained. A failed operation may leave an unfinished export directory, partial new files or a `.restore-*` staging copy inside the selected local data directory for inspection; do not overwrite them blindly when retrying. These are source-level interface descriptions. Export, restore and cross-platform recovery have not been validated in this implementation pass.
+Success prints JSON paths, file counts and coverage, never messages or credentials. The original export remains. A failed operation may leave an unfinished export directory, partial new files or a `.restore-*` staging copy inside the selected local data directory for inspection; do not overwrite them blindly when retrying. These are source-level interface descriptions. Export, restore and cross-platform recovery have not been validated in this implementation pass.
+
+---
+
+## Diagnose a chat safely
+
+Use the installation's `.figlink-local/conversations.sqlite`, or the directory selected by `FIGLINK_DATA_DIR`; the selected project does not own this database. Never open the live database for writing. For inspection, copy the database and any `-wal` and `-shm` sidecars together to a scratch directory using a stopped host or a consistent snapshot, then open the copy with Node's built-in `node:sqlite` and `readOnly: true`.
+
+- `conversations` stores each chat's JSON `record`, including `queue`, `recoveryRequired` and `recoveryMessage`. Its stored `title` is the name shown in the plugin; search content or timestamps if a remembered title differs.
+- `events` is the ordered journal; `receipts` stores operation results. In `agent.evidence`, pair `tool_use` and `tool_result` by `toolUseId`. Inspect `isError`, `error` and `done`, then the `turn.completed`, `turn.interrupted` or `turn.unknown` lifecycle record.
+- A command's non-zero exit code can set `isError` even when its output explains success or a harmless missing path. For example, `rg` may return non-zero because one requested path is absent. Read the output before classifying the operation.
+- A Codex `Reconnecting... n/m` notice is a transient retry, not proof of failure. Check the later terminal outcome. Other error wording is not automatically transient; `turn.failed`, a failing process exit or a failed `done` still needs recovery review.
+
+Use the app's explicit recovery actions after reviewing actual outcomes. Do not rewrite saved recovery flags or titles, reset an unreadable database, or replay uncertain external operations to make a chat appear healthy without the user's decision. Keep diagnostic copies, conversation data, handoff files and transcripts out of tracked files. See [retry and title findings](capability-findings.md#transient-retries-and-chat-title-provenance) and the [recovery contract](../agent-host/PROTOCOL.md#reattach-and-recovery).
 
 ---
 
 ## The problem it solves
 
-Design files drift from code. Tokens get renamed in the codebase and nobody updates Figma. Spacing values diverge over time. Handoff docs go stale. And any bulk change to a design system — a rename, a restructure, a token migration — requires a designer to spend hours clicking through Figma manually.
+Design files drift from code: renamed tokens go unupdated in Figma, spacing diverges and handoff docs age. Bulk renames, restructures and token migrations cost designers hours of manual Figma work.
 
-Figlink makes Figma scriptable. Your AI can read your codebase, read the Figma file, compare them, and make the changes.
+Figlink makes Figma scriptable: AI reads your codebase and Figma file, compares them and makes changes.
 
 ---
 
@@ -111,13 +134,13 @@ With Figlink, you can ask an AI to reconcile them:
 
 > *"Read `design-tokens.json`. Every spacing value in the file has a corresponding FLOAT variable in Figma. Find them by name and update any that are out of sync."*
 
-This can be made part of a regular workflow — run it after any token PR merges.
+Run this regularly after token PRs merge.
 
 ---
 
 ### Migrating a design system
 
-When you rename a token, deprecate a component, or restructure a variable collection, the Figma file needs to follow. That used to mean asking a designer to manually hunt down every usage.
+Renaming tokens, deprecating components or restructuring variable collections requires matching Figma changes, previously found manually by a designer.
 
 With Figlink, the AI handles the migration:
 > *"The token `color-brand-500` has been renamed to `color-interactive-default`. Find every node in this file bound to the old variable and rebind it to the new one."*
@@ -128,7 +151,7 @@ With Figlink, the AI handles the migration:
 
 ### Automating design handoff prep
 
-Before a file is handed off to engineering, it needs to be in a specific state: layers named semantically, variables bound (not hardcoded values), auto-layout applied correctly. This prep work is usually a designer's problem, but it's mechanical enough to automate.
+Engineering handoff needs semantic layer names, bound variables instead of hardcoded values, and correct auto-layout. This usually falls to designers but can be automated.
 
 With Figlink, a developer can run the prep themselves:
 > *"Rename every layer in the selection to match our naming spec: frames named after their first text child, text nodes named after their content."*
@@ -141,7 +164,7 @@ With Figlink, a developer can run the prep themselves:
 
 ### Validating Figma against your component library
 
-Your React component library has a specific set of props, variants, and states. You want to verify the Figma file actually reflects them — before a sprint starts, not after.
+Verify that Figma matches your React library's props, variants and states before a sprint starts.
 
 With Figlink, the AI can cross-reference the two:
 > *"Read the TypeScript props for `Button` in `src/components/Button.tsx`. Check the Figma component set for Button and verify every variant in the code has a corresponding variant in Figma. List any gaps."*
@@ -150,17 +173,17 @@ With Figlink, the AI can cross-reference the two:
 
 ### Extracting a design token snapshot for CI
 
-You want a JSON snapshot of current design tokens in Figma that your build pipeline can compare against the codebase. Instead of using the Figma REST API and writing a custom script:
+Capture current Figma tokens as JSON for build-pipeline comparison with code, without a custom Figma REST API script:
 
 > *"Get all COLOR and FLOAT variables from this file and output them as a JSON file at `temp/figma-tokens.json` in the format our token transformer expects."*
 
-The AI reads the file and writes the output — no API key management, no custom integration code.
+AI reads the file and writes output without API key management or custom integration code.
 
 ---
 
 ### Generating code from a Figma file
 
-You want to translate what's in Figma directly into code — not as a one-time export, but driven by the actual live values in the file. With Figlink, the AI can read the Figma variables and styles and write the output in whatever format your project expects:
+AI uses Figlink to translate live Figma variables and styles into your project's expected code format, rather than relying on a one-time export:
 
 > *"Extract all COLOR variables from this file and generate a `src/styles/tokens.css` file using CSS custom properties."*
 
@@ -168,13 +191,13 @@ You want to translate what's in Figma directly into code — not as a one-time e
 
 > *"Get the spacing FLOAT variables and generate a `spacing` scale for Tailwind."*
 
-Because the AI is reading the live file rather than a static export, the output reflects the current state of the design system at the moment you run it.
+Reading the live file instead of a static export captures the design system's state when you run it.
 
 ---
 
 ### Generating Figma content from data
 
-You have a spreadsheet or database of content — product names, prices, descriptions — and you need it reflected in Figma screens for a presentation or review.
+Populate Figma screens for presentation or review from spreadsheet/database product names, prices and descriptions.
 
 With Figlink:
 > *"Here's a JSON array of 12 products. For each one, find the corresponding card component on this page and update the name, price, and description text layers."*
@@ -192,18 +215,18 @@ With Figlink, you can script the propagation:
 
 ### Running a design audit on demand
 
-Before a release, you want to know the state of the file: are there hardcoded values, missing variable bindings, layers with no name, contrast failures?
+Before release, check for hardcoded values, missing variable bindings, unnamed layers and contrast failures.
 
 With Figlink the AI can audit the whole file and return a report:
 > *"Audit this file. List every node with a hardcoded fill color (not bound to a variable), every text node not attached to a text style, and every frame with a hardcoded border radius."*
 
-This becomes a checkable artifact the same way a linting report is.
+The report becomes a checkable artifact, like lint output.
 
 ---
 
 ### Localization and content updates at scale
 
-When you need to push translated copy into a Figma file across multiple screens — or keep a staging file in sync with content changes — updating text nodes one at a time is not viable.
+One-at-a-time text-node updates are impractical for translating multiple Figma screens or synchronizing a staging file with content changes; apply bulk updates instead.
 
 With Figlink, the AI can apply bulk text changes programmatically:
 > *"Here is a JSON map of node IDs to French translations. Update every text layer in the file to its translated value."*
@@ -214,7 +237,7 @@ With Figlink, the AI can apply bulk text changes programmatically:
 
 ## How it fits into a developer workflow
 
-Figlink runs locally. There's no cloud dependency, no API key for the Figma file, no separate service to manage. You start a local server, the plugin runs in Figma Desktop, and any AI with terminal access can issue commands to that file. Multiple files can be connected at the same time — the server routes commands to the right one by file key.
+Figlink runs locally: no cloud dependency, Figma-file API key or separate service to manage. Start a local server and the Figma Desktop plugin; any AI with terminal access can command the file. Multiple files can connect simultaneously, routed by file key.
 
 **For one-off tasks**, prompt the AI in natural language. It will call `tools/figma.js` directly.
 
@@ -226,7 +249,7 @@ Figlink runs locally. There's no cloud dependency, no API key for the Figma file
 
 ## Built-in agent chat
 
-Figlink can run Claude Code or Codex for you, with a chat in the plugin. No IDE needed.
+Figlink runs Claude Code or Codex through plugin chat, without an IDE.
 
 **Start.** Run `node start.js` (or the .bat / .command file). It starts the link server and the agent host (`agent-host/`, ws `127.0.0.1:9002`). Copy the pairing token from the terminal. Paste it in the plugin's **Chat** tab.
 
@@ -242,11 +265,19 @@ Figlink can run Claude Code or Codex for you, with a chat in the plugin. No IDE 
 
 **Approvals and questions.** Ask, Accept edits or Bypass. In Ask mode each tool needs approve or deny, and agent questions show as options with a free-text answer. Codex has no approval prompts: Ask means read-only.
 
-**Screenshot.** Use the selection action or its keyboard shortcut to attach selected layer information and a PNG of the first selected layer. Review the attachment chips before sending; a live selection is not itself proof that an attachment was sent.
+**Screenshot.** Use the selection action to attach selected layer information and a separate PNG for each layer. Sending waits for captures to finish. Each layer detail and screenshot consumes one attachment slot; up to 15 layer/screenshot pairs fit within the existing 30-item message cap when no other attachments are present. Export failures and message limits are shown explicitly, and successful captures remain attached. Review the chips before sending; a live selection is not proof that it was attached.
+
+**Saved layer navigation.** Layer chips in message history retain source file/node identity and reveal that layer in Figma. Known references to another file open its Figma layer URL. Screenshot chips retain their image preview. Legacy rows use their own saved turn context when available; unknown origins and deleted layers show a recoverable error rather than selecting a same-ID layer in the current file.
 
 ### Current context-transfer limits
 
-The managed context path currently prepares exact user-authored context plus relevant event deltas and artifact references. It uses deterministic ordering, identity-based deduplication and size limits. It does **not** run a semantic summarizer, produce model-generated checkpoints or share a provider cache between Claude and Codex. It excludes hidden reasoning. If required context or evidence does not fit or cannot be loaded, the implementation blocks rather than silently presenting a partial packet as complete context.
+The managed context path discovers the destination's effective context budget before a handoff. Codex uses native runtime usage, effective configuration and the selected model's local catalogue; Claude requests native `get_context_usage` through its existing stream-json control channel. Discovery preserves native CLI authentication. Unknown limits, or unknown occupied context in a resumed session, block dispatch with the accepted queue retained. These paths depend on native CLI support and remain subject to live validation.
+
+The installation's 1 GiB packet ceiling is a storage guard, not a model capacity. The usable allocation also reserves existing context, output, hidden native overhead and safety space, and applies a 32 MiB Figlink serialization guard. CLI paths currently count visible text conservatively using UTF-8 bytes, not an exact destination tokenizer. Image tokens and unreported native overhead remain estimates. Reports identify their source and confidence; a fit under these estimates is not a provider acceptance guarantee.
+
+When exact user context and evidence fit, they retain deterministic ordering and source identity. Oversized transfers become explicitly labelled **extractive checkpoints**: selected exact user records, initial objective where it fits, recent corrections and public outcome evidence, plus a hash-addressed complete non-thinking source archive. Checkpoints disclose omitted user records and direct targeted retrieval of relevant history and original images. They do not claim every active constraint was selected, and do not require loading the whole archive into one context window. If the newest historical instruction cannot fit intact, or complete source cannot be retrieved, dispatch blocks. No model-generated semantic summary or shared cross-provider cache is created.
+
+The full composed request is remeasured before dispatch and rebuilt smaller when necessary. Accepted queue edits during preparation trigger fresh preparation. `context.prepared` journal records and `chat.snapshot.contextTransfer` retain budget source, reserves, measurement confidence and checkpoint coverage. Delivery cursors advance only after the normal receiving turn succeeds. Native history and source conversations are not reset by preparation.
 
 Saved model metadata may contain the configured alias, such as a provider's latest-model alias. That is not always a confirmed resolved runtime model/version. Do not treat a saved alias as proof of immutable model pinning or cross-provider equivalence. Runtime model resolution and continuity remain explicit validation gaps where the adapter cannot report authoritative evidence.
 
@@ -262,14 +293,14 @@ The journal, delivery cursor and operation receipt describe different stages. Re
 
 ## Working with multiple files
 
-When more than one Figma file has the plugin running, commands need to know which file to target. Use the `--file` flag with either a file key or a full Figma URL:
+With multiple open Figlink files, target one using `--file` and a file key or full Figma URL:
 
 ```bash
 node tools/figma.js --file <fileKey> get_page_frames
 node tools/figma.js --file "https://www.figma.com/design/abc123456789/..." get_local_variables
 ```
 
-If only one file is connected and `--file` is omitted, that file is used automatically. To see all currently connected files:
+Without `--file`, the only connected file is used automatically. List connected files:
 
 ```bash
 node tools/figma.js list_connected_files
@@ -279,7 +310,7 @@ node tools/figma.js list_connected_files
 
 ## Writing automation scripts
 
-For tasks that go beyond a single command, write a script in `temp/` that calls `sendCommand` directly. The helper is exported from `tools/process.js`:
+For multi-command tasks, write a `temp/` script calling `sendCommand`, exported from `tools/process.js`:
 
 ```javascript
 // temp/my-script.js
@@ -309,7 +340,7 @@ await sendCommand('reset_instance_spacing', { nodeId: '...' }, 300000);
 
 ## Extending the plugin
 
-The plugin's command surface lives entirely in `figma-plugin/code.js`, in the `COMMAND_TABLE` object near the top. To add a new capability, add an entry:
+Add capabilities to `COMMAND_TABLE` near the top of `figma-plugin/code.js`, which holds the entire command surface:
 
 ```javascript
 my_new_command: async (params) => {
@@ -324,7 +355,7 @@ my_new_command: async (params) => {
 
 Save the file. `start.js` detects the change and broadcasts a `code_changed` notification — close and re-run the plugin in Figma, and the new command is available immediately. No server restart needed.
 
-The handler receives `params` as a plain object and must return a JSON-serializable value. Throwing an error causes the caller to receive `{ error: message, errorType: name }`.
+Handlers receive plain-object `params` and must return JSON-serializable values. Thrown errors return `{ error: message, errorType: name }` to the caller.
 
 ---
 
@@ -340,7 +371,7 @@ Caveat: an agent that is allowed to run shell commands can read `.env`. Add a de
 
 ## Available commands
 
-A summary of what the plugin exposes. All commands are sent via `tools/figma.js` or `sendCommand`.
+Plugin commands, sent through `tools/figma.js` or `sendCommand`:
 
 | Category | Commands |
 |---|---|
@@ -363,4 +394,4 @@ For full parameter details, see the handler implementations in `figma-plugin/cod
 
 ## What it doesn't replace
 
-Figlink is not a replacement for the Figma REST API for read-only data extraction at scale (analytics, reporting across many files). It's designed for interactive, AI-driven automation on files that are actively open in Figma Desktop — the kind of work that a developer and designer would previously have had to coordinate manually.
+Use the Figma REST API for large-scale read-only extraction (analytics, reporting across files). Figlink serves interactive AI automation in files open in Figma Desktop, replacing manual developer/designer coordination.

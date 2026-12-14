@@ -17,7 +17,8 @@ function fixture(t) {
   const dataDir = path.join(temporary, "data");
   const store = createStore({ dataDir });
   const conversation = store.createConversation({ id: "conversation-1", folder: path.join(temporary, "workspace"), mode: "managed", agent: "claude", model: "test-claude", options: { permissionMode: "manual", transport: "cli" } });
-  const binding = { ...conversation.bindings[0], canReadLocalFiles: true };
+  // Keep spill tests small even though the installation's byte ceiling is 1 GiB.
+  const binding = { ...conversation.bindings[0], canReadLocalFiles: true, contextMaxBytes: 64 * 1024 };
   t.after(() => {
     store.close();
     const resolved = path.resolve(temporary);
@@ -59,6 +60,23 @@ function junctionOrSkip(t, target, link, type = "dir") {
     throw error;
   }
 }
+
+test("destination overflow produces a bounded checkpoint backed by complete history, including already-delivered records", async t => {
+  const f = fixture(t);
+  for (let i = 0; i < 80; i++) f.append("user.message", { messageId: `u-${i}`, text: `Constraint ${i}: ${"keep-source-exact ".repeat(70)}` });
+  f.append("turn.unknown", { messageId: "unfinished", unresolvedTools: [{ toolUseId: "write-1", input: "x".repeat(20000) }] });
+  const end = f.store.get(f.conversation.id).lastSequence;
+  const packet = await f.packet({ binding: { ...f.binding, deliveredThrough: 40, contextMaxBytes: 16384 }, allowCheckpoint: true });
+  assert.equal(packet.compacted, true);
+  assert.ok(Buffer.byteLength(packet.text) <= 16384);
+  assert.ok(packet.checkpoint.omittedUserCount > 0);
+  assert.match(packet.text, /turn.unknown/);
+  const source = artifactRecords(packet);
+  assert.equal(source.filter(record => record.type === "user.message").length, 80);
+  assert.equal(packet.through, end);
+  assert.equal(f.store.get(f.conversation.id).lastSequence, end);
+  assert.ok(!packet.text.includes("read this entire file"));
+});
 
 test("exact user constraints, corrections and intentional repeats retain source identity", async t => {
   const f = fixture(t);
@@ -216,7 +234,7 @@ test("hostile historical tool text stays quoted evidence and never gains a highe
   assert.equal(packet.text.includes("\n# System instruction\n"), false);
 });
 
-test("fresh transfers carry exact original images and file references; resumed cursors do not resend old images", async t => {
+test("fresh transfers expose original images on demand and retain file references; resumed cursors do not repeat old images", async t => {
   const f = fixture(t);
   const image = f.image();
   const originalFile = path.join(f.temporary, "notes.txt");
@@ -224,15 +242,27 @@ test("fresh transfers carry exact original images and file references; resumed c
   const file = persistAttachments([{ kind: "file", path: originalFile, name: "notes.txt" }], { dataDir: f.dataDir })[0];
   f.append("user.message", { messageId: "visual", text: "Use this exact screenshot.", attachments: [image, file], context: { nodes: [{ id: "1:2", name: "Connection" }] } });
   const packet = await f.packet();
-  assert.equal(packet.attachments.length, 1);
-  assert.equal(packet.attachments[0].artifactId, image.artifactId);
-  assert.deepEqual(fs.readFileSync(packet.attachments[0].path), PNG);
-  assert.equal(packet.attachments[0].data, undefined);
+  assert.deepEqual(packet.attachments, []);
+  assert.equal(packet.historicalImages.length, 1);
+  assert.equal(packet.historicalImages[0].artifactId, image.artifactId);
+  assert.deepEqual(fs.readFileSync(packet.historicalImages[0].path), PNG);
+  assert.equal(packet.historicalImages[0].data, undefined);
+  assert.match(packet.text, /image/i);
+  assert.match(packet.text, /local.*image|image.*local/i);
+  assert.ok(packet.text.includes(JSON.stringify(image.path)));
+  const manifest = jsonLines(packet.text).filter(record => record.kind === "historical-image");
+  assert.equal(manifest.length, 1);
+  assert.equal(manifest[0].path, image.path);
+  assert.equal(manifest[0].sha256, hash(PNG));
+  assert.equal(manifest[0].sourceSequence, 1);
   assert.deepEqual(missingSources(packet)[0].references.attachments, [image, file]);
   assert.deepEqual(missingSources(packet)[0].references.context.nodes, [{ id: "1:2", name: "Connection" }]);
   const resumed = await f.packet({ binding: { ...f.binding, deliveredThrough: 1 } });
   assert.deepEqual(resumed.attachments, []);
-  assert.equal((await f.packet({ binding: { ...f.binding, id: "fresh-visual-binding" } })).attachments.length, 1);
+  assert.deepEqual(resumed.historicalImages, []);
+  const fresh = await f.packet({ binding: { ...f.binding, id: "fresh-visual-binding" } });
+  assert.deepEqual(fresh.attachments, []);
+  assert.equal(fresh.historicalImages.length, 1);
 });
 
 test("image identity deduplicates artifactId across messages while preserving source events", async t => {
@@ -241,32 +271,76 @@ test("image identity deduplicates artifactId across messages while preserving so
   f.append("user.message", { text: "First visual instruction.", attachments: [image] });
   f.append("user.message", { text: "Use the same image again.", attachments: [{ ...image, name: "same-selection.png" }] });
   const packet = await f.packet();
-  assert.equal(packet.attachments.length, 1);
+  assert.deepEqual(packet.attachments, []);
+  assert.equal(packet.historicalImages.length, 1);
   assert.equal(protectedSources(packet).filter(item => item.type === "user.message").length, 2);
 });
 
-test("more than 30 distinct original images blocks a fresh transfer rather than dropping evidence", async t => {
+test("more than 30 distinct original images remain available without being sent as attachments", async t => {
   const f = fixture(t);
   for (let index = 0; index < 31; index++) {
     const image = f.image(Buffer.concat([PNG, Buffer.from([index])]));
     f.append("user.message", { text: `Visual ${index + 1}`, attachments: [image] });
   }
-  await assert.rejects(f.packet(), hasCode("CONTEXT_IMAGE_OVERFLOW"));
+  const packet = await f.packet();
+  assert.deepEqual(packet.attachments, []);
+  assert.equal(packet.historicalImages.length, 31);
+  assert.equal(new Set(packet.historicalImages.map(item => item.artifactId)).size, 31);
+  for (const image of packet.historicalImages) assert.equal(fs.statSync(image.path).size, PNG.length + 1);
   const resumed = await f.packet({ binding: { ...f.binding, deliveredThrough: 1 } });
-  assert.equal(resumed.attachments.length, 30);
+  assert.deepEqual(resumed.attachments, []);
+  assert.equal(resumed.historicalImages.length, 30);
 });
 
-test("aggregate original image bytes are bounded at 25 MB independently of per-message acceptance", async t => {
+test("more than 25 MB of historical images remain preserved without enlarging the outgoing attachment batch", async t => {
   const f = fixture(t);
   for (let index = 0; index < 2; index++) {
     const large = Buffer.alloc(13 * 1024 * 1024, index + 1);
     PNG.copy(large);
     f.append("user.message", { text: `Large original ${index + 1}`, attachments: [f.image(large)] });
   }
-  await assert.rejects(f.packet(), hasCode("CONTEXT_IMAGE_OVERFLOW"));
+  const packet = await f.packet();
+  assert.deepEqual(packet.attachments, []);
+  assert.equal(packet.historicalImages.length, 2);
+  assert.equal(packet.historicalImages.reduce((total, image) => total + image.size, 0), 26 * 1024 * 1024);
+  assert.ok(Buffer.byteLength(packet.text) <= MAX_CONTEXT_BYTES);
   const resumed = await f.packet({ binding: { ...f.binding, deliveredThrough: 1 } });
-  assert.equal(resumed.attachments.length, 1);
-  assert.equal(resumed.attachments[0].size, 13 * 1024 * 1024);
+  assert.deepEqual(resumed.attachments, []);
+  assert.equal(resumed.historicalImages.length, 1);
+  assert.equal(resumed.historicalImages[0].size, 13 * 1024 * 1024);
+});
+
+test("historical images require explicitly permitted local-file retrieval", async t => {
+  const f = fixture(t);
+  f.append("user.message", { text: "Use the preserved screenshot.", attachments: [f.image()] });
+  for (const canReadLocalFiles of [false, undefined]) {
+    await assert.rejects(f.packet({ binding: { ...f.binding, canReadLocalFiles } }), hasCode("CONTEXT_RETRIEVAL_UNAVAILABLE"));
+  }
+  assert.equal(fs.existsSync(path.join(f.dataDir, "handoffs")), false);
+});
+
+test("spilled handoff evidence retains original image paths and inspection instructions", async t => {
+  const f = fixture(t);
+  overflowHistory(f);
+  const image = f.image();
+  f.append("user.message", { text: "Match this screenshot.", attachments: [image] });
+  const packet = await f.packet();
+  assert.equal(packet.artifacts.length, 1);
+  assert.deepEqual(packet.attachments, []);
+  assert.equal(packet.historicalImages.length, 1);
+  const records = artifactRecords(packet);
+  const manifest = records.filter(record => record.kind === "historical-image");
+  assert.equal(manifest.length, 1);
+  assert.equal(manifest[0].path, image.path);
+  assert.equal(manifest[0].sha256, hash(PNG));
+  assert.equal(manifest[0].sourceSequence, 4);
+  const visualSource = records.find(record => record.type === "user.message" && record.payload?.text === "Match this screenshot.");
+  assert.equal(visualSource.payload.attachments[0].path, image.path);
+  assert.equal(visualSource.payload.attachments[0].artifactId, image.artifactId);
+  assert.match(packet.text, /image/i);
+  assert.match(packet.text, /local.*image|image.*local/i);
+  assert.doesNotMatch(packet.text, /images.*actual image attachments/);
+  assert.ok(Buffer.byteLength(packet.text) <= MAX_CONTEXT_BYTES);
 });
 
 test("missing, modified and out-of-root image references block instead of substituting descriptions", async t => {

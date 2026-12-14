@@ -1,18 +1,12 @@
 "use strict";
-// Codex CLI adapter for the Figlink agent host. See ../PROTOCOL.md.
-//
-// One `codex exec --json` process per message; later turns use `codex exec resume <threadId>`.
-//
-// IMPORTANT LIMIT: `codex exec` is non-interactive. It cannot ask the plugin for approval or put
-// a question to the user. Whatever the sandbox does not allow is refused and the model is told so.
-// This adapter therefore NEVER emits "permission" or "question". Permission modes map to sandboxes:
-//   manual            -> sandbox_mode = read-only        (agent can read, cannot write or run writes)
-//   plan              -> sandbox_mode = read-only        (plan is read-only too; Codex has no separate plan mode here)
-//   acceptEdits       -> sandbox_mode = workspace-write  (agent can edit inside the folder)
-//   auto              -> sandbox_mode = workspace-write
-//   bypassPermissions -> --dangerously-bypass-approvals-and-sandbox
-// "manual" is therefore "read only", not "ask first". The UI should say so for Codex.
-// chat.updateOptions(patch) changes model, effort, permissionMode and transport from the next turn.
+// Codex adapter discovery/history and compatibility helpers. See ../PROTOCOL.md.
+// Public createChat uses the native app-server transport in codex-app-server.js;
+// steering uses a confirmed turn/interrupt boundary, not process termination.
+// Existing permission behavior remains read-only for manual/plan, workspace-write
+// for acceptEdits/auto and danger-full-access for bypassPermissions. Native
+// approval escalation remains disabled; manual still means read-only here.
+// The exec implementation below is retained only through _createExecChat for
+// historical fixtures. Production never falls back to it after a native error.
 //
 // Notes on the CLI (0.171): `exec resume` accepts -m, -c, -i, --json, --dangerously-bypass-...,
 // but NOT -C or -s, so cwd comes from the spawn cwd and the sandbox from `-c sandbox_mode=...`
@@ -408,7 +402,9 @@ function createChat(opts) {
   const chat = new EventEmitter();
   const log = typeof opts.log === "function" ? opts.log : () => {};
   let threadId = opts.sessionId || null;
-  let primed = !!opts.sessionId; // system prompt already given to this thread
+  // A resumed native session may predate the current FigLink guidance. Deliver
+  // it once per adapter attachment without replacing the provider's thread.
+  let primed = false;
   let child = null;
   let aborted = false;
   let closed = false;
@@ -441,12 +437,13 @@ function createChat(opts) {
 
   async function buildPrompt(text, attachments, context) {
     let prompt = composePrompt(text, attachments, context);
-    if (!primed && opts.transport === "cli" && opts.systemPromptPath) {
+    if (!primed && opts.systemPromptPath) {
       try {
         const sys = await fsp.readFile(opts.systemPromptPath, "utf8");
         prompt = `<figlink_instructions>\n${sys.trim()}\n</figlink_instructions>\n\n` + prompt;
       } catch (e) {
         log(`[codex] could not read systemPromptPath: ${e.message}`);
+        throw new Error("Could not load FigLink instructions; restore the system prompt before sending a turn.", { cause: e });
       }
     }
     return prompt;
@@ -476,6 +473,14 @@ function createChat(opts) {
     const { files, dir } = await writeImages(attachments);
     turnCli = opts.transport === "cli";
     const prompt = await buildPrompt(text, attachments, context);
+    // Stop/Steer can arrive while image or prompt preparation is awaiting I/O,
+    // before there is a child for abort() to kill. Never start that cancelled
+    // operation afterwards; the next send gets its own cancellation state.
+    if (aborted || closed) {
+      if (dir) await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
+      emitEvent({ type: "done", sessionId: threadId || "", isError: false, result: "aborted" });
+      return;
+    }
     const firstTitle = cleanTitle(text);
     const args = buildArgs(files);
     log(`[codex] spawn: codex ${args.map((a) => (/\s/.test(a) ? JSON.stringify(a) : a)).join(" ")}`);
@@ -603,7 +608,7 @@ function createChat(opts) {
             break;
           case "turn.completed": {
             sawTurnEnd = true;
-            if (turnCli) primed = true;
+            primed = true;
             const u = ev.usage || {};
             lastUsage = { inputTokens: u.input_tokens || 0, outputTokens: u.output_tokens || 0 };
             emitEvent({ type: "usage", ...lastUsage });
@@ -700,4 +705,11 @@ function createChat(opts) {
   return chat;
 }
 
-module.exports = { id: "codex", detect, listModels, listSessions, readHistory, createChat, _describeAttachments: describeAttachments, _composePrompt: composePrompt, _buildExecArgs: buildExecArgs };
+module.exports = {
+  id: "codex", usesExecutionGate: true, detect, listModels, listSessions, readHistory,
+  createChat: (options) => require("./codex-app-server").createChat(options, { spawn, resolveBin, composePrompt, cleanTitle }),
+  // Historical exec fixtures remain explicit; production never falls back to
+  // process-kill steering when native app-server negotiation fails.
+  _createExecChat: createChat,
+  _describeAttachments: describeAttachments, _composePrompt: composePrompt, _buildExecArgs: buildExecArgs,
+};

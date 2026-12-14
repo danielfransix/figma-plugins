@@ -16,7 +16,7 @@ function render({ open }) {
   host.className = 'ds-surface';
   host.style.cssText = 'width:320px;max-width:100%;padding:var(--ds-inset);';
   const root = createRoot(host);
-  root.render(createElement('details', { open }, createElement(DisclosureSummary, null, 'Settings'), createElement('div', { className: 'ds-hint mt-2' }, 'Selection shortcut')));
+  root.render(createElement('details', { open }, createElement(DisclosureSummary, null, 'Settings'), createElement('div', { className: 'ds-hint mt-2' }, 'Display preferences')));
   let mounted = false;
   const observer = new MutationObserver(() => {
     if (host.isConnected) mounted = true;

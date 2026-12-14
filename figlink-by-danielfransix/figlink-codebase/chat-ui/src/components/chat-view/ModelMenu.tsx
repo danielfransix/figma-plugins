@@ -38,11 +38,11 @@ type View = "main" | "more" | "reasoning" | "permissions" | "transport";
 const isolate = { onMouseDown: (e: SyntheticEvent) => e.stopPropagation(), onClick: (e: SyntheticEvent) => e.stopPropagation(), onKeyDown: (e: SyntheticEvent) => e.stopPropagation() };
 
 const rowClass =
-  "flex min-h-8 w-full cursor-pointer items-center gap-x-2 gap-y-[var(--ds-vspace-2)] rounded-lg px-2 py-1 text-start text-[var(--ds-overlay-text)] text-sm enabled:hover:text-muted-foreground enabled:active:text-muted-foreground disabled:cursor-default disabled:opacity-50";
+  "flex min-h-8 w-full cursor-pointer items-center gap-x-2 gap-y-[var(--ds-vspace-2)] rounded-lg px-2 py-1 text-start text-[var(--ds-overlay-text)] text-sm enabled:hover:bg-[var(--ds-overlay-hover)] enabled:active:text-muted-foreground disabled:cursor-default disabled:opacity-50";
 
 function Row({ children, onClick, disabled, selected }: { children: ReactNode; onClick: () => void; disabled?: boolean; selected?: boolean }) {
   return (
-    <button type="button" className={cn(rowClass, selected && "bg-[var(--ds-overlay-selected)] text-[var(--ds-overlay-text)] enabled:hover:bg-[var(--ds-selected-hover)]")} onClick={onClick} disabled={disabled} aria-pressed={selected}>
+    <button type="button" className={cn(rowClass, selected && "bg-[var(--ds-overlay-selected)] text-[var(--ds-overlay-text)] enabled:hover:bg-[var(--ds-overlay-selected-hover)]")} onClick={onClick} disabled={disabled} aria-pressed={selected}>
       {children}
     </button>
   );

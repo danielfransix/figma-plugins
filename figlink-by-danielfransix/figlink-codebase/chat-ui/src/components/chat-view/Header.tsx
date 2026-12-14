@@ -8,6 +8,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "@ds/ui/tooltip";
 import type { ActiveChat } from "@/host/store.ts";
 import { effectiveFileKey } from "@/host/store.ts";
 import { useStore } from "@/host/useStore.ts";
+import { ChatSwitcher } from "./ChatSwitcher.tsx";
 import { FileLinkField } from "./CommentPicker.tsx";
 
 export function Header({
@@ -22,22 +23,16 @@ export function Header({
   connected?: boolean;
   onOpenSetup?: () => void;
 }): ReactElement {
-  const busy = !chat.resumeError && !chat.starting && (chat.state === "busy" || chat.preparing);
   const [linkOpen, setLinkOpen] = useState(false);
   const fileName = useStore((s) => s.fileInfo?.fileName);
   const hasKey = useStore((s) => !!effectiveFileKey(s));
   const chatTitle = chat.title || "New chat";
   const switching = !!chat.pendingSwitch;
-  const workspaceDisabled = !connected || busy || chat.starting || switching;
-  const workspaceReason = !connected ? "Reconnect before changing workspace."
-    : switching ? "Finish or cancel the pending model switch before changing workspace."
-    : busy ? "Finish or stop the current turn before changing workspace."
-    : chat.starting ? "Wait for the chat to finish starting before changing workspace." : "";
   return (
     <header className="flex shrink-0 flex-col gap-x-[var(--ds-gap-related,8px)] gap-y-[var(--ds-vgap-related,10px)] border-b px-[var(--ds-inset,16px)] py-[var(--ds-vspace-3)]">
       <div className="flex items-center gap-x-[var(--ds-gap-related,8px)] gap-y-[var(--ds-vgap-related,10px)]">
         {onOpenSetup && (
-          <IconButton variant="ghost" label="Back to workspace & sessions" tooltip={workspaceDisabled ? workspaceReason : "Back to workspace & sessions"} onClick={onOpenSetup} disabled={workspaceDisabled}>
+          <IconButton variant="ghost" label="Back to workspace & sessions" tooltip="Back to workspace & sessions" onClick={onOpenSetup}>
             <ArrowLeftIcon />
           </IconButton>
         )}
@@ -74,7 +69,8 @@ export function Header({
             ) : <span className="block truncate" title={chatTitle}>{chatTitle}</span>}
           </h1>
         </div>
-        <IconButton variant="secondary" label="New chat" tooltip={switching ? "Finish or cancel the pending model switch before starting a new chat" : busy ? "Stop or finish the current turn before starting a new chat" : "Start a new conversation in this project. This chat stays in your session history."} onClick={onNewChat} disabled={!connected || busy || chat.starting || switching}>
+        <ChatSwitcher activeConversationId={chat.conversationId} />
+        <IconButton variant="secondary" label="New chat" tooltip={switching ? "Finish or cancel the pending model switch before starting a new chat" : "Start a new conversation. The current chat keeps running in the background."} onClick={onNewChat} disabled={!connected || chat.starting || switching}>
           <PlusIcon />
         </IconButton>
       </div>

@@ -177,7 +177,7 @@ export function SelectItem({
   return (
     <SelectPrimitive.Item
       className={cn(
-        "block min-h-8 min-w-0 cursor-default rounded-sm px-2 py-1 text-base outline-none data-disabled:pointer-events-none data-disabled:text-muted-foreground not-data-disabled:hover:text-muted-foreground not-data-disabled:data-highlighted:text-muted-foreground aria-selected:font-medium sm:min-h-7 sm:text-sm [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0",
+        "block min-h-8 min-w-0 cursor-default rounded-sm px-2 py-1 text-base outline-none data-disabled:pointer-events-none data-disabled:text-muted-foreground not-data-disabled:hover:bg-[var(--ds-overlay-hover)] not-data-disabled:data-highlighted:bg-[var(--ds-overlay-hover)] aria-selected:font-medium aria-selected:bg-[var(--ds-overlay-selected)] sm:min-h-7 sm:text-sm [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0",
         className,
       )}
       data-slot="select-item"

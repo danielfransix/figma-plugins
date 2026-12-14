@@ -1,8 +1,10 @@
 # FigLink
 
-FigLink connects an AI assistant to your open Figma Design file or FigJam board. Chat inside the plugin, or keep using your own terminal, IDE or MCP client. The assistant can inspect layers, work with styles and variables, make changes, and capture the result.
+FigLink connects an AI assistant to your open Figma Design file or FigJam board. Chat in the plugin or your terminal, IDE or MCP client. The assistant can inspect layers, work with styles and variables, make changes and capture results.
 
-This is the main setup and user guide. Begin with a disposable file and a request that only reads the design. Check the resulting file after an operation: a request being accepted does not prove that the change completed.
+This is the main setup and user guide. Begin with a disposable file and a read-only request. Check the file after each operation: acceptance does not prove completion.
+
+Product and contributor guidance ships in this repository; no access to the owner's Notion is required. Contributors start with [repository instructions](../AGENTS.md), [UI principles](../design-system/DESIGN_PRINCIPLES.md) and the [developer guide](figlink-codebase/docs/for-developers.md).
 
 ## Contents
 
@@ -13,6 +15,7 @@ This is the main setup and user guide. Begin with a disposable file and a reques
 - [Use the chat](#use-the-chat)
 - [Models, reasoning and permissions](#models-reasoning-and-permissions)
 - [Attach context](#attach-context)
+- [Browser work and inspiration](#browser-work-and-inspiration)
 - [Queue and steer messages](#queue-and-steer-messages)
 - [Read tool activity](#read-tool-activity)
 - [Chat settings](#chat-settings)
@@ -21,10 +24,15 @@ This is the main setup and user guide. Begin with a disposable file and a reques
 - [Figma Design, FigJam and multiple files](#figma-design-figjam-and-multiple-files)
 - [Credentials and local data](#credentials-and-local-data)
 - [Back up and update](#back-up-and-update)
+- [Development watch mode](#development-watch-mode)
 - [Troubleshooting](#troubleshooting)
 - [Developer reference](#developer-reference)
 
-Screenshots show the complete production plugin interface, rendered headlessly with Playwright using example connection, conversation and selection data. Translucent rectangles highlight the relevant area while keeping nearby controls visible. They do not show a live private Figma connection. Figma's own window frame is outside the plugin and is not included.
+Existing screenshots used a legacy headless capture harness with example connection, conversation and selection data. Current Figlink browser work requires OpenCode Browse. Translucent rectangles highlight relevant areas while leaving nearby controls visible. Images exclude live private Figma connections and Figma's own window frame, which is outside the plugin.
+
+## Browser work and inspiration
+
+Figlink agents must use **OpenCode Browse** for inspiration research, website screenshots, web interactions and local browser QA. Install and pair it separately with the [OpenCode Browse guide](figlink-codebase/docs/opencode-browse.md). It connects your browser to Claude Code, Codex and other MCP clients; Figlink handles the Figma canvas. Report unavailable Browse setup before continuing browser work.
 
 ## Choose how you work
 
@@ -35,21 +43,21 @@ Screenshots show the complete production plugin interface, rendered headlessly w
 | **Local MCP** | An MCP-compatible client | Local HTTP MCP server |
 | **Web MCP** | A compatible remote MCP client | Authenticated MCP server exposed through a tunnel |
 
-These share the same imported Figma plugin. Built-in chat uses the provider login already on your computer; it does not replace the provider's authentication.
+All workflows share the imported Figma plugin. Built-in chat uses your existing local provider login and authentication.
 
 ## First-time setup
 
 ### 1. Install what you need
 
 - **Figma Desktop.** Development plugins are imported in the desktop app. See [Figma's official plugin quickstart](https://developers.figma.com/docs/plugins/plugin-quickstart-guide/).
-- **Node.js and npm.** Install a supported **LTS** release from the [official Node.js download page](https://nodejs.org/en/download/), version **22.13 or newer**. Choose the installer for your operating system. Close and reopen your terminal after installing. The host uses Node's built-in SQLite; no separate database installation is needed.
-- **For built-in chat:** follow the official [Claude Code terminal quickstart](https://code.claude.com/docs/en/quickstart) or [Codex CLI installation and sign-in guide](https://learn.chatgpt.com/docs/codex/cli), then sign in before using FigLink. FigLink uses your existing CLI authentication and does not install the CLI or run its login commands. Your provider may charge for usage.
+- **Node.js and npm.** Install a supported **LTS** release, version **22.13 or newer**, from the [official Node.js download page](https://nodejs.org/en/download/). Choose your operating system's installer, then reopen the terminal. The host uses Node's built-in SQLite; no separate database installation is needed.
+- **For built-in chat:** follow the official [Claude Code terminal quickstart](https://code.claude.com/docs/en/quickstart) or [Codex CLI installation and sign-in guide](https://learn.chatgpt.com/docs/codex/cli), then sign in. FigLink uses existing CLI authentication; it neither installs the CLI nor runs login commands. Provider usage charges may apply.
 
 If a launcher says Node.js or npm is missing, follow its download instructions, reopen the terminal and start it again. Installing Node does not sign you into an AI provider.
 
 ### 2. Download the repository
 
-Open [danielfransix/figma-plugins on GitHub](https://github.com/danielfransix/figma-plugins). Choose **Code → Download ZIP**, then extract the ZIP into a folder you intend to keep. Do not run FigLink from inside the compressed ZIP.
+Open [danielfransix/figma-plugins on GitHub](https://github.com/danielfransix/figma-plugins), choose **Code → Download ZIP**, then extract it to a permanent folder. Do not run FigLink inside the ZIP.
 
 If you use Git instead:
 
@@ -70,21 +78,21 @@ figma-plugins/
         manifest.json
 ```
 
-A ZIP's outer folder may be named `figma-plugins-main`. The folders inside it are the same. Ordinary setup uses the included plugin files; you do not need to build the React UI or run Storybook.
+A ZIP's outer folder may be named `figma-plugins-main`; its inner folders are unchanged. Ordinary setup uses the included plugin files without building the React UI or running Storybook.
 
 ### 3. Start FigLink
 
 Open `figlink-by-danielfransix/figlink-codebase`.
 
 - **Windows:** double-click `Windows Start Figlink.bat`.
-- **Mac:** run `Mac Start Figlink.command`. If it is not executable, open Terminal in this folder and run `chmod +x "Mac Start Figlink.command"`. If macOS blocks the file, review the warning and use the operating system's normal approval flow. Do not disable security protection.
+- **Mac:** run `Mac Start Figlink.command`. If it is not executable, open Terminal here and run `chmod +x "Mac Start Figlink.command"`. If macOS blocks it, review the warning and follow the normal approval flow. Do not disable security protection.
 - **Either platform:** open a terminal in this folder and run `node start.js`.
 
-The first start installs missing runtime dependencies using npm, so it needs an internet connection. Wait for the link server and agent host to start. Keep the terminal open while using FigLink. If dependency installation fails, resolve the displayed error before continuing.
+First start uses npm to install missing runtime dependencies and needs internet access. Wait for the link server and agent host, then keep the terminal open while using FigLink. Resolve installation errors before continuing.
 
-The terminal may ask for a **Figma personal access token** for comment features. Press **Enter** to skip it. This is optional and is separate from the host's pairing token and your AI account.
+The terminal may request an optional **Figma personal access token** for comments; press **Enter** to skip. This differs from the host's pairing token and your AI account.
 
-Look for the **pairing token** printed by the agent host. You will paste it into the plugin shortly. Keep it private; it grants access to your local agent host.
+Find the host's printed **pairing token** to paste into the plugin. Keep it private: it grants access to your local agent host.
 
 ### 4. Import the plugin into Figma
 
@@ -93,7 +101,7 @@ Look for the **pairing token** printed by the agent host. You will paste it into
 3. Select `figlink-by-danielfransix/figlink-codebase/figma-plugin/manifest.json` inside your downloaded repository.
 4. Run **Figlink** from **Plugins → Development**.
 
-Import the manifest once per installation location. Keep the plugin open in the file you want the assistant to use. If you move the downloaded folder, import the manifest from its new location.
+Import the manifest once per installation location and again if you move the downloaded folder. Keep the plugin open in the assistant's target file.
 
 ### 5. Connect your first built-in chat
 
@@ -110,17 +118,27 @@ Choose Built-in chat, then paste your terminal's token into the highlighted Pair
 
 ![Full FigLink Chat screen with Folder, Session, Context and Start chat highlighted](figlink-codebase/docs/images/guide/workspace.png)
 
-The highlighted workspace section groups Folder, Session and Context above Start chat. The path is an example; use your own installation path.
+The highlighted workspace groups Folder, Session and Context above Start chat. Replace the example path with your installation path.
 
-**Current workspace limitation:** the injected CLI instructions use relative `tools/figma.js` paths. Choosing a different project folder may prevent the agent from finding those tools. Keep the first chat in `figlink-codebase`. This is a workaround, not a requirement that your design project belong in this repository.
+**Current workspace limitation:** injected CLI instructions use relative `tools/figma.js` paths, so another project folder may hide those tools from the agent. Keep the first chat in `figlink-codebase` as a workaround; your design project need not belong in this repository.
 
 Send a small first request:
 
 > Check the FigLink connection and list the open file's pages. Do not create, edit or delete anything.
 
-Confirm the answer matches your file before asking for changes. If several files are connected, identify the intended file with its Figma link. Ask the assistant to describe a proposed change before approving it. Codex runs noninteractively: Ask and Plan are read-only, and it cannot show interactive tool approval prompts. Broader permission settings have different effects; choose them deliberately.
+Confirm the answer matches your file before requesting changes. Identify the target with its Figma link when several files are connected. Review the assistant's proposed change before approval. Codex runs noninteractively: Ask and Plan are read-only, without interactive tool approval prompts. Choose broader permissions deliberately; their effects differ.
 
-Selection attachments are explicit. Use the selection attachment control or its configured shortcut, then inspect what is attached before sending. A screenshot is not attached to every message automatically. For a multi-layer selection screenshot, the first selected layer is captured.
+Attach selections explicitly with the selection control or configured shortcut, then inspect them before sending. Screenshots are not automatic for every message. A multi-layer selection screenshot captures the first selected layer.
+
+### Connect another Figma desktop app
+
+Figma Desktop and Figma Beta can share a running FigLink host. Its pairing token belongs to the local host, not the signed-in Figma account. Keep the launcher running while connecting the second plugin.
+
+Double-click **Windows Copy Figlink Token.bat** or **Mac Copy Figlink Token.command** in `figlink-codebase/`. The helper checks the token against the running host and copies it to the clipboard. Paste it into the second plugin's Connect field. This does not restart the host, rotate the token or interrupt conversations.
+
+In another terminal in `figlink-codebase/`, run the equivalent `node agent-host/pairing.js --copy`. Use `--show` only to display the token deliberately in a private terminal. Match the running host's installation and `FIGLINK_DATA_DIR`/`FIGLINK_AGENT_PORT` overrides. Keep the token private; it grants host access.
+
+Terminal output shows connection notices and errors, not every streamed chat snapshot. For detailed diagnostics, set `FIGLINK_DEBUG_LOGS=1` before a future start; do not restart active work just to change logging.
 
 ## Status and connections
 
@@ -133,7 +151,7 @@ The **Status** tab separates two connections:
 
 ![Status tab with both connection rows highlighted](figlink-codebase/docs/images/guide/status.png)
 
-The Figma link can work while built-in chat is disconnected. External assistants can use that bridge without starting an in-plugin chat. **Disconnect** closes the agent-host connection; it does not delete a conversation. Expand **Details** for more connection information. Resize the plugin from its corner; available height applies across tabs.
+The Figma link can serve external assistants while built-in chat is disconnected. **Disconnect** closes the agent-host connection without deleting conversations. Expand **Details** for connection information. Resize from the plugin's corner; available height applies across tabs.
 
 ### Activity log
 
@@ -141,7 +159,7 @@ Expand **Activity log** for recent plugin and connection problems. **Copy logs**
 
 ![Expanded Activity log with its actions and entries highlighted](figlink-codebase/docs/images/guide/activity-log.png)
 
-The log includes failed Figma commands, link-server disconnection and recovery, plugin notes, and errors inside the window. It retains the latest 200 entries and is lost when the plugin closes. Copied logs can include file names, file keys and diagnostic details. Remove private information and tokens before sharing. If copying fails, the UI reports that failure.
+The log records failed Figma commands, link-server disconnection/recovery, plugin notes and window errors. It keeps the latest 200 entries until the plugin closes. Copies may contain file names, file keys and diagnostic details; remove private information and tokens before sharing. The UI reports copy failures.
 
 ## Workspace and sessions
 
@@ -151,13 +169,13 @@ Changing the folder ends the active chat view. It does not move the installation
 
 ### Open or resume a session
 
-The **Session** dropdown includes **New session** and available sessions for the chosen folder. Rows include their agent and recent activity to distinguish similar titles. Choosing an existing item changes the action to **Resume chat**.
+The **Session** dropdown lists **New session** and available sessions for the chosen folder. Agent and recent-activity details distinguish similar titles. Choosing an existing session changes the action to **Resume chat**.
 
 ![Session dropdown open within the full setup screen](figlink-codebase/docs/images/guide/sessions.png)
 
 Use **New chat** in a conversation header to begin another conversation in the project. The previous chat remains in session history. Finish or stop the current turn before changing workspace or starting a new chat. A pending model switch must also finish or be cancelled first.
 
-Provider-native history remains owned by its CLI. Whether a session appears in a particular VS Code extension depends on that extension and version; FigLink does not guarantee it. Avoid operating one native session from two places at once.
+Each CLI owns its provider-native history. VS Code session visibility depends on the extension and version; FigLink does not guarantee it. Avoid using one native session from two places simultaneously.
 
 ### Choose who owns the conversation
 
@@ -170,9 +188,9 @@ Choose **Context** when creating a session:
 
 ![Context mode dropdown in the full setup screen](figlink-codebase/docs/images/guide/context-mode.png)
 
-Choose Native session for the provider's own session behavior. Choose FigLink chat when you expect to work across Claude Code and Codex in one conversation. This is a per-conversation choice, not a global rule for every chat.
+Choose Native session for provider-owned behavior, or FigLink chat to work across Claude Code and Codex in one conversation. This choice applies per conversation, not globally.
 
-A managed switch transfers available conversation context to the receiving agent. It is not shared hidden reasoning or a promise that providers process context identically. The receiving provider may consume input tokens for the transfer. If required information cannot be preserved, FigLink reports the problem instead of silently calling a partial handoff complete.
+A managed switch transfers available conversation context, not hidden reasoning. Providers may process it differently and consume input tokens for the transfer. FigLink reports information it cannot preserve rather than silently declaring a partial handoff complete.
 
 ## Use the chat
 
@@ -205,7 +223,7 @@ If disconnected or a send fails, keep the preserved draft and reconnect rather t
 
 ## Models, reasoning and permissions
 
-Open the model name at the bottom of the composer to browse agents, search models and choose supported settings. Available models and reasoning levels depend on provider, account and CLI version. Screenshots illustrate the controls, not a current provider catalog.
+Open the model name at the composer's bottom to browse agents, search models and choose settings. Models and reasoning levels depend on provider, account and CLI version. Screenshots illustrate controls, not the current provider catalog.
 
 ![Model menu open above the composer](figlink-codebase/docs/images/guide/model-menu.png)
 
@@ -228,7 +246,7 @@ Open the model name at the bottom of the composer to browse agents, search model
 
 ![An example permission request within the full chat](figlink-codebase/docs/images/guide/permission-request.png)
 
-When the provider sends an approval request, review the named action and input before approving or denying it. **Codex runs noninteractively** and cannot display tool approval prompts here. **Ask first** and **Plan** are read-only for Codex, and the menu labels them accordingly. Permission modes are not interchangeable across providers. Start with a read-only request and review broader permissions before enabling them.
+Review an approval request's named action and input before approving or denying it. **Codex runs noninteractively**, without tool approval prompts here; its **Ask first** and **Plan** modes are labeled read-only. Modes differ across providers. Start read-only and review broader permissions before enabling them.
 
 ## Attach context
 
@@ -236,11 +254,11 @@ Attach only what the request needs. Check the chips in the composer before sendi
 
 ### Figma layers and screenshots
 
-Select layers on the canvas, then use **Attach selection** in the composer or the configured selection shortcut. The count shows what is available. Built-in chat does not automatically attach selection and screenshots to every message.
+Select canvas layers, then click **Attach** beside the composer's selection-plus icon. Attachments accumulate in the draft, with repeated layers deduplicated. Chips appear at the caret; the count shows available selections. Built-in chat does not attach selections or screenshots automatically to every message.
 
 ![Draft attachments visible inside the composer](figlink-codebase/docs/images/guide/attachments.png)
 
-The attachment carries layer references and available metadata. When a multi-layer selection screenshot is produced, the first selected layer is captured; it is not a composite of every selected layer. The assistant can inspect or capture additional referenced layers through the bridge when needed.
+Attachments carry layer references and available metadata. A multi-layer selection screenshot captures the first selected layer, not a composite. The assistant can inspect or capture other referenced layers through the bridge as needed.
 
 In **External agent** mode, live selections appear as wrapping chips. Choose a chip's **X** to deselect that layer on the canvas while preserving the other selected layers.
 
@@ -250,7 +268,7 @@ The highlighted chips use example layer names.
 
 ### Local files and images
 
-Use **Attach file**, drag files onto the composer, or paste a clipboard file/image. Inspect chips or thumbnails before sending. Uploads must finish before sending. If an upload fails, the UI reports the problem; do not assume the assistant received it.
+Use **Attach file**, drag files onto the composer, or paste a clipboard file/image. Inspect chips or thumbnails and wait for uploads before sending. The UI reports upload failures; do not assume failed uploads reached the assistant.
 
 ### Figma comments
 
@@ -258,7 +276,7 @@ Choose **Attach Figma comments** to open the searchable picker. Select one or se
 
 ![Searchable Figma comment picker open in the full chat](figlink-codebase/docs/images/guide/comments.png)
 
-Comments use Figma's REST API and need the optional **Figma personal access token**. If the plugin cannot read the file key, paste that file's Figma link and choose **Use**. A link identifies the file; it does not grant access the token lacks.
+Comments use Figma's REST API and the optional **Figma personal access token**. If the file key is unreadable, paste the file's Figma link and choose **Use**. The link identifies the file without expanding token access.
 
 Comment tools can read, add, reply to and delete comments. They **cannot edit existing comment text** through the REST API used here. Attaching a comment gives context; it does not change that comment.
 
@@ -266,11 +284,13 @@ Comment tools can read, add, reply to and delete comments. They **cannot edit ex
 
 Prepare the next request while the agent works. Press **Enter** or choose **Queue message** to add it. Messages stack above the composer in order, with attachment counts where applicable.
 
+Accepted queued messages retain text, attachments and order in the local conversation SQLite database. Reopen the conversation after a plugin reload or host restart to restore them. If work was unfinished, review the outcome and choose **Resume queued messages**. Only unstarted messages run; interrupted messages are never automatically replayed.
+
 ![Stacked queued messages above the composer](figlink-codebase/docs/images/guide/queue.png)
 
 | Control | What it does |
 | --- | --- |
-| **Steer** | Interrupt the current turn and send this queued message next |
+| **Steer** | Block further FigLink calls, let calls already running finish, then send this message for the agent to reconsider |
 | **Remove** | Remove this message from the waiting queue |
 | **More → Edit message** | Edit its text without changing other queued messages |
 
@@ -278,7 +298,9 @@ Prepare the next request while the agent works. Press **Enter** or choose **Queu
 
 Save or cancel an edit before editing another row. If a message leaves the queue while its editor is open, FigLink keeps the edit so you can copy it. A failed save also keeps the draft and reports the failure.
 
-To steer a new message directly from the composer, use **Ctrl+Enter** on Windows/Linux or **Cmd+Enter** on Mac. Steering interrupts work; it does not reverse completed actions.
+Steer from the composer with **Ctrl+Enter** on Windows/Linux or **Cmd+Enter** on Mac. Steering immediately blocks further FigLink calls from the old instruction; admitted calls finish and retain their results. FigLink then interrupts the old turn through its native control channel and sends your message in the same session with a fresh execution gate. Completed actions remain. Use Stop for immediate interruption; unfinished operations may need review.
+
+The gate covers FigLink CLI tools and the configured FigLink MCP connection, not arbitrary shell commands, unrelated MCP servers or separately launched agents. An active Figma script finishes as one call, including its edits; existing parallel calls also finish. Unconfirmed results or native interruptions hold queued messages for review rather than replay. Codex requires CLI App Server support, with no automatic process-kill steering fallback.
 
 ## Read tool activity
 
@@ -286,15 +308,21 @@ Related calls are grouped under **Tool activity** and collapsed by default. Duri
 
 ![Expanded tool activity within the conversation](figlink-codebase/docs/images/guide/tool-activity.png)
 
-Completed, failed and unresolved results are distinct. A tool starting, being accepted or showing no recorded result is not proof that its action finished. Read failures and inspect the file before repeating a mutation that might already have happened. Tool details can contain shell output, file paths or design content; review them before sharing.
+Completed, failed and unresolved results are distinct. A started or accepted tool, or one without a recorded result, does not prove completion. Read failures and inspect the file before repeating a possibly completed mutation. Review tool details before sharing: they may contain shell output, file paths or design content.
+
+## Inspect subagents
+
+When the provider reports a subagent, its task appears in the parent conversation. Open it to inspect its public progress, tool calls, results and final report. Use the breadcrumb to return to the parent or main chat. Nested subagents appear inside their own parent view.
+
+These read-only views have no composer, queue or Steer control; change instructions in the main conversation. Navigation neither sends instructions nor interrupts work. Private reasoning stays hidden. Detail depends on forwarded child events; missing activity is never reconstructed or invented. Saved event relationships restore history on reattachment. An ended provider stream does not prove a background child completed.
 
 ## Chat settings
 
-Open the gear beside the title for **Workspace & sessions** and **Keyboard shortcut**. Workspace navigation is unavailable during an active turn, chat startup, disconnection or pending switch. Finish that state before changing it.
+Open the gear beside the title for **Workspace & sessions**. Workspace navigation is unavailable during an active turn, chat startup, disconnection or pending switch. Finish that state before changing it.
 
 ![Chat settings open beside the conversation header](figlink-codebase/docs/images/guide/settings.png)
 
-Use **Change** to record the selection shortcut and **Reset** to restore its default. Hover information icons for help. This shortcut attaches selection to the draft; it is not the send shortcut. Connection status and **Disconnect** remain on the **Status** tab.
+Connection status and **Disconnect** remain on the **Status** tab.
 
 ## External assistants and MCP
 
@@ -315,7 +343,7 @@ npm ci
 node server.js
 ```
 
-The endpoint is **`http://127.0.0.1:39399/`**, using **Streamable HTTP**. Configure it in your client's MCP settings. Formats differ by client. For clients using the common `mcpServers` layout, an entry resembles:
+Configure **`http://127.0.0.1:39399/`** with **Streamable HTTP** in your client's MCP settings. Formats vary; a common `mcpServers` entry resembles:
 
 ```json
 {
@@ -328,15 +356,15 @@ The endpoint is **`http://127.0.0.1:39399/`**, using **Streamable HTTP**. Config
 }
 ```
 
-Direct `node server.js` is the local-only startup path. By default it listens on loopback and rejects requests from unrelated websites. If `FIGLINK_MCP_TOKEN` is set, configure the client to send it even locally.
+Direct `node server.js` starts locally, listening on loopback and rejecting unrelated websites by default. If `FIGLINK_MCP_TOKEN` is set, the client must send it even locally.
 
-The `start-mcp` launchers also support tunnelling and can enable authentication. Windows can start ngrok automatically when installed; Mac creates an MCP token. Use direct startup for the first local connection so you do not unintentionally open a tunnel.
+The `start-mcp` launchers support tunnelling and authentication. Windows can start installed ngrok automatically; Mac creates an MCP token. Use direct startup for the first local connection to avoid opening a tunnel unintentionally.
 
 **Current built-in MCP limitation:** agent adapters do not automatically forward `FIGLINK_MCP_TOKEN`. A token-protected server needs explicit authentication configuration; an external client connecting successfully does not configure the built-in chat. Use **CLI** transport for your first built-in chat.
 
 ### Web MCP
 
-Use this when your remote client supports a custom HTTP MCP endpoint. Availability depends on product and account; use the client's current documentation rather than assuming every web AI can add a server.
+Use Web MCP with a remote client supporting custom HTTP MCP endpoints. Availability depends on product and account; check current client documentation rather than assuming every web AI supports servers.
 
 1. Install and configure [ngrok](https://ngrok.com) using its official instructions.
 2. In `figma-mcp`, run `start-mcp.bat` on Windows or `start-mcp.command` on Mac. These start the FigLink services and MCP server.
@@ -349,9 +377,11 @@ Use this when your remote client supports a custom HTTP MCP endpoint. Availabili
 
 5. Configure the remote client with the printed HTTPS forwarding URL and MCP token.
 
-The server accepts `Authorization: Bearer <token>`, `X-Figlink-Token: <token>`, or a `?token=<token>` URL parameter. Use the method the client supports. The launcher's example includes the query parameter; treat the whole URL as a credential.
+The server accepts `Authorization: Bearer <token>`, `X-Figlink-Token: <token>`, or `?token=<token>`. Use a client-supported method. The launcher example uses the query parameter; treat the whole URL as a credential.
 
-Anyone with the endpoint and valid token can operate the connected file. Keep them private and close the tunnel when finished. Tunnel requests without authentication are refused. A new token or changed ngrok URL requires updating the client configuration.
+Anyone with the endpoint and valid token can operate the connected file. Keep both private and close the tunnel afterward. Unauthenticated tunnel requests are refused. Update client configuration when the token or ngrok URL changes.
+
+For a compatible Notion AI account, follow the [Notion-side MCP connection guide](figlink-codebase/docs/notion-mcp.md). It covers connection review, the ngrok warning header, testing and wrapper argument limits without embedding an installation-specific endpoint.
 
 
 ## MCP tools
@@ -375,7 +405,7 @@ Prefer one tool per action (the v1 layout)? Start the server with `FIGLINK_MCP_T
 
 ### Figma Plugin API coverage
 
-Figlink wraps the parts of the Plugin API that are worth a typed command and leaves the rest to `figma_execute`. New effect types (noise, texture, glass, progressive blur), shader paints and any other native paint or effect object pass straight through `create_node`, `set_node_raw`, `create_style` and `set_property`, with no allow-list in the way.
+Figlink provides typed commands for selected Plugin APIs and `figma_execute` for the rest. New effects (noise, texture, glass, progressive blur), shader paints and other native paint/effect objects pass through `create_node`, `set_node_raw`, `create_style` and `set_property` without an allow-list.
 
 See [Figlink capability findings](figlink-codebase/docs/capability-findings.md) for methods that worked in practice, observed limits and how to share new findings.
 
@@ -416,7 +446,7 @@ The same manifest runs in Design and FigJam. The bridge reports editor type and 
 
 Node types have different capabilities. Inspect them before applying a Design-specific operation to a board.
 
-Run the plugin in each file you want connected. `list_connected_files` returns their keys, names and types. Pass the intended key as `fileKey`; names are not unique identifiers. The bridge uses Figma's real key when available, otherwise a persistent FigLink id. Read-only files may receive a session-only id. A duplicate file can receive a new FigLink id to avoid a collision.
+Run the plugin in each target file. `list_connected_files` returns keys, names and types. Pass the intended `fileKey`; names are not unique. The bridge uses Figma's real key when available, otherwise a persistent FigLink id. Read-only files may get session-only ids; duplicates may get new FigLink ids to avoid collisions.
 
 If Figma does not expose the real key, a pasted link may need to be paired with the correct connected file. Give the assistant the intended file link and connected identity. Do not assume two files named Untitled are interchangeable.
 
@@ -433,7 +463,7 @@ Do not paste these tokens into chat messages, screenshots, issues or commits. Th
 
 ## Back up and update
 
-FigLink creates its local data directory when needed. By default, configuration and conversations stay in `figlink-codebase/.figlink-local/`, independent of the selected project folder. `FIGLINK_DATA_DIR` selects another location; relative values resolve from `figlink-codebase`. Provider-native history and authentication remain with each provider's CLI.
+FigLink creates local data storage when needed. Configuration and conversations default to `figlink-codebase/.figlink-local/`, independent of the selected project. `FIGLINK_DATA_DIR` overrides it; relative values resolve from `figlink-codebase`. Each provider's CLI retains native history and authentication.
 
 Git ignores local data, but deleting the installation or replacing its folder can delete it. Before updating or moving FigLink, stop its launcher and all hosts using that data directory. From `figlink-codebase`, export to a **new, nonexistent directory outside the repository**, whose parent already exists:
 
@@ -441,9 +471,9 @@ Git ignores local data, but deleting the installation or replacing its folder ca
 node agent-host/data.js export /absolute/path/to/new-backup-folder
 ```
 
-Use a path appropriate for your system and quote paths containing spaces. Exports include the conversation database, managed attachments and handoffs with a checksum manifest. They exclude pairing configuration and provider-native session files. Review conversation content before sharing an export.
+Use a system-appropriate path; quote spaces. Exports contain the conversation database, managed attachments, handoffs and a checksum manifest, excluding pairing configuration and provider-native session files. Review conversation content before sharing.
 
-For Git installations, preserve local changes, update the checkout through your usual Git workflow, then restart the launcher. For ZIP installations, extract the new download separately; keep the old installation and backup until you have checked the new one. Do not copy `node_modules` from the old download. Re-import the manifest if its location changed.
+For Git, preserve local changes, update through your usual Git workflow, then restart the launcher. For ZIPs, extract separately and retain the old installation and backup until the new one is checked. Do not copy old `node_modules`. Re-import a relocated manifest.
 
 Restore is an offline operation into an empty conversation store, not a merge:
 
@@ -451,7 +481,7 @@ Restore is an offline operation into an empty conversation store, not a merge:
 node agent-host/data.js restore /absolute/path/to/backup-folder
 ```
 
-Choose a new `FIGLINK_DATA_DIR` to retain an existing store. Keep that setting when restarting the host. Configuration is left untouched; pair with the token printed by the new host. Restored managed conversations start fresh agent contexts. Exports do not restore native provider history. See [developer data and recovery details](figlink-codebase/docs/for-developers.md#export-and-restore-local-conversations) before restoring.
+To retain an existing store, choose a new `FIGLINK_DATA_DIR` and keep it when restarting the host. Configuration is untouched; pair with the new host's printed token. Restored managed conversations start fresh agent contexts; exports do not restore native provider history. Read [developer data and recovery details](figlink-codebase/docs/for-developers.md#export-and-restore-local-conversations) first.
 
 ## Troubleshooting
 
@@ -475,9 +505,25 @@ Choose a new `FIGLINK_DATA_DIR` to retain an existing store. Keep that setting w
 | **Send or queue edit unconfirmed** | Keep the preserved draft, reconnect and check the queue before retrying |
 | **Tool failed or result unknown** | Read Tool activity and inspect the file before repeating an operation |
 
-An OAuth discovery probe may receive 404 because the server uses token authentication rather than an OAuth discovery flow. Whether a client can use that authentication depends on the client. Check persistent failures rather than dismissing them as harmless.
+OAuth discovery probes may receive 404 because the server uses token authentication. Client support for that authentication varies. Investigate persistent failures rather than dismissing them.
 
 Use **Status → Activity log → Copy logs** for diagnostics. Remove tokens, private paths and design content before reporting an issue. Include the OS, Node version, workflow and exact error. [Open an issue](https://github.com/danielfransix/figma-plugins/issues) or contact [@danielfransix](https://x.com/danielfransix).
+
+## Development watch mode
+
+When editing Figlink, start the development watcher from `figlink-by-danielfransix`:
+
+```sh
+npm run dev
+```
+
+Alternatively, run `node start.js --watch` inside `figlink-codebase` or set `FIGLINK_DEV_WATCH=1`. Keep this launcher running while editing; ordinary launchers retain their behavior.
+
+Let an older launcher's active work finish, stop it, then start watch mode. A watcher started beside an existing host does not own that host.
+
+UI saves rebuild the embedded bundle. Host changes request a cooperative restart after running turns, queued work, tool calls, approvals and subagents finish. Saved chats and provider session identities survive reconnect; messages and uncertain operations are not replayed. Validation/build failures keep current services running.
+
+Updates wait for safe boundaries; they may take longer than one second or be deferred by busy work. Other launchers' services are untouched. Relay edits require a manual launcher restart after work finishes; the watcher reports this without disconnecting live Figma calls. Figma cannot hot-replace an open plugin's JavaScript or HTML: close and rerun Figlink after notification to load the bundle. Launcher/watcher edits also need a manual launcher restart. See [developer details](figlink-codebase/docs/for-developers.md#development-watch-mode).
 
 ## Developer reference
 
@@ -495,11 +541,11 @@ Ordinary users do not need to build the plugin. For architecture, host behavior 
 | `tests/` | Automated tests |
 | `../design-system/` | Shared tokens, components, icons and Storybook |
 
-Review `figlink-codebase/prompts/system.md` for agent guidance. Changed instructions do not retroactively change a provider's existing context. Check effective behavior rather than assuming every external client loads local instructions automatically.
+Read `figlink-codebase/prompts/system.md` for agent guidance. Changes do not retroactively update provider context. Verify behavior; external clients may not load local instructions automatically.
 
 An ignored `AGENTS.local.md` may hold personal local guidance. Public `AGENTS.md` remains enough for contributors. No personal account or private guidance is required by a clean clone.
 
-The guide screenshots can be regenerated with the developer-only [Playwright capture script](figlink-codebase/docs/scripts/capture-guide.cjs). Ordinary setup does not need Playwright. The [capture manifest](figlink-codebase/docs/images/guide/captures.json) records the illustrated states.
+Capture new guide screenshots from local component fixtures with [OpenCode Browse](figlink-codebase/docs/opencode-browse.md). The old `docs/scripts/capture-guide.cjs` remains as historical capture code, not a current Figlink workflow. The [capture manifest](figlink-codebase/docs/images/guide/captures.json) records existing illustrated states.
 
 Default ports: **9001** link server, **9002** agent host, **39399** MCP. `FIGLINK_AGENT_PORT` changes the host port. MCP and bridge settings are listed [above](#server-settings).
 

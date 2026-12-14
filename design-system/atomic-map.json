@@ -1,6 +1,6 @@
 {
   "atoms": ["Button", "Badge", "Input", "Textarea", "Label", "Checkbox", "RadioGroup", "Switch", "Separator", "Skeleton", "Spinner", "Avatar", "ScrollArea", "ChatDatePill", "ChatDeliveryIndicator", "ChatTypingIndicator", "ChatReactionChip", "ChatUnreadDivider", "ChatJumpToLatestButton", "QuoteChip", "CommentChip"],
-  "molecules": ["Select", "SegmentedControl", "Tabs", "Toolbar", "Collapsible", "Empty", "Card", "Tooltip", "Popover", "Menu", "Dialog", "Composer", "ChatBubble", "ChatMessageBubble", "ChatReactionPicker", "ChatReplyPreview", "ChatStatusBar", "ChatEmptyState", "ToolActivityGroup", "Markdown", "QueuedMessages", "AgentPicker", "ShortcutControl", "SessionPicker", "ModelMenu"],
+  "molecules": ["Select", "SegmentedControl", "Tabs", "Toolbar", "Collapsible", "Empty", "Card", "Tooltip", "Popover", "Menu", "Dialog", "Composer", "ChatBubble", "ChatMessageBubble", "ChatReactionPicker", "ChatReplyPreview", "ChatStatusBar", "ChatEmptyState", "ToolActivityGroup", "Markdown", "QueuedMessages", "AgentPicker", "SessionPicker", "ModelMenu"],
   "organisms": ["ChatMessage", "MessageItem", "MessageList", "Header", "ChatComposer", "ConnectionPanel", "ConnectionCard", "SetupPanel", "PromptStack"],
   "templates": ["ChatView"],
   "gaps": [

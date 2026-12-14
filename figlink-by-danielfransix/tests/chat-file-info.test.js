@@ -17,7 +17,7 @@ test('chat/ready reports the file name, link-server id, editor, page and the rea
   await p.figma.ui.onmessage({ type: 'chat/ready' });
   assert.deepEqual(infos(p), [{
     type: 'chat/file-info', fileName: 'Test file', figlinkFileId: 'RealKey123',
-    editorType: 'figma', page: 'Page 1', fileKey: 'RealKey123',
+    editorType: 'figma', page: 'Page 1', pageId: p.figma.currentPage.id, fileKey: 'RealKey123',
   }]);
   assert.ok(p.posted.some((m) => m.type === 'chat/file-key' && m.fileKey === 'RealKey123'), 'chat/file-key still sent');
 });

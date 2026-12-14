@@ -5,6 +5,10 @@ const FIGLINK_URL = process.env.FIGLINK_URL || 'ws://localhost:9001';
 const DEFAULT_TIMEOUT_MS = 30 * 60 * 1000;
 const RECONNECT_DELAY_MS = 5000;
 
+function unknownOutcome(message) {
+  return Object.assign(new Error(message), { code: 'EXECUTION_OUTCOME_UNKNOWN', outcomeUnknown: true });
+}
+
 class FiglinkBridge {
   constructor(url) {
     this.url = url;
@@ -49,7 +53,12 @@ class FiglinkBridge {
       this.pending.delete(msg.id);
 
       if (msg.error) {
-        entry.reject(new Error(msg.error));
+        const error = new Error(msg.error);
+        if (msg.code) error.code = msg.code;
+        if (msg.outcomeUnknown === true || msg.code === 'EXECUTION_OUTCOME_UNKNOWN') {
+          error.code = 'EXECUTION_OUTCOME_UNKNOWN'; error.outcomeUnknown = true;
+        }
+        entry.reject(error);
       } else {
         entry.resolve(msg.result);
       }
@@ -62,7 +71,7 @@ class FiglinkBridge {
 
       for (const [id, entry] of this.pending) {
         clearTimeout(entry.timeout);
-        entry.reject(new Error('Figlink connection closed'));
+        entry.reject(unknownOutcome('Figlink connection closed before the operation result was confirmed'));
       }
       this.pending.clear();
 
@@ -84,7 +93,7 @@ class FiglinkBridge {
     }
     for (const [id, entry] of this.pending) {
       clearTimeout(entry.timeout);
-      entry.reject(new Error('Bridge shutting down'));
+      entry.reject(unknownOutcome('Bridge shutting down before the operation result was confirmed'));
     }
     this.pending.clear();
     if (this.ws) {
@@ -107,11 +116,18 @@ class FiglinkBridge {
 
       const timeout = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`Command "${command}" timed out after ${timeoutMs || DEFAULT_TIMEOUT_MS}ms`));
+        reject(unknownOutcome(`Command "${command}" timed out after ${timeoutMs || DEFAULT_TIMEOUT_MS}ms`));
       }, timeoutMs || DEFAULT_TIMEOUT_MS);
 
       this.pending.set(id, { resolve, reject, timeout });
-      this.ws.send(JSON.stringify(msg));
+      const forwardingFailed = () => {
+        const entry = this.pending.get(id);
+        if (!entry) return;
+        this.pending.delete(id); clearTimeout(entry.timeout);
+        entry.reject(unknownOutcome('Figlink connection failed while sending the operation; its outcome is unknown'));
+      };
+      try { this.ws.send(JSON.stringify(msg), (error) => { if (error) forwardingFailed(); }); }
+      catch { forwardingFailed(); }
     });
   }
 }

@@ -1,21 +1,21 @@
 # Technical Architecture: Figlink
 
-Figlink enables external scripts and AI agents to interact programmatically with live Figma documents in real time. It bypasses Figma's REST API limitations by creating a direct WebSocket connection between a local Node.js environment and running Figma plugin instances.
+Figlink connects external scripts and AI agents to live Figma documents in real time. A direct WebSocket between local Node.js and running Figma plugins bypasses Figma's REST API limitations.
 
-Figlink supports **two modes of operation** that share the same plugin and link server:
+Figlink has **two operating modes** sharing one plugin and link server:
 
 | Mode | AI Connection | Transport |
 |------|--------------|-----------|
 | **Native IDE** | AI runs `node tools/figma.js` CLI commands via terminal | WebSocket `ws://localhost:9001` |
 | **MCP (Local / Web)** | AI calls typed tools through an MCP server | Streamable HTTP `http://localhost:39399` |
 
-Both modes use the **same plugin** (`figma-plugin/`) and **same link server** (`link-server/`). The AI chooses the mode; the plugin doesn't know the difference.
+Both use the **same plugin** (`figma-plugin/`) and **link server** (`link-server/`). The AI chooses the mode; the plugin cannot distinguish them.
 
 ---
 
 ## 1. The WebSocket System (Standalone)
 
-The WebSocket layer is the core of Figlink. Everything else — MCP, CLI tools, bulk scripts — is built on top of it.
+WebSocket is Figlink's core; MCP, CLI tools and bulk scripts build on it.
 
 ### How it works
 
@@ -34,8 +34,8 @@ node start.js
 
 1. **`start.js`** launches `link-server/server.js` on port 9001 and keeps it alive.
 2. **The Figma plugin** (`ui.html` + `code.js`) connects to `ws://localhost:9001` and registers itself with the file key.
-3. **A CLI tool** (e.g. `node tools/figma.js get_selection`) opens a one-shot WebSocket, sends a command JSON, receives the result JSON, and closes the connection.
-4. The **link server** routes the command to the correct plugin instance and relays the result back to the caller.
+3. **A CLI tool** (e.g. `node tools/figma.js get_selection`) opens a one-shot WebSocket, sends command JSON, receives result JSON, then closes.
+4. The **link server** routes the command to its plugin and returns the result to the caller.
 
 ### One-shot command flow
 
@@ -74,7 +74,7 @@ The server maintains `pending: Map<id, { sender, fileKey, createdAt }>` for all 
 
 ## 2. The MCP System
 
-The MCP layer wraps the WebSocket system in a typed HTTP API that AI assistants can discover and call.
+MCP wraps WebSocket in a discoverable, typed HTTP API for AI assistants.
 
 ### How it works
 
@@ -119,7 +119,7 @@ figma-mcp/server.js
   └─ HTTP response to AI
 ```
 
-**The bridge is the key difference.** In Native IDE mode the CLI opens a new WebSocket per command. In MCP mode the bridge holds one persistent WebSocket, and every tool call reuses it. To the link server and plugin, both look identical — just WebSocket clients sending command JSON.
+**The bridge is the key difference.** Native IDE CLI opens a WebSocket per command; MCP reuses one persistent bridge connection. Both appear to the link server and plugin as WebSocket clients sending command JSON.
 
 ---
 
@@ -175,7 +175,7 @@ link-server/server.js   ◄──── ws://localhost:9001 ────►  fig
 
 ### `start.js` — Launcher, watcher, IPC parent
 
-The single entry point for the core Figlink system. Coordinates everything at startup and keeps watching for changes.
+Figlink's core entry point coordinates startup and watches for changes.
 
 **Startup sequence:**
 1. Prints the styled terminal banner.
@@ -200,7 +200,7 @@ The single entry point for the core Figlink system. Coordinates everything at st
 
 ### `link-server/server.js` — WebSocket relay
 
-A lightweight `ws`-based WebSocket server on port 9001 (`FIGLINK_PORT`). Routes commands between clients (CLI or MCP bridge) and Figma plugin instances. Multiple files can be connected simultaneously.
+A lightweight `ws` WebSocket server on port 9001 (`FIGLINK_PORT`), routing commands between clients (CLI or MCP bridge) and plugins in multiple Figma files simultaneously.
 
 **Access policy.** The server binds to loopback only (`127.0.0.1`, plus `::1` when available) and checks the `Origin` header of every upgrade request:
 
@@ -224,12 +224,12 @@ pending: Map<id, { sender, target, createdAt }>              // In-flight comman
 
 1. **Plugin registration** — plugin sends `{ type: 'register', role: 'plugin', fileKey, fileName }`. If `fileKey` is absent, the server generates `unnamed-{timestamp}-{5-char random}`. A socket owns one registration: registering again replaces the earlier key instead of leaking it.
 
-2. **First client message (auto-inject)** — on a client's very first message, the server attempts to read `prompts/system.md` from disk and sends it back as `{ type: 'active_prompt', id: 'system', content }`. If the file does not exist, the injection is skipped. The MCP bridge ignores this message (it only resolves by `msg.id` match).
+2. **First client message (auto-inject)** — on a client's first message, the server attempts to read `prompts/system.md` from disk and returns it as `{ type: 'active_prompt', id: 'system', content }`. A missing file skips injection. The MCP bridge ignores this message (it only resolves by `msg.id` match).
 
 3. **Command routing:**
    - `list_connected_files` is answered directly by the server; never forwarded to a plugin.
-   - All other commands are forwarded to the plugin matching `msg.fileKey`. If `fileKey` is omitted and only one plugin is connected, that one is used. `{ sender, target, createdAt }` is stored in `pending`. A request id that is already pending is rejected.
-   - A result is accepted **only from the socket the request was sent to**. A different plugin cannot answer, or spoof an error for, someone else's request.
+   - Other commands go to the plugin matching `msg.fileKey`, or the only connected plugin if `fileKey` is omitted. `{ sender, target, createdAt }` is stored in `pending`. An already-pending request id is rejected.
+   - A result is accepted **only from the socket the request was sent to**. Another plugin cannot answer or spoof an error for that request.
    - Plugin result arrives → `pending.delete(msg.id)` → result forwarded to the sender if still `OPEN`.
 
 4. **TTL sweep** — runs every 10 seconds. A pending entry older than `FIGLINK_PENDING_TTL_MS` (default 45 minutes, longer than the slowest client timeout, which is 40 minutes for bulk operations) is deleted and the caller receives `{ id, error: 'Request timed out — plugin did not respond in time.' }`.
@@ -243,7 +243,7 @@ pending: Map<id, { sender, target, createdAt }>              // In-flight comman
 
 ### `figma-plugin/code.js` — Plugin execution engine
 
-Runs inside Figma desktop. Has full access to the Figma Plugin API. Receives serialized command objects from `ui.html` and dispatches to handlers.
+Runs in Figma desktop with full Figma Plugin API access, dispatching serialized commands from `ui.html` to handlers.
 
 **On load:**
 ```javascript
@@ -271,7 +271,7 @@ figma.ui.onmessage = async (msg) => {
   }
 };
 ```
-Both `error` and `errorType` (`err.name`) are included in error responses.
+Error responses include `error` and `errorType` (`err.name`).
 
 **Plugin command categories:**
 
@@ -295,8 +295,8 @@ Both `error` and `errorType` (`err.name`) are included in error responses.
 **Key implementation details:**
 
 - **Spatial coordinates** — `serializeNode()` includes `x`, `y`, `width`, `height` on every node that has them.
-- `SETTABLE_PROPERTIES` — The exhaustive list of modifiable fields, including prototyping (`reactions`, `scrollBehavior`), advanced layout (`layoutWrap`, `layoutPositioning`), and typography (`lineHeight`, `letterSpacing`, `textCase`).
-- `getNodesFlat({ nodeId, skipVectors, skipInstanceChildren })` — walks the tree with a `depth > 100` recursion guard, with yield points every 1000 nodes (`await setTimeout(5)`) to prevent event loop starvation.
+- `SETTABLE_PROPERTIES` — All modifiable fields, including prototyping (`reactions`, `scrollBehavior`), advanced layout (`layoutWrap`, `layoutPositioning`), and typography (`lineHeight`, `letterSpacing`, `textCase`).
+- `getNodesFlat({ nodeId, skipVectors, skipInstanceChildren })` — walks the tree with a `depth > 100` recursion guard, yielding every 1000 nodes (`await setTimeout(5)`) to prevent event loop starvation.
 - `serializeNode(node, depth)` — recursively serializes nodes to plain objects. Handles `figma.mixed` (serialized as `null`), fills, bound variables, corner radius, padding/spacing, text properties, prototyping logic, and style names. Stops recursion at depth 0, includes `childCount` instead.
 - All font loads use `ensureFontLoaded(fontName)`.
 - `swapInstances(containerId, newComponentSetId, searchPattern)` — finds instances in the container matching `searchPattern` (case-insensitive, defaults to `"button"`, empty string matches all). Matches variant properties by name parsing, swaps component, restores text, adjusts layout constraints.
@@ -305,7 +305,7 @@ Both `error` and `errorType` (`err.name`) are included in error responses.
 
 #### Screenshot & Visual Agent
 
-Screenshots are an additional data modality alongside text-based tools. The AI receives real rendered images directly through the MCP protocol.
+Alongside text tools, MCP delivers real rendered screenshots directly to the AI.
 
 **Core pattern:**
 ```javascript
@@ -322,8 +322,8 @@ return {
 **Key screenshot utilities:**
 
 - `uint8ToBase64(bytes)` — chunked base64 encoding using 32KB chunks via `String.fromCharCode.apply()`. Avoids O(n²) garbage collection on large exports.
-- `exportNodeAsImage(node, options)` — unified export entry point. Auto-scale-down: if a node's longest dimension exceeds 4000px at the requested scale, the scale is automatically reduced.
-- `deduplicateNodes(nodes)` — walks the parent chain of each node. If any ancestor is already in the result set, the child is excluded. Prevents redundant screenshots.
+- `exportNodeAsImage(node, options)` — unified export entry point; reduces scale if the node's longest dimension would exceed 4000px at the requested scale.
+- `deduplicateNodes(nodes)` — walks each node's parent chain and excludes children of existing results to prevent redundant screenshots.
 - All gallery-style screenshot tools follow this pattern: **dedup → paginate (`page`/`pageSize`/`hasMore`) → concurrent export (batch of 5) → partial-failure handling**.
 
 **Screenshot tools:**
@@ -352,7 +352,7 @@ return {
 
 **Error log.** `createLog(max)` (its own `<script id="log-core">`, no DOM) keeps the latest 200 `{ time, level, source, message, command? }` entries. The UI records failed commands (it remembers each forwarded request's command name until the reply arrives), link outages (once per outage, plus one entry on recovery), `type: 'log'` notes from `code.js` (never forwarded to the link server) and uncaught window errors. The panel renders with `textContent` only. Copying uses a selected `<textarea>` and `document.execCommand('copy')` because the plugin iframe may not allow `navigator.clipboard`; a failed copy is reported. `tests/ui-log.test.js` runs the real scripts against a fake DOM and WebSocket.
 
-The visible Figma panel. Bridges `code.js` and the WebSocket server via `postMessage`.
+The visible Figma panel bridges `code.js` and the WebSocket server via `postMessage`.
 
 **File identity flow:**
 1. `code.js` posts `{ type: 'file_info', fileKey, fileName }` on load.
@@ -373,7 +373,7 @@ The visible Figma panel. Bridges `code.js` and the WebSocket server via `postMes
 
 ### `figma-mcp/bridge.js` — Persistent WebSocket bridge
 
-Maintains a long-lived WebSocket connection to `ws://localhost:9001`. Exposes a single `sendCommand(command, params, fileKey, timeoutMs)` API.
+Keeps a WebSocket to `ws://localhost:9001`, exposing `sendCommand(command, params, fileKey, timeoutMs)`.
 
 **Key design:**
 ```javascript
@@ -413,10 +413,10 @@ An HTTP server on port 39399 that exposes Figlink as typed MCP tools (`@modelcon
 
 **Two presentations of one registry** (`FIGLINK_MCP_TOOLS`):
 
-- **grouped (default):** 10 tools — `figma_session`, `figma_inspect`, `figma_edit`, `figma_board`, `figma_capture`, `figma_styles`, `figma_variables`, `figma_components`, `figma_comments`, `figma_execute`. Input is `{ action, params, fileKey }`. The tool description lists every action as a signature with its first sentence; `action: "help"` returns full parameter docs. Params are validated with the action's schema and a failure returns a readable error with the signature. Annotations are set per tool (`readOnlyHint` only when every action is read-only; `destructiveHint` when any is).
+- **grouped (default):** 10 tools — `figma_session`, `figma_inspect`, `figma_edit`, `figma_board`, `figma_capture`, `figma_styles`, `figma_variables`, `figma_components`, `figma_comments`, `figma_execute`. Input is `{ action, params, fileKey }`. The tool description lists every action as a signature with its first sentence; `action: "help"` returns full parameter docs. The action's schema validates params; failures return a readable error with its signature. Annotations are set per tool (`readOnlyHint` only when every action is read-only; `destructiveHint` when any is).
 - **granular:** one tool per action, named `figma_<id>`, with the per-action annotations. All 76 v1 names are preserved.
 
-Why grouped is the default: a client that loads every tool schema pays for roughly 100 definitions on every conversation. Nine grouped tools carry the same actions in a fraction of that, and the model picks an action from a compact list. The trade-off is that argument validation moves from the protocol layer into `tools.js`, which is why invalid params are covered by tests.
+Grouped is the default because loading every schema costs roughly 100 definitions per conversation. Nine grouped tools expose the same actions in a compact list at a fraction of that cost. Argument validation moves from the protocol layer to `tools.js`, so tests cover invalid params.
 
 **Result formatting** — `__figlink_result_type` envelopes from the plugin:
 
@@ -510,13 +510,13 @@ Also exports `sendCommand` via `module.exports` for use as a library by other sc
 
 ### `tools/bulk-operations.js` — Bulk operations runner
 
-The central script for heavy, long-running Figma operations that are too large for a single MCP tool call. Uses `figma_execute` to send arbitrary JavaScript strings into the plugin context, enabling operations that span entire files without hitting timeout limits.
+Runs heavy, long-running Figma operations too large for one MCP tool call. `figma_execute` sends arbitrary JavaScript to the plugin, enabling whole-file operations without hitting timeout limits.
 
 ```bash
 node tools/bulk-operations.js [--file <fileKey>] <command> [args]
 ```
 
-**Architecture:** Each operation in the `operations` object generates and sends one or more `figma_execute` code strings. The code runs inside the Figma plugin and returns a plain JSON result. The Node.js side handles paging, batching, logging, and retries.
+**Architecture:** Each operation in the `operations` object generates and sends one or more `figma_execute` code strings. The plugin returns plain JSON; Node.js handles paging, batching, logging and retries.
 
 **Default timeout:** 40 minutes per `send()` call. Per-page operations like `lint_sentence_case` use 1-hour timeouts.
 
@@ -540,7 +540,7 @@ node tools/bulk-operations.js [--file <fileKey>] <command> [args]
 
 **`lint_sentence_case` — sentence case linter:**
 
-Uses `makeSCPageCode(pageId)` to generate a self-contained async IIFE for each page, sent as a single `figma_execute` call. This avoids plugin timeouts on large files by isolating each page into its own execution unit.
+Uses `makeSCPageCode(pageId)` to generate a self-contained async IIFE for each page, sent as a single `figma_execute` call. Isolating each page avoids plugin timeouts on large files.
 
 The generated code:
 1. Finds all TEXT nodes on the page.
@@ -620,7 +620,7 @@ Paste the ngrok Forwarding URL into the web AI's MCP endpoint field.
 
 ## Agent chat (built-in)
 
-A chat panel inside the plugin. It talks to a local **agent host** that runs the `claude` or `codex` CLI.
+The plugin's chat panel talks to a local **agent host** running the `claude` or `codex` CLI.
 
 ```
 plugin ui.html (chat bundle) --ws 127.0.0.1:9002--> agent-host --spawn--> claude / codex
@@ -647,9 +647,9 @@ plugin code.js (selection, screenshot, storage)                            |
 
 **File:** `prompts/system.md`
 
-Contains the system instructions for the AI assistant. When a CLI client makes its first request, the server reads this file and auto-injects its content as an `active_prompt` message. The MCP bridge silently ignores this message.
+Holds AI system instructions. On a CLI client's first request, the server reads it and injects an `active_prompt` message, which the MCP bridge silently ignores.
 
-Changes to `system.md` take effect immediately without requiring a server restart.
+Changes to `system.md` apply immediately without a server restart.
 
 **Content rule:** The system prompt must be a generic, reusable workflow guide. Task-specific data (URLs, file keys, hex values) belongs in `temp/`.
 
@@ -826,10 +826,10 @@ figlink/
 - **`figma.fileKey` may be null.** On draft files or during plugin development, `figma.fileKey` is unavailable. The plugin falls back to `figma.root.name` as the fileKey. This can cause routing issues if two files have the same name.
 - **Mixed properties.** `figma.mixed` is serialized as `null`. Fields with mixed values are skipped during standardization matching.
 - **Vector payloads.** `skipVectors: true` is the default in `get_nodes_flat`. Large vector networks produce payloads that can approach WebSocket message size limits.
-- **Standardization is non-transactional.** If a batch command fails partway through, earlier chunks are already applied. There is no rollback.
+- **Standardization is non-transactional.** A partial batch failure leaves earlier chunks applied; there is no rollback.
 - **15 s CLI timeout insufficient for large-page operations.** `tools/figma.js` hard-codes a 15 s timeout. Commands that call `findAll` across a large page will exceed this. Use the MCP bridge (30-min timeout) or `bulk-operations.js` (40-min default, 1-hour per-page for linting).
 - **Team library access requires Figma Organization plan.** `figma.teamLibrary` APIs are only available in paid plans. On free plans, `getAllAvailableVariables` will only return local variables.
-- **MCP sessions are ephemeral.** The MCP server uses in-memory session storage. If the server restarts, all active sessions are lost and the AI must re-initialize.
+- **MCP sessions are ephemeral.** The MCP server uses in-memory session storage. A server restart loses active sessions; the AI must re-initialize.
 - **Screenshots are synchronous within Figma.** `node.exportAsync()` runs on the Figma main thread. Large or numerous exports can cause brief UI freezes. Gallery tools mitigate this with concurrency caps (batch of 5).
 - **MCP auth is a static token.** The server needs no credentials on loopback. When exposed through a tunnel it requires `FIGLINK_MCP_TOKEN`; there is no OAuth, so a client that can only do OAuth cannot connect. Treat the token like a password: it grants full control of the open Figma file.
 - **ngrok free plan has rotating URLs.** Each `ngrok http` invocation assigns a new subdomain. Web AI users must update their MCP endpoint URL after each restart. Upgrade to ngrok paid plan for a reserved domain.

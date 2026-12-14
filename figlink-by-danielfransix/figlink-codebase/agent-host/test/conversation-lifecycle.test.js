@@ -227,16 +227,16 @@ test("restart holds unknown work and requires explicit review, then managed reco
   await f.finish(next, conversationId);
 });
 
-test("interrupted tools with unknown effects hold queued work and prevent a pending handoff", async (t) => {
+test("stopping tools with unknown effects requires review and prevents a pending handoff", async (t) => {
   const f = fixture(t);
   const conversationId = await f.start();
   await f.sendTurn("open tool", "first");
   await f.request({ type: "chat.send", chatId: "visible", text: "Queued next", messageId: "second" });
   await f.request({ type: "chat.switch", chatId: "visible", operationId: "waiting", expectedRevision: f.store.get(conversationId).revision, agent: "codex", model: "model-b" });
-  await f.request({ type: "chat.steer", chatId: "visible", messageId: "second" });
+  await f.request({ type: "chat.abort", chatId: "visible" });
   await eventually(() => f.store.get(conversationId).recoveryRequired, "unknown tool recovery state");
   assert.equal(f.calls.length, 1);
-  assert.equal(f.store.get(conversationId).queue.length, 1);
+  assert.equal(f.store.get(conversationId).queue.length, 0);
   assert.equal(f.store.get(conversationId).agent, "claude");
   assert.match(f.store.get(conversationId).recoveryMessage, /External effects/);
 });

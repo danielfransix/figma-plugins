@@ -19,7 +19,7 @@ test('chat/select-node selects the layer and zooms to it', async () => {
   const frame = p.figma.createFrame();
   p.figma.currentPage.appendChild(frame);
   await p.figma.ui.onmessage({ type: 'chat/select-node', nodeId: frame.id });
-  assert.deepEqual(last(p, 'chat/select-node-result'), { type: 'chat/select-node-result', ok: true });
+  assert.deepEqual(last(p, 'chat/select-node-result'), { type: 'chat/select-node-result', ok: true, nodeId: frame.id });
   assert.equal(p.figma.currentPage.selection[0], frame);
   assert.equal(zoomed.length, 1);
   assert.equal(zoomed[0][0], frame);

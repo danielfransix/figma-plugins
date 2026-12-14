@@ -21,7 +21,7 @@ In Figma desktop, register `figma-to-protopie/figma-plugin/manifest.json` throug
 
 ### FigLink
 
-[FigLink](figlink-by-danielfransix/README.md) connects an AI assistant to Figma, including a chat inside the plugin. Start with the [illustrated setup and user guide](figlink-by-danielfransix/README.md#first-time-setup). You need Figma Desktop and Node.js 22.13 or newer; built-in chat also needs an installed, signed-in Claude Code or Codex CLI.
+[FigLink](figlink-by-danielfransix/README.md) connects an AI assistant to Figma with in-plugin chat. See the [illustrated setup and user guide](figlink-by-danielfransix/README.md#first-time-setup). It requires Figma Desktop and Node.js 22.13 or newer; built-in chat also requires an installed, signed-in Claude Code or Codex CLI.
 
 After cloning this repository, start its local services:
 
@@ -30,11 +30,11 @@ cd figlink-by-danielfransix/figlink-codebase
 node start.js
 ```
 
-The launcher installs missing runtime dependencies. Import `figlink-by-danielfransix/figlink-codebase/figma-plugin/manifest.json` into Figma Desktop. The FigLink guide explains downloading without Git, pairing, a safe first prompt, current limitations and backups.
+The launcher installs missing runtime dependencies. Import `figlink-by-danielfransix/figlink-codebase/figma-plugin/manifest.json` into Figma Desktop. The guide covers downloading without Git, pairing, a safe first prompt, limitations and backups.
 
 ### Shared design system and other plugins
 
-The [shared design system](design-system/DESIGN_SYSTEM.md) provides Figma theme tokens, reusable UI and a Storybook workshop arranged by Atomic Design level. FigLink is the first consumer; other plugins retain their existing interfaces.
+The [shared design system](design-system/DESIGN_SYSTEM.md) provides Figma theme tokens, reusable UI and Storybook organised by Atomic Design level. FigLink is its first consumer; other plugins retain their interfaces.
 
 ```sh
 npm ci --prefix figlink-by-danielfransix/figlink-codebase/chat-ui
@@ -43,7 +43,7 @@ npm ci
 npm run storybook
 ```
 
-Storybook runs at `http://localhost:6006`. Use `npm run build-storybook` for a static build. To rebuild FigLink with the shared styles, run `npm run build` in `figlink-by-danielfransix/figlink-codebase/chat-ui` after installing its dependencies.
+Storybook runs at `http://localhost:6006`; `npm run build-storybook` creates a static build. To rebuild FigLink with shared styles, install its dependencies, then run `npm run build` in `figlink-by-danielfransix/figlink-codebase/chat-ui`.
 
 - [Design system](design-system/)
 - [Figlink](figlink-by-danielfransix/)

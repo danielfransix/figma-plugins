@@ -1,3 +1,4 @@
+import { outlinedChipClassName } from "@ds/ui/badge";
 import { useEffect, useMemo, useState } from "react";
 import type { ReactElement } from "react";
 import { BoxSelectIcon, CheckIcon, MessageSquareIcon, SearchIcon, XIcon } from "@ds/ui/icons";
@@ -60,8 +61,8 @@ export function CommentPicker({ disabled }: { disabled?: boolean }): ReactElemen
             <p className="m-0 text-muted-foreground text-xs">This plugin cannot read the file key. Paste a link to this Figma file.</p>
           ) : (
             <div className="relative">
-              <SearchIcon className="pointer-events-none absolute start-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-              <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search comments" aria-label="Search comments" className="ps-7" />
+              <SearchIcon className="pointer-events-none absolute start-2.5 top-1/2 z-10 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search comments" aria-label="Search comments" className="ps-5" />
             </div>
           )}
           {(!fileKey || comments.status === "error") && <FileLinkField />}
@@ -92,7 +93,7 @@ export function CommentPicker({ disabled }: { disabled?: boolean }): ReactElemen
                       className={cn(
                         "flex w-full cursor-pointer items-start gap-x-2 rounded-md px-2 py-2.5 text-start text-xs text-[var(--ds-overlay-text)] outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--ds-focus)]",
                         isAttached
-                          ? "bg-[var(--ds-overlay-selected)] hover:bg-[var(--ds-selected-hover)]"
+                          ? "bg-[var(--ds-overlay-selected)] hover:bg-[var(--ds-overlay-selected-hover)]"
                           : "bg-transparent hover:bg-[var(--ds-overlay-hover)]",
                       )}
                     >
@@ -136,7 +137,7 @@ export function CommentChip({ comment, onRemove }: { comment: CommentAttachment;
   const select = async () => setError(await actions.selectCommentLayer(comment.nodeId as string));
   return (
     <Popover>
-      <PopoverTrigger openOnHover delay={200} closeDelay={150} render={<div className="flex h-6 max-w-48 min-w-0 items-center gap-x-1 gap-y-[var(--ds-vspace-1)] rounded-md bg-[var(--ds-control-bg)] ps-1.5 pe-1 text-foreground text-xs hover:bg-[var(--ds-control-hover)] active:bg-[var(--ds-selected-hover)]" />}>
+      <PopoverTrigger openOnHover delay={200} closeDelay={150} render={<div className={`${outlinedChipClassName} flex h-6 max-w-48 min-w-0 items-center gap-x-1 gap-y-[var(--ds-vspace-1)] rounded-md ps-1.5 pe-1 text-foreground text-xs hover:bg-[var(--ds-control-hover)] active:bg-[var(--ds-selected-hover)]`} />}>
         <MessageSquareIcon className="size-3 shrink-0 text-muted-foreground" />
         <span className="shrink-0 font-medium">{comment.author}</span>
         <span className="min-w-0 truncate opacity-70">{shortText(comment.message)}</span>

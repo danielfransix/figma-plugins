@@ -24,6 +24,26 @@ test("claude args for all five modes", () => {
   assert.ok(m.includes("--mcp-config") && !m.includes("--append-system-prompt-file") && !m.includes("--resume"));
 });
 
+test("Claude retains FigLink instructions alongside its gated MCP server", async (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "figlink-claude-prompt-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const systemPromptPath = path.join(directory, "system.md");
+  const instructions = "Use OpenCode Browse for browser tasks.\n".repeat(25);
+  fs.writeFileSync(systemPromptPath, instructions);
+  for (const transport of ["cli", "mcp"]) {
+    const chat = claude.createChat({ folder: directory, transport, systemPromptPath, mcpUrl: "http://localhost/gated", env: { FIGLINK_URL: "ws://localhost/gated" } });
+    const args = chat.buildArgs();
+    assert.strictEqual(args[args.indexOf("--append-system-prompt-file") + 1], systemPromptPath);
+    assert.strictEqual(args.includes("--mcp-config"), transport === "mcp");
+    assert.ok(!args.includes("--strict-mcp-config"), "user-level Browse and other MCP servers stay available");
+    const baseline = claude.createChat({ folder: directory, transport, mcpUrl: "http://localhost/gated" });
+    const withInstructions = await chat.measureContextRequest({ text: "inspect" });
+    const withoutInstructions = await baseline.measureContextRequest({ text: "inspect" });
+    assert.ok(withInstructions.inputTokens > withoutInstructions.inputTokens);
+    chat.close(); baseline.close();
+  }
+});
+
 test("claude chat updateOptions changes next args", () => {
   const chat = claude.createChat({ folder: ".", mcpUrl: "http://x/", permissionMode: "manual", model: "sonnet", transport: "cli", systemPromptPath: "sp.md" });
   chat.updateOptions({ permissionMode: "plan", model: "haiku", transport: "mcp" });

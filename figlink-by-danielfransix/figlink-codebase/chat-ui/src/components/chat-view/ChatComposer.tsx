@@ -1,5 +1,6 @@
-import { ArrowUpIcon, BoxSelectIcon, FileIcon, PaperclipIcon, SquareIcon, XIcon } from "@ds/ui/icons";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { outlinedChipClassName } from "@ds/ui/badge";
+import { ArrowUpIcon, SelectionPlusIcon, FileIcon, PaperclipIcon, SquareIcon, XIcon } from "@ds/ui/icons";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ClipboardEvent, DragEvent, KeyboardEvent, ReactElement } from "react";
 import { Button } from "@ds/ui/button";
 import { IconButton } from "@ds/ui/icon-button";
@@ -15,15 +16,17 @@ import type { ComposerTokenPart, ComposerValue } from "@ds/ui/composer";
 import { Spinner } from "@ds/ui/spinner";
 import { QuoteChip } from "./QuoteChip.tsx";
 import type { DraftAttachment } from "@/host/store.ts";
-import { InfoLabel } from "@/components/InfoLabel.tsx";
-import { Popover, PopoverCreateHandle, PopoverDescription, PopoverPopup, PopoverTitle, PopoverTrigger } from "@ds/ui/popover";
 import { cn } from "@ds/lib/utils";
 import { ModelMenu } from "./ModelMenu.tsx";
 import { QueuedMessages } from "./QueuedMessages.tsx";
 import { composerSubmitMode, isMacPlatform } from "@/host/composer-keys.ts";
 import type { QueueItem } from "@/host/protocol.ts";
 import { ImageChip } from "./ImageChip.tsx";
+import { reconcileImageTokens } from "./imageTokens.ts";
+import { reconcileSelectionTokens } from "./selectionTokens.ts";
+import { readSelection, readValue } from "@ds/lib/composer-document";
 import { CommentChip, CommentPicker } from "./CommentPicker.tsx";
+import { canClearSubmittedComposer } from "./submittedDraft.ts";
 
 const mac = isMacPlatform(typeof navigator === "undefined" ? undefined : navigator);
 
@@ -74,7 +77,7 @@ function RemoveButton({ name, onRemove, className }: { name: string; onRemove: (
   );
 }
 
-const chipClass = "flex h-6 max-w-40 min-w-0 items-center gap-x-1 gap-y-[var(--ds-vspace-1)] rounded-md bg-[var(--ds-control-bg)] ps-1.5 pe-1 text-foreground text-xs";
+const chipClass = `${outlinedChipClassName} flex h-6 max-w-40 min-w-0 items-center gap-x-1 gap-y-[var(--ds-vspace-1)] rounded-md ps-1.5 pe-1 text-foreground text-xs`;
 
 /** One attachment inside the field: layer, image thumbnail, file or "+N more". */
 function AttachmentChip({ d, onRemove }: { d: Exclude<DraftAttachment, { kind: "quote" }>; onRemove: () => void }): ReactElement {
@@ -108,11 +111,10 @@ function AttachmentChip({ d, onRemove }: { d: Exclude<DraftAttachment, { kind: "
 
 export function ChatComposer({
   selectionCount,
-  selectionAttached,
-  shortcutLabel,
   hasMessages,
   onAttachSelection,
   busy,
+  canStop = busy,
   queue,
   queueNotice,
   queueScope,
@@ -135,11 +137,10 @@ export function ChatComposer({
   showSendError = true,
 }: {
   selectionCount: number;
-  selectionAttached: boolean;
-  shortcutLabel: string;
   hasMessages: boolean;
   onAttachSelection: () => void;
   busy: boolean;
+  canStop?: boolean;
   queue: QueueItem[];
   queueNotice?: string;
   queueScope?: string;
@@ -150,7 +151,7 @@ export function ChatComposer({
   onEditQueued: (messageId: string, text: string, expectedText?: string) => Promise<boolean>;
   drafts: DraftAttachment[];
   attachError: string | null;
-  onSend: (text: string, opts?: { steer?: boolean }) => boolean | void | Promise<boolean | void>;
+  onSend: (text: string, opts?: { steer?: boolean; attachmentPositions?: { id: string; offset: number }[]; displayText?: string }) => boolean | void | Promise<boolean | void>;
   onAbort: () => void;
   onPickFiles: () => void;
   onAttachFile: (file: File) => void;
@@ -161,8 +162,6 @@ export function ChatComposer({
   disabledReason?: string;
   showSendError?: boolean;
 }): ReactElement {
-  const selectionHelpId = useId();
-  const [selectionHelp] = useState(PopoverCreateHandle);
   const canAttachSelection = connected && selectionCount > 0;
   const draftKey = draftScope || queueScope;
   const [value, setValue] = useState<ComposerValue>(() => (draftKey && composerDrafts.has(draftKey) ? composerDrafts.get(draftKey) : carryDraftFrom ? composerDrafts.get(carryDraftFrom) : undefined) || []);
@@ -203,53 +202,69 @@ export function ChatComposer({
   // Images sit inline in the field as chips. Drafts own the data; tokens in the value mirror them:
   // a new image draft gets a token, a token the user deletes drops its draft, an orphan token is stripped.
   const knownImages = useRef(new Set<string>());
+  const knownSelections = useRef(new Set<string>());
+  const inputRef = useRef<HTMLDivElement>(null);
+  const caret = useRef<number | null>(null);
+  const selectionDrafts = drafts.filter((d) => d.kind === "node" || d.kind === "more");
+  const rememberCaret = () => {
+    const selection = inputRef.current && readSelection(inputRef.current);
+    if (selection) caret.current = selection.focus;
+  };
+  useLayoutEffect(() => { caret.current = null; }, [draftKey]);
   const imageDrafts = drafts.filter((d): d is Extract<DraftAttachment, { kind: "image" }> => d.kind === "image");
   useEffect(() => {
-    const ids = new Set(imageDrafts.map((d) => d.id));
-    const tokenIds = new Set(value.flatMap((p) => (p.type !== "text" && p.kind === "image" ? [p.id] : [])));
-    let next: ComposerValue = value;
-    const added: ComposerTokenPart[] = [];
-    for (const d of imageDrafts) {
-      if (!knownImages.current.has(d.id)) {
-        knownImages.current.add(d.id);
-        if (!tokenIds.has(d.id)) added.push({ type: "mention", id: d.id, label: d.name, trigger: "", kind: "image", text: "" });
-      } else if (!tokenIds.has(d.id)) {
-        onRemoveAttachment(d.id); // the user deleted the chip from the text
-      }
-    }
-    const stripped = next.some((p) => p.type !== "text" && p.kind === "image" && !ids.has(p.id));
-    if (stripped) next = next.filter((p) => !(p.type !== "text" && p.kind === "image" && !ids.has(p.id)));
-    if (added.length) next = [...next, ...added, { type: "text", text: " " }];
-    if (next !== value) changeValue(next);
-    for (const id of [...knownImages.current]) if (!ids.has(id)) knownImages.current.delete(id);
+    // Read the ref, not the render's value: after a chat switch the layout effect above has already
+    // swapped the text, and this render's value would still be the previous chat's.
+    const current = valueRef.current;
+    const result = reconcileImageTokens(current, imageDrafts, knownImages.current);
+    result.remove.forEach((id) => onRemoveAttachment(id)); // the user deleted the chip from the text
+    const selections = reconcileSelectionTokens(result.value, selectionDrafts, knownSelections.current, caret.current);
+    selections.remove.forEach((id) => onRemoveAttachment(id));
+    if (selections.value !== current) changeValue(selections.value);
   });
   const renderToken = (token: ComposerTokenPart) => {
+    if (token.kind === "selection") {
+      const draft = selectionDrafts.find(item => item.id === token.id);
+      if (!draft) return null;
+      return <span className="mx-1 my-1 inline-flex align-middle [--ds-control-bg:var(--ds-bg)]"><AttachmentChip d={draft} onRemove={() => onRemoveAttachment(draft.id)} /></span>;
+    }
     if (token.kind !== "image") return undefined;
     const d = imageDrafts.find((x) => x.id === token.id);
     if (!d) return null;
-    return <ImageChip src={`data:${d.mime};base64,${d.data}`} name={d.name} onRemove={() => onRemoveAttachment(d.id)} className="mx-0.5 inline-flex align-middle [--ds-control-bg:var(--ds-bg)]" />;
+    return <ImageChip src={`data:${d.mime};base64,${d.data}`} name={d.name} onRemove={() => onRemoveAttachment(d.id)} className="mx-1 my-1 inline-flex align-middle [--ds-control-bg:var(--ds-bg)]" />;
   };
 
   const submit = async (v: ComposerValue, steer = false) => {
     if (!connected || sendDisabled || sending.current) return;
-    const submittedText = getComposerText(v);
+    const submittedValue = inputRef.current ? readValue(inputRef.current) : v;
+    const submittedText = getComposerText(submittedValue);
     const submittedKey = draftIdentity.current.key;
-    const text = getComposerText(v).trim();
+    const text = submittedText.trim();
+    // Display keeps every line break around chips, even at either edge of the
+    // message. The prompt can still use trimmed text independently.
+    let offset = 0;
+    const attachmentPositions: { id: string; offset: number }[] = [];
+    for (const part of submittedValue) {
+      if (part.type !== "text" && (part.kind === "image" || part.kind === "selection")) {
+        attachmentPositions.push({ id: part.id, offset });
+      }
+      offset += getComposerText([part]).length;
+    }
     if (!text && !hasDrafts) return;
     if (uploading) return;
     sending.current = true;
     setSubmitting(true);
     setSendError(null);
     try {
-      const accepted = await onSend(text, steer && busy ? { steer: true } : undefined);
+      const accepted = await onSend(text, { attachmentPositions, displayText: submittedText, ...(steer && busy ? { steer: true } : {}) });
       if (accepted === false) {
         setSendError("Message not sent. Your draft is still here. Reconnect or try again.");
         return;
       }
-      // Do not discard text typed while the send request was being prepared.
+      // Keep edits and new inline attachments added while awaiting acceptance.
       const saved = submittedKey ? composerDrafts.get(submittedKey) : undefined;
-      if (saved && getComposerText(saved) === submittedText) rememberDraft(submittedKey, []);
-      if (draftIdentity.current.key === submittedKey && getComposerText(valueRef.current) === submittedText) changeValue([]);
+      if (saved && canClearSubmittedComposer(saved, submittedValue)) rememberDraft(submittedKey, []);
+      if (draftIdentity.current.key === submittedKey && canClearSubmittedComposer(valueRef.current, submittedValue)) changeValue([]);
     } catch {
       setSendError("Message not sent. Your draft is still here. Try again when connected.");
     } finally {
@@ -316,15 +331,19 @@ export function ChatComposer({
           submitDisabled={!connected || sendDisabled || uploading || submitting}
           className="[--composer-max-rows:6] [--composer-padding:var(--ds-gap-related,8px)]"
         >
-          {drafts.some((d) => d.kind !== "image") && (
+          {drafts.some((d) => d.kind !== "image" && d.kind !== "node" && d.kind !== "more") && (
             <div className="flex flex-wrap items-center gap-x-[var(--ds-gap-related,8px)] gap-y-[var(--ds-vgap-related,10px)] px-2 pt-[var(--ds-vspace-2)] [--ds-control-bg:var(--ds-bg)]" aria-label="Attachments">
-              {drafts.map((d) => d.kind === "quote" ? null : (
+              {drafts.map((d) => d.kind === "quote" || d.kind === "node" || d.kind === "more" ? null : (
                 <AttachmentChip key={d.id} d={d} onRemove={() => onRemoveAttachment(d.id)} />
               ))}
               {quotes.length > 0 && <QuoteChip quotes={quotes} onRemove={() => quotes.forEach((q) => onRemoveAttachment(q.id))} />}
             </div>
           )}
           <ComposerInput
+            ref={inputRef}
+            onBlur={rememberCaret}
+            onKeyUp={rememberCaret}
+            onMouseUp={rememberCaret}
             renderToken={renderToken}
             className="py-2 leading-normal"
             placeholder={!connected ? "Keep writing. Reconnect to send." : sendDisabled ? "Keep writing. Your draft is kept." : busy ? "Write the next message…" : "Ask the agent…"}
@@ -345,54 +364,18 @@ export function ChatComposer({
               <IconButton label="Attach file" disabled={!connected} onClick={onPickFiles}>
                 <PaperclipIcon />
               </IconButton>
-              <Popover handle={selectionHelp}>
-                <PopoverTrigger
-                  handle={selectionHelp}
-                  id={selectionHelpId}
-                  openOnHover
-                  delay={200}
-                  closeDelay={150}
-                  render={<Button size="sm" variant="ghost" className="px-1.5" />}
-                  aria-label={canAttachSelection
-                    ? `Attach selection${shortcutLabel ? ` (${shortcutLabel})` : ""}`
-                    : "Attach selection help"}
-                  aria-keyshortcuts="ArrowUp"
-                  onClick={(event) => {
-                    if (!canAttachSelection) return;
-                    event.preventBaseUIHandler();
-                    selectionHelp.close();
-                    onAttachSelection();
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key !== "ArrowUp") return;
-                    event.preventDefault();
-                    selectionHelp.open(selectionHelpId);
-                  }}
-                >
-                  <BoxSelectIcon />
-                  {selectionCount > 0 && <span className="text-xs tabular-nums">{selectionCount}</span>}
-                </PopoverTrigger>
-                <PopoverPopup side="top" align="end" inset="compact">
-                  <div className="flex flex-col gap-y-[var(--ds-vspace-1)]">
-                    <PopoverTitle className="text-xs">
-                      <InfoLabel label="Attach selection">Change the shortcut with the gear icon at the top.</InfoLabel>
-                    </PopoverTitle>
-                    {(!canAttachSelection || shortcutLabel) && (
-                      <PopoverDescription className="text-xs">
-                        {!connected ? "Reconnect to attach layers." : !canAttachSelection ? (
-                          shortcutLabel ? <>Select a layer, then press <kbd className="font-sans">{shortcutLabel}</kbd> to attach it.</> : "Select a layer in Figma to attach it."
-                        ) : <>Press <kbd className="font-sans">{shortcutLabel}</kbd> to attach the selection.</>}
-                      </PopoverDescription>
-                    )}
-                  </div>
-                </PopoverPopup>
-              </Popover>
-              {connected && busy && empty && !hasDrafts ? (
-                <Button type="button" size="icon-sm" variant="secondary" aria-label="Stop" onClick={onAbort}>
+              <Button type="button" size="sm" variant="ghost" className="px-1.5" aria-label="Attach selection" disabled={!canAttachSelection} onClick={onAttachSelection}>
+                <SelectionPlusIcon />
+                <span>Attach</span>
+                {selectionCount > 0 && <span className="text-xs tabular-nums">({selectionCount})</span>}
+              </Button>
+              {connected && canStop && ((!busy) || (empty && !hasDrafts)) && (
+                <Button type="button" size="icon-sm" variant="secondary" aria-label="Stop" title="Stop agent and sub-agents" onClick={onAbort}>
                   <SquareIcon className="fill-current" />
                 </Button>
-              ) : (
-                <ComposerSubmit disabled={!connected || sendDisabled || uploading || submitting ? true : undefined} render={<Button size="icon-sm" aria-label={busy ? "Queue message" : "Send message"} title={disabledReason || (busy ? "Queue message (Enter). Steer now: " + (mac ? "Cmd" : "Ctrl") + "+Enter" : "Send message")} />}>
+              )}
+              {!(connected && canStop && empty && !hasDrafts) && (
+                <ComposerSubmit disabled={!connected || sendDisabled || uploading || submitting ? true : undefined} render={<Button size="icon-sm" aria-label={busy ? "Queue message" : "Send message"} title={disabledReason || (busy ? "Queue message (Enter). Steer after active tools finish: " + (mac ? "Cmd" : "Ctrl") + "+Enter" : "Send message")} />}>
                   {submitting ? <Spinner /> : <ArrowUpIcon />}
                 </ComposerSubmit>
               )}
@@ -410,11 +393,6 @@ export function ChatComposer({
       ) : uploading ? (
         <p className="m-0 text-muted-foreground text-xs" role="status">Uploading attachments. You can send when they finish.</p>
       ) : null}
-      {connected && selectionCount > 0 && !selectionAttached && shortcutLabel && (
-        <p className="m-0 truncate text-muted-foreground text-xs leading-normal">
-          {selectionCount} {selectionCount === 1 ? "layer" : "layers"} selected. Press {shortcutLabel} to attach.
-        </p>
-      )}
       {attachError && (
         <p role="alert" className="m-0 text-destructive-foreground text-xs leading-normal">
           {attachError}

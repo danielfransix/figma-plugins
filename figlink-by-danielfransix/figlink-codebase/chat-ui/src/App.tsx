@@ -17,8 +17,6 @@ export function App() {
   const [setupOpen, setSetupOpen] = useState(false);
   const hostStatusTarget = document.getElementById("figlink-host-status");
 
-  useEffect(() => { if (chatId) setSetupOpen(false); }, [chatId]);
-
   useEffect(() => {
     const actions = chatActions();
     void actions.start();
@@ -45,7 +43,7 @@ export function App() {
               <Button size="sm" variant="ghost" onClick={() => setSetupOpen(false)}>Return to chat</Button>
             </div>
           )}
-          <SetupPanel />
+          <SetupPanel onChatReady={() => setSetupOpen(false)} />
         </div>
       )}
       {hostStatusTarget && createPortal(

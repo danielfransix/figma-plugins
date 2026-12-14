@@ -5,6 +5,7 @@ import ReactMarkdown from "react-markdown";
 import type { Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Button } from "@ds/ui/button";
+import { remarkAttachmentSlots } from "./markdownAttachments.ts";
 
 export function CopyButton({ text }: { text: string }): ReactElement {
   const [copied, setCopied] = useState(false);
@@ -111,10 +112,22 @@ const components: Components = {
 
 const remarkPlugins = [remarkGfm];
 
-export function Markdown({ text, compact = false }: { text: string; compact?: boolean }): ReactElement {
+export function Markdown({ text, compact = false, attachments = [], preserveWhitespace = false }: {
+  text: string;
+  compact?: boolean;
+  attachments?: readonly { offset: number; content: ReactNode }[];
+  preserveWhitespace?: boolean;
+}): ReactElement {
+  const renderedComponents: Components = attachments.length ? {
+    ...components,
+    span: ({ node, children, ...props }) => {
+      const index = node?.properties["data-figlink-attachment"];
+      return index !== undefined ? <span>{attachments[Number(index)]?.content}</span> : <span {...props}>{children}</span>;
+    },
+  } : components;
   return (
-    <div className={`flex min-w-0 max-w-full flex-col break-words text-sm leading-relaxed ${compact ? "gap-y-[var(--ds-vspace-2)] [&_h1]:text-[14px] [&_h2]:text-[14px] [&_h3]:text-sm" : "gap-y-[var(--ds-vspace-3)]"}`}>
-      <ReactMarkdown remarkPlugins={remarkPlugins} components={components}>{text}</ReactMarkdown>
+    <div className={`flex min-w-0 max-w-full flex-col break-words text-sm leading-relaxed ${preserveWhitespace ? "[&_p]:whitespace-pre-wrap [&_li]:whitespace-pre-wrap" : ""} ${compact ? "gap-y-[var(--ds-vspace-2)] [&_h1]:text-[14px] [&_h2]:text-[14px] [&_h3]:text-sm" : "gap-y-[var(--ds-vspace-3)]"}`}>
+      <ReactMarkdown remarkPlugins={attachments.length ? [...remarkPlugins, [remarkAttachmentSlots, { offsets: attachments.map(item => item.offset) }]] : remarkPlugins} components={renderedComponents}>{text}</ReactMarkdown>
     </div>
   );
 }

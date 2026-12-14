@@ -1,19 +1,19 @@
 # ExampleApp — Quick Task Library
 
 > **Note: Example Prompts**
-> This file contains custom example prompts from internal projects (ExampleApp / Example DS). They are included here as references to show how you can structure your own tasks and standardizations. The specific IDs, variables, and links mentioned are private and will not work for you, but you can adapt these prompt patterns for your own design systems.
+> These internal ExampleApp / Example DS prompts illustrate task and standardization structure. Their private IDs, variables and links will not work for you; adapt the patterns to your design systems.
 
 Tasks executed against the ExampleApp Figma file via Figlink.
 
 ---
 
 **Task 1 — Radius + clip content on wide frames**
-> Find all the frames in this file in the pages in the screenshot, that their width is greater than 380, then set their rounding to the 12px variable and turn on clip content. Skip component instances, but if it's a master component, check to apply the same rule. Use high timeouts, it's a large file, and do it in bits.
+> On the screenshot’s pages in this file, find all frames wider than 380. Bind rounding to the 12px variable and enable clip content. Skip component instances; check master components against the same rule. Use high timeouts and small batches for this large file.
 
 ---
 
 **Task 2 — Bind under-weight strokes to 1.4px variable**
-> Find anything that has a border, or stroke width, and isn't a component instance or component, and ensure anyone with a value for this border/stroke less than 1.4 is set to the 1.4 width variable. All pages.
+> Across all pages, bind border/stroke widths below 1.4 to the 1.4 width variable. Exclude components and component instances.
 
 ---
 
@@ -23,7 +23,7 @@ Tasks executed against the ExampleApp Figma file via Figlink.
 ---
 
 **Task 5 — Remap exampleapp text from web/ → mobile-app/ styles**
-> Remap all body text and titles in exampleapp across all pages to use the `mobile-app/` text styles instead of the `web/` ones. Do it page by page so as not to overwhelm the system.
+> Across all exampleapp pages, remap all body text and titles from `web/` to `mobile-app/` text styles. Work page by page to avoid overwhelming the system.
 
 ---
 
@@ -48,7 +48,7 @@ Tasks executed against the ExampleApp Figma file via Figlink.
 ---
 
 **Task 10 — Reset text style overrides on component instances (all pages)**
-> Text styles on several component instances had been manually modified. Go page by page through the exampleapp file, check the masters in Example DS, and reset the overrides so instances automatically inherit the correct text style from their master — without blowing away other intentional overrides (component props, fills, visibility). Do it surgically and space out the edits with timeouts.
+> Several component instances have manual text-style overrides. Work page by page through exampleapp, check Example DS masters, and reset those overrides to restore inherited text styles. Preserve all other intentional overrides (component props, fills, visibility); make targeted edits spaced with timeouts.
 >
 > Result: 1,666 text nodes reset across 15 pages via `reset_instance_text_styles` (path-traversal, textStyleId sync).
 
@@ -60,4 +60,4 @@ Tasks executed against the ExampleApp Figma file via Figlink.
 ---
 
 **Task 11 — Align Figma modal copy with Notion specifications**
-> Read the provided Notion document containing the notification copy templates (titles and bodies). Then, go through all the modals in the specified Figma file/node and ensure the text in the Figma modals perfectly matches the copy defined in the Notion document. Use Figlink to programmatically update any text nodes in Figma that are out of sync.
+> Read the provided Notion notification templates (titles and bodies). Check every modal in the specified Figma file/node for an exact copy match. Programmatically update out-of-sync text nodes with Figlink.

@@ -73,7 +73,7 @@ test("managed switch keeps active binding and timeline until authoritative commi
   store.actions.disconnect();
 });
 
-test("native model change creates new conversation and detaches rather than closes original", async () => {
+test("native model change creates new conversation and leaves the original running rather than closing it", async () => {
   const { store, ws } = await setup("native");
   const original = store.getState().activeChat!;
   assert.equal(await store.actions.requestModelChange("codex", "gpt"), true);
@@ -82,7 +82,7 @@ test("native model change creates new conversation and detaches rather than clos
   assert.equal(ws.sentOfType("chat.switch").length, 0);
   assert.equal(ws.sentOfType("chat.configure").length, 0);
   assert.equal(ws.sentOfType("chat.close").length, 0);
-  assert.equal(ws.sentOfType("chat.detach")[0].chatId, original.chatId);
+  assert.equal(ws.sentOfType("chat.detach").length, 0);
   store.actions.disconnect();
 });
 
@@ -189,5 +189,32 @@ test("restart recovery preserves draft and new chat escapes an uncertain pending
   assert.equal(store.getState().draftAttachments.length, 1);
   assert.equal(ws.sentOfType("chat.close").length, 0);
   assert.notEqual(store.getState().activeChat!.chatId, chatId);
+  store.actions.disconnect();
+});
+
+test("each conversation keeps its own image attachments when switching back and forth", async () => {
+  const { store } = await setup();
+  const image = (name: string) => ({ name, type: "image/png", size: 3, arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer }) as unknown as File;
+  assert.equal(await store.actions.startChat(), true);
+  const a = store.getState().activeChat!.conversationId!;
+  await store.actions.attachPastedFile(image("a.png"));
+  const aDraft = store.getState().draftAttachments[0];
+  assert.equal(await store.actions.startChat({ conversationId: "conversation-b" }), true);
+  assert.equal(store.getState().draftAttachments.length, 0, "B starts empty");
+  await store.actions.attachPastedFile(image("b.png"));
+  const bDraft = store.getState().draftAttachments[0];
+  assert.equal(await store.actions.startChat({ conversationId: a }), true);
+  assert.deepEqual(store.getState().draftAttachments.map((d) => d.id), [aDraft.id]);
+  assert.equal(await store.actions.startChat({ conversationId: "conversation-b" }), true);
+  assert.deepEqual(store.getState().draftAttachments.map((d) => d.id), [bDraft.id]);
+  store.actions.disconnect();
+});
+
+test("a brand-new chat inherits the previous chat's unsent attachments (documented carry-over)", async () => {
+  const { store } = await setup();
+  store.actions.addQuote("user", "Carry me");
+  const draft = store.getState().draftAttachments[0];
+  assert.equal(await store.actions.newChat(), true);
+  assert.equal(store.getState().draftAttachments[0]?.id, draft.id);
   store.actions.disconnect();
 });

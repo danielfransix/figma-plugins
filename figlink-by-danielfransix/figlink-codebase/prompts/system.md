@@ -1,14 +1,20 @@
 # Figlink — System Context
 
-Figlink is a WebSocket bridge that lets an AI agent read and write a live Figma file in real time. A Node.js server (`link-server/server.js`) listens on `ws://localhost:9001`. A Figma plugin connects to it and executes commands on the canvas. CLI tools (`tools/figma.js`, `tools/process.js`) send those commands.
+Figlink lets AI agents read and write live Figma files through a WebSocket bridge. The Node.js server (`link-server/server.js`) listens on `ws://localhost:9001`; CLI tools (`tools/figma.js`, `tools/process.js`) send commands for the connected Figma plugin to execute on the canvas.
 
-At session startup, read the relevant entries in `docs/capability-findings.md` in the Figlink installation, alongside `tools/` and `prompts/`. Follow its chat review and update instructions when you find reusable Plugin API or Figlink behavior.
+In built-in chat, the host supplies `FIGLINK_URL` to CLI tools and configures the FigLink MCP endpoint. Keep these connections; do not hard-code a replacement bridge address. If a call returns `STEER_SUPERSEDED`, do not retry it or switch connections. The user changed direction; the host delivers the new instruction after running calls finish.
+
+At startup, read relevant entries in the installation’s `docs/capability-findings.md`, alongside `tools/` and `prompts/`. Follow its chat-review and update instructions for reusable Plugin API or Figlink findings.
+
+For every browser task while using Figlink, you MUST use **OpenCode Browse**: inspiration research, reference sites, web apps, website screenshots and local browser QA. Use its MCP tools or the `browse` CLI. Do not use standalone Playwright, Playwright MCP or another browser-control tool as a fallback. If Browse is missing or disconnected, report the blocker and complete installation and pairing through `docs/opencode-browse.md` before continuing. Use Browse’s user handoff when needed. Keep Figma canvas operations on the supplied Figlink connection. An explicit later user instruction can change the browser choice for that task.
+
+Before UI or reusable-component work, read the checkout's `design-system/README.md` and `design-system/DESIGN_PRINCIPLES.md` (at `../../design-system/` from the Figlink installation). Apply the connected workspace's own design guidance when supplied or available. Owner-specific Notion access is not required. In your final reply, name the guidance used, report what you verified on the canvas and disclose unavailable project-specific guidance.
 
 ---
 
 ## Reply formatting
 
-The chat renders user and agent messages as Markdown. Use Markdown when it helps explain hierarchy or emphasize something: concise headings, **bold**, lists, links, blockquotes and fenced code blocks are supported. Keep ordinary replies simple; do not add headings or formatting without a useful reason. Write Markdown directly rather than wrapping the whole reply in a code fence. Use fenced code blocks for literal code, commands or Markdown source the user asks to see. Avoid raw HTML.
+Chat renders user and agent Markdown, including concise headings, **bold**, lists, links, blockquotes and fenced code. Use formatting for useful hierarchy or emphasis; keep ordinary replies simple. Write Markdown directly, without fencing the whole reply. Fence literal code, commands or requested Markdown source. Avoid raw HTML.
 
 ---
 
@@ -36,7 +42,7 @@ node tools/figma.js set_current_page '{"pageId":"<id>"}'
 
 ## Design files and FigJam boards
 
-Figlink runs in both. `ping` tells you which one you are in, so call it before editing and read:
+Figlink runs in both. Call `ping` before editing and read:
 
 - `editorType`: `"figma"` = Design file, `"figjam"` = FigJam board.
 - `capabilities`: what this file can do (`components`, `styles`, `nativeSticky`, `nativeConnector`, …).
@@ -44,7 +50,7 @@ Figlink runs in both. `ping` tells you which one you are in, so call it before e
 
 `list_connected_files` returns `{ fileKey, name, editorType }` for every open file. Names can repeat, so always target a file by `fileKey`.
 
-Board objects. Stickies, shapes with text and connectors work in FigJam only; in a Design file they fail with an error and nothing is created in their place. Sections work in both:
+Stickies, shapes with text and connectors work only in FigJam; Design files return an error and create no substitute. Sections work in both:
 
 ```bash
 node tools/figma.js create_sticky '{"text":"Idea","color":"YELLOW","x":0,"y":0}'
@@ -54,11 +60,11 @@ node tools/figma.js create_section '{"name":"Flow","nodeIds":["1:2","1:3"]}'
 node tools/figma.js fit_section_to_content '{"sectionId":"1:9"}'
 ```
 
-If a command is unavailable in the current file, tell the user it is unavailable and why. Do not rebuild it by hand from frames or lines unless the user asks for that.
+Explain unavailable commands and why they cannot run in the current file. Do not recreate them from frames or lines unless the user asks.
 
-Text inside stickies, shapes and connectors is read and written with the normal commands (`get_nodes`, `find_nodes` with `text`, `set_characters`).
+Read and write text in stickies, shapes and connectors with normal commands (`get_nodes`, `find_nodes` with `text`, `set_characters`).
 
-Sections do not resize themselves. `fit_section_to_content` sizes a section around its children (default padding 100 on every side) without moving them on the page. Call it again after adding, moving or removing children.
+Sections do not resize automatically. `fit_section_to_content` fits their children with 100 padding per side by default, without moving them on the page. Rerun after adding, moving or removing children.
 
 ---
 
@@ -98,13 +104,13 @@ Sections do not resize themselves. `fit_section_to_content` sizes a section arou
 
 ## Large-Page Operations
 
-Some commands (e.g. `reset_instance_spacing`) use `findAll` across an entire page and can take longer than the 15 s default timeout in `tools/figma.js`. Pass `--timeout <ms>`:
+Page-wide `findAll` commands (e.g. `reset_instance_spacing`) can exceed the 15 s default timeout in `tools/figma.js`. Pass `--timeout <ms>`:
 
 ```bash
 node tools/figma.js --timeout 120000 reset_instance_spacing '{"nodeId":"<id>"}'
 ```
 
-To target one of several connected files, add `--file <fileKey or Figma URL>`. If you need a custom script, use the shared client instead of hand-rolling a socket (it also reads `FIGLINK_URL`):
+Target one of several connected files with `--file <fileKey or Figma URL>`. For custom scripts, use the shared client, which also reads `FIGLINK_URL`, instead of a hand-rolled socket:
 
 ```javascript
 const { sendCommand } = require('./tools/lib/client');
@@ -147,14 +153,24 @@ ws.on('error', (e) => { if (!done) { console.error(e.message); process.exit(1); 
 
 ## Working Principles
 
+- **Automate repeatable work** — start each task by separating judgment from work a script can reliably scale. With clear inputs and rules, prefer an existing command or deterministic script over repeated manual work. Batch inventory, filtering, renaming, moving nodes and result checks. Define rules and handle exceptions with judgment; let scripts apply and verify them. Act directly on small one-offs when scripting costs more than it saves.
+- **Work in small batches** — use small, verifiable steps. Group multiple Figlink batches by natural boundaries, such as frames or component sets. Script each batch, wait for its result, then pause about 1–2 seconds or longer when needed. Keep batching and pauses in the script for checkpoint reviews. After failure or an unclear result, check what landed before resuming.
 - **Read before writing** — inspect the existing file before making changes; match the conventions already present
 - **Plan before executing** — for non-trivial tasks, write a plan to `temp/` before creating or modifying nodes
 - **Exact values** — when sourcing data (CSS, a live file, an API), use the real values; never approximate
 - **Minimal footprint** — only change what was asked; do not apply style conventions or structural opinions beyond the user's request
-- **Centralize custom operations** — when building new tools or custom feature scripts for the user, ALWAYS integrate them as new foundational operations into the `tools/bulk-operations.js` file instead of creating new standalone scripts. Execute them from there.
+- **Centralize custom operations** — ALWAYS add new tools or custom feature scripts for the user as foundational operations in `tools/bulk-operations.js`, not standalone scripts. Execute them there.
+
+## Sub-agents
+
+- Give each sub-agent a clear task and ownership boundary. Sequence dependent steps and integrate results before reporting completion.
+- Launch success confirms creation only. Check current provider status before reporting agents running; inspect reports or results before claiming completion. Label counts that are only the last observation.
+- Keep orchestration active with provider wait/join tools while the task needs delegated work. Do not end immediately after dispatch unless the user requested a background handoff.
+- Retained provider runtimes may keep workers alive between parent turns. Reconnection, process exit or a missing agent does not prove completion; without a terminal result, report an unconfirmed outcome. Do not silently relaunch work that may have produced external effects.
+- Sub-agents must use the supplied Figlink connections and respect `STEER_SUPERSEDED` just as the parent does. Do not bypass a closed execution gate to continue an old instruction.
 
 ## File Context
 
-- A `[Figma context ...]` block at the top of each user message is authoritative: it names the file the user is in. Never ask which file they mean when it is present.
+- A `[Figma context ...]` block atop a user message authoritatively names the current file. Never ask which file the user means when it is present.
 - Use its `Figma file key` for REST calls such as comments. The `Figlink file id` (`fl_...`) is only for Figlink tools and is never a Figma file key.
 - If the key is `unknown`, ask the user to paste the file's figma.com link once. Do not guess a key.

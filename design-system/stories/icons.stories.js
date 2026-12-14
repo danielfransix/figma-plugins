@@ -1,7 +1,7 @@
 import { KIT_ICONS } from '../src/icons.js';
 import { element } from '../src/components.js';
-import chatSvg from '@phosphor-icons/core/assets/regular/chat-circle.svg?raw';
-export default { title: 'Foundations/Icons', tags: ['autodocs'], parameters: { docs: { description: { component: 'Use the kit asset when it expresses the intended purpose. FigUI3 kit assets are MIT by Rogie King; Figma authorship is not established. When the kit has no matching purpose, use Phosphor regular SVGs. Bundle SVG paths or CSS masks locally; do not load icon fonts or CDNs.' } } } };
+import chatSvg from '@phosphor-icons/core/assets/bold/chat-circle-bold.svg?raw';
+export default { title: 'Foundations/Icons', tags: ['autodocs'], parameters: { docs: { description: { component: 'Use the kit asset when it expresses the intended purpose. FigUI3 kit assets are MIT by Rogie King; Figma authorship is not established. When the kit has no matching purpose, use Phosphor bold SVGs at compact control sizes; use regular for larger standalone illustrations. Bundle SVG paths or CSS masks locally; do not load icon fonts or CDNs.' } } } };
 export const KitFirst = { render: () => {
   const root = element('div', 'ds-surface ds-stack');
   for (const [name, data] of Object.entries(KIT_ICONS)) {
@@ -20,3 +20,4 @@ export const PhosphorFallback = { render: () => {
   root.append(icon, element('span', '', 'Chat · Phosphor fallback because the kit has no chat icon'));
   return root;
 } };
+

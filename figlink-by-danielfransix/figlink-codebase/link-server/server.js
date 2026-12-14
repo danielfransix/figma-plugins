@@ -20,6 +20,10 @@ const EXTRA_ORIGINS = (process.env.FIGLINK_ALLOWED_ORIGINS || '')
 
 const plugins = new Map(); // fileKey → { ws, name, editorType, idSource, instanceId }
 const pending = new Map(); // id → { sender: ws, target: ws, createdAt }
+let reloading = false;
+let reloadTimer = null;
+let reloadUncertain = false;
+let activeReplies = 0;
 
 // Pending entries older than this are answered with a timeout error (e.g. hung plugin).
 // Longer than the slowest client timeout (bulk operations wait up to 40 minutes), so a live request is never reaped.
@@ -28,7 +32,8 @@ setInterval(() => {
   const now = Date.now();
   for (const [id, entry] of pending) {
     if (now - entry.createdAt > PENDING_TTL_MS) {
-      send(entry.sender, { id, error: 'Request timed out — plugin did not respond in time.' });
+      reloadUncertain = true;
+      send(entry.sender, { id, error: 'Request timed out — plugin did not respond in time.', code: 'EXECUTION_OUTCOME_UNKNOWN', outcomeUnknown: true });
       pending.delete(id);
     }
   }
@@ -37,7 +42,11 @@ setInterval(() => {
 const SYSTEM_PROMPT_PATH = path.join(__dirname, '..', 'prompts', 'system.md');
 
 function send(ws, payload) {
-  if (ws.readyState === WebSocket.OPEN) ws.send(typeof payload === 'string' ? payload : JSON.stringify(payload));
+  if (ws.readyState !== WebSocket.OPEN) return;
+  activeReplies++;
+  try {
+    ws.send(typeof payload === 'string' ? payload : JSON.stringify(payload), () => { activeReplies--; });
+  } catch { activeReplies--; }
 }
 
 // ─── Origin policy ────────────────────────────────────────────────────────────
@@ -164,6 +173,10 @@ wss.on('connection', (ws) => {
     }
 
     // ── Client sending a command ──────────────────────────────────────────────
+    if (reloading) {
+      send(ws, { id: msg.id, error: 'The link server is applying an update. Reconnect and try again.', code: 'SERVER_RELOADING' });
+      return;
+    }
     if (msg.id == null) {
       send(ws, { error: 'Missing id field' });
       return;
@@ -201,14 +214,20 @@ wss.on('connection', (ws) => {
     // Strip fileKey before forwarding to plugin — it doesn't need it
     const { fileKey: _fk, ...forwardMsg } = msg;
     pending.set(msg.id, { sender: ws, target: target.ws, createdAt: Date.now() });
-    target.ws.send(JSON.stringify(forwardMsg));
+    const forwardingFailed = () => {
+      const entry = pending.get(msg.id);
+      if (!entry || entry.target !== target.ws || entry.sender !== ws) return;
+      pending.delete(msg.id);
+      reloadUncertain = true;
+      send(ws, { id: msg.id, error: 'Figma connection failed while forwarding the operation; its outcome is unknown.', code: 'EXECUTION_OUTCOME_UNKNOWN', outcomeUnknown: true });
+    };
+    try { target.ws.send(JSON.stringify(forwardMsg), (error) => { if (error) forwardingFailed(); }); }
+    catch { forwardingFailed(); }
   });
 
   ws.on('close', () => {
-    // Requests this client was still waiting for can no longer be delivered.
-    for (const [id, entry] of pending) {
-      if (entry.sender === ws) pending.delete(id);
-    }
+    // A disconnected caller does not mean its Figma operation stopped. Keep
+    // tracking completion for reload safety; send() drops replies to that caller.
     if (ws._role !== 'plugin') return;
 
     const entry = plugins.get(ws._fileKey);
@@ -218,7 +237,8 @@ wss.on('connection', (ws) => {
     // Fail the requests that were sent to this socket.
     for (const [id, p] of pending) {
       if (p.target === ws) {
-        send(p.sender, { id, error: `Figma plugin disconnected: ${fileName}` });
+        reloadUncertain = true;
+        send(p.sender, { id, error: `Figma plugin disconnected: ${fileName}`, code: 'EXECUTION_OUTCOME_UNKNOWN', outcomeUnknown: true });
         pending.delete(id);
       }
     }
@@ -276,6 +296,24 @@ function listen(host, { required }) {
 
 // IPC from start.js
 process.on('message', (msg) => {
+  if (msg?.type === 'dev_reload_cancel' && !reloading) {
+    clearInterval(reloadTimer);
+    reloadTimer = null;
+    return;
+  }
+  if (msg?.type === 'dev_reload' && !reloadTimer) {
+    const attempt = () => {
+      if (pending.size || activeReplies || reloadUncertain) return;
+      // Idle check and admission freeze are atomic in this event-loop turn.
+      reloading = true;
+      clearInterval(reloadTimer);
+      setImmediate(() => process.exit(75));
+    };
+    reloadTimer = setInterval(attempt, 250);
+    reloadTimer.unref?.();
+    attempt();
+    return;
+  }
   if (msg && msg.type === 'code_changed') {
     let notified = 0;
     for (const { ws } of plugins.values()) {

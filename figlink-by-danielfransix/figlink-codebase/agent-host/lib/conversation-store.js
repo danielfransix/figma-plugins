@@ -176,6 +176,15 @@ function createStore(options = {}) {
       if (/^(thinking|reasoning)([._-]|$)/i.test(type) || (payload && /^(thinking|reasoning)$/i.test(payload.type || ""))) throw new Error("Hidden model reasoning must not be journaled");
       const sequence = counter.last_sequence + 1;
       const event = { schemaVersion: 1, eventId: crypto.randomUUID(), conversationId, sequence, type, timestamp: new Date().toISOString(), payload: redactJournal(payload) };
+      // Forks retain when their source evidence happened without falsifying
+      // the new conversation's append/audit timestamp.
+      if (metadata.sourceTimestamp !== undefined) {
+        const timestamp = metadata.sourceTimestamp;
+        if (typeof timestamp !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.test(timestamp) || !Number.isFinite(Date.parse(timestamp))) {
+          throw new Error("Invalid source timestamp");
+        }
+        event.sourceTimestamp = timestamp;
+      }
       if (metadata.bindingId !== undefined) event.bindingId = validId(metadata.bindingId, "binding ID");
       if (metadata.operationId !== undefined) event.operationId = validId(metadata.operationId, "operation ID");
       statements.bump.run(conversationId);

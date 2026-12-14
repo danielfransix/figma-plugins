@@ -1,18 +1,18 @@
-> **Current implementation (2026-12-09):** See [README.md](README.md) for the shared runtime tokens, native components and Storybook workshop. The current default is **borderless**: tabs, fields, buttons and session rows use semantic fills, spacing and emphasis, with subtle section dividers where needed. Text-field focus uses tint and caret; non-text controls may use a keyboard-only 2px outline. This file preserves the earlier copy-paste system for unmigrated plugins. Its perimeter-border, field-focus, typography and registration guidance below describes that earlier system. FigUI3 is a separate MIT library that works only when its CSS and registration JS are bundled; Figma does not supply `fig-*` tags automatically. The installed-plugin failure below remains a useful warning about missing registration, not evidence that a registered third-party kit can never work.
+> **Current implementation (2026-12-09):** See [README.md](README.md) for shared runtime tokens, native components and Storybook. The current default is **borderless**: tabs, fields, buttons and session rows use semantic fills, spacing and emphasis, with subtle section dividers where needed. Text-field focus uses tint and caret; non-text controls may use a keyboard-only 2px outline. This copy-paste reference preserves the earlier system for unmigrated plugins, including perimeter-border, field-focus, typography and registration guidance. FigUI3 is a separate MIT library that works only when its CSS and registration JS are bundled; Figma does not supply `fig-*` tags automatically. The installed-plugin failure below warns about missing registration; it does not prove a registered third-party kit cannot work.
 
 # Figma Plugins — Shared Design System
 
-**Purpose:** a single reference for every plugin in this repo (`figma-linter`, `figma-selector`, `figma-relinker`, `figma-bulk-style-manipulator`, `figma-color-generator`, `figma-component-collector`, `instance-resetter`, `figma-arrow-manager`, `mosaic-grid-maker`) so they look and feel like one native Figma surface, and so a new plugin can be started from a consistent baseline.
+**Purpose:** one reference for every plugin in this repo (`figma-linter`, `figma-selector`, `figma-relinker`, `figma-bulk-style-manipulator`, `figma-color-generator`, `figma-component-collector`, `instance-resetter`, `figma-arrow-manager`, `mosaic-grid-maker`) for one native Figma look and feel and a consistent baseline for new plugins.
 
-**How to use this:** plugins are self-contained (`manifest.json` + `code.js` + `ui.html`, no build step, no cross-plugin imports — Figma loads each folder independently). This is a copy-paste reference, not a runtime dependency. Copy `components.css`'s token block and whichever components you need into your plugin's `<style>` tag.
+**How to use this:** plugins are self-contained (`manifest.json` + `code.js` + `ui.html`, no build step, no cross-plugin imports — Figma loads each folder independently). This copy-paste reference is not a runtime dependency. Copy `components.css`'s token block and required components into your plugin's `<style>` tag.
 
 ---
 
 ## 0. Dead end, confirmed — do not use Figma's `fig-*` tags
 
-Figma's internal UI kit markup (`fig-content`, `fig-group`, `fig-field`, `fig-button`, `fig-switch`, `fig-input-color`, `fig-slider`, `fig-footer`, sometimes called "PropsKit") shows up in AI-plugin-generation output and in files exported from that surface, styled and fully functional. **It does not work in a normally-installed, normally-loaded plugin.** Confirmed by shipping it in `figma-arrow-manager`: every `fig-*` tag rendered as a bare, unstyled anonymous inline element — no button chrome, no switch, no divider, no color picker, no slider — even though the JS underneath (event listeners, `postMessage` wiring) worked fine. The custom elements themselves are simply never registered in a real plugin iframe; they're an artifact of Figma's own internal generation/preview tooling, not a documented or generally-available part of the Plugin API.
+Figma's internal UI kit markup (`fig-content`, `fig-group`, `fig-field`, `fig-button`, `fig-switch`, `fig-input-color`, `fig-slider`, `fig-footer`, sometimes called "PropsKit") appears styled and functional in AI-plugin-generation output and exported files. **It does not work in a normally-installed, normally-loaded plugin.** Shipped in `figma-arrow-manager`, every `fig-*` tag rendered as a bare, unstyled anonymous inline element: no button chrome, switch, divider, color picker or slider. JS event listeners and `postMessage` wiring still worked. Those custom elements are never registered in real plugin iframes; they belong to Figma's internal generation/preview tooling, not the documented or generally available Plugin API.
 
-This is the second time this exact trap has bitten this repo — see `figma-arrow-manager/PLAN.md`'s changelog for the first (an MCP-mediated `use_figma` call let `connectorNode.clone()` succeed when a real installed plugin throws on it). **The pattern to internalize: anything observed only through Figma's AI-assisted tooling (MCP calls, AI-generated plugin previews) needs to be re-verified in a real, manually-installed plugin before it's trusted as a building block.** Don't reach for `fig-*` tags again without that re-verification, and don't trust a "it worked when Figma's AI generated it" result for anything else either.
+This is this repo's second such failure — see `figma-arrow-manager/PLAN.md`'s changelog for the first (an MCP-mediated `use_figma` call let `connectorNode.clone()` succeed when a real installed plugin throws on it). **Verify anything observed only through Figma's AI-assisted tooling (MCP calls, AI-generated plugin previews) in a real, manually-installed plugin before trusting it as a building block.** Do not reuse `fig-*` tags without that verification or trust "it worked when Figma's AI generated it" for other capabilities.
 
 Build all interactive controls (buttons, switches, sliders, color inputs) as plain HTML + CSS per Section 4 below instead.
 
@@ -35,9 +35,9 @@ figma.showUI(__html__, { width: 360, height: 480, title: "My Plugin", themeColor
 }
 ```
 
-This makes the plugin automatically match whatever theme (light or dark) the user's actual Figma is running — not a fixed dark palette we picked. Confirmed working end-to-end in `figma-arrow-manager`. See `components.css` for the full token block.
+This follows the user's actual Figma theme (light or dark), not a fixed dark palette. Verified end-to-end in `figma-arrow-manager`; see `components.css` for the full token block.
 
-**Why not keep each plugin's own hand-picked accent color?** Several plugins previously used a distinct accent (orange, purple, amber, green) so they'd be recognizable at a glance. Under this system, plugin identity comes from its name/icon in the Figma plugin menu and its window title — not a custom hue in the panel chrome — so every plugin shares Figma's own brand blue (`--figma-color-bg-brand`) for primary actions.
+**Why not keep each plugin's own hand-picked accent color?** Several plugins previously used distinct accents (orange, purple, amber, green) for recognition. Here, menu name/icon and window title identify each plugin; panel chrome uses shared Figma brand blue (`--figma-color-bg-brand`) for primary actions.
 
 ## 2. Typography
 
@@ -59,7 +59,7 @@ This makes the plugin automatically match whatever theme (light or dark) the use
 
 ## 4. Component catalog
 
-All of these are in `components.css`, ready to paste. Class names are consistent across plugins so a developer moving between them recognizes the pattern immediately. All of them are plain HTML + CSS — see Section 0 for why `fig-*` tags are off the table.
+All components are ready to paste from `components.css`, with consistent cross-plugin class names. They use plain HTML + CSS; Section 0 explains why `fig-*` tags are excluded.
 
 | Component | Class(es) | Notes |
 |---|---|---|
@@ -78,13 +78,13 @@ All of these are in `components.css`, ready to paste. Class names are consistent
 | Numeric stepper | `.stepper` / `.stepper-btn` / `.stepper-input` | Minus button, editable text field, plus button. Use whenever the user needs to set an *exact* value, not just drag roughly — a bare `<input type="range">` alone isn't enough. Pair with a slider alongside it only for large ranges where coarse dragging is also useful (see `mosaic-grid-maker`'s uniform size, 1–2000px). See `figma-arrow-manager` (weight, 0.5–10, stepper-only) for the small-range case. |
 | Scrollbars | global `::-webkit-scrollbar` rules | Every plugin should style these — the browser default renders as a chunky control with a solid white/grey track that clashes with the panel. Standard: 6px wide, transparent track, `var(--color-text-tertiary)` thumb, darkens on hover. Applies globally (`*`/`::-webkit-scrollbar`), not per scroll container. |
 
-Two components are distinctive enough to be worth lifting wholesale from where they were pioneered rather than re-described here — go read the source directly:
+Copy these distinctive components from their original source rather than this reference:
 - **Custom dropdown/select** (positions itself, flips up when out of space, icon + label rows) — `figma-selector/ui.html`, search for `.select-trigger`/`.select-dropdown`.
 - **Inline search-picker under a row** (for "no match, pick one manually" flows) — `figma-relinker/ui.html`, search for `.inline-picker`.
 
 ## 5. Log Panel — the standard activity/error log
 
-Every plugin should surface what it did and any errors in one place, with a one-click copy button. This replaces silent `figma.notify()`-only feedback and gives users something they can paste into a bug report.
+Every plugin should show its actions and errors in one place with one-click copying. This replaces `figma.notify()`-only feedback and supplies text for bug reports.
 
 ### HTML (place near the end of the panel, above or below a brand footer)
 
@@ -169,7 +169,7 @@ function formatTime() {
 }
 ```
 
-Call `log('info', ...)` or `log('error', ...)` at every point the plugin already calls `figma.notify(...)` or posts a result/toast message to the UI — mirror the same text so the log is a complete history of what the toast stream showed.
+Call `log('info', ...)` or `log('error', ...)` wherever the plugin calls `figma.notify(...)` or posts a result/toast to the UI. Mirror its text for a complete toast history.
 
 ## 6. Per-plugin status
 
@@ -185,4 +185,4 @@ Call `log('info', ...)` or `log('error', ...)` at every point the plugin already
 | figma-component-collector | migrated | migrated | added, alongside its existing `.diag-log` panel |
 | instance-resetter | migrated | migrated | added |
 
-Origin note: the standard Log Panel format was inspired by `figma-component-collector`'s pre-existing `.diag-log` diagnostics panel — but that panel is purpose-built for a specific perf-debugging workflow (yield-throttling method, slow-yield timing, window focus state) and was kept as-is rather than merged, since it isn't a general activity/error log. The new standard Log Panel was added there as a separate section for the general "what did this run do, what errored" history every other plugin now has.
+Origin: `figma-component-collector`'s existing `.diag-log` diagnostics panel inspired the standard Log Panel. Its specialized perf-debugging workflow (yield-throttling method, slow-yield timing, window focus state) remains unchanged and separate. A new standard Log Panel records general run actions/errors there, as in the other plugins.

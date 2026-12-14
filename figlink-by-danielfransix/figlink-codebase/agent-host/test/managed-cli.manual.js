@@ -24,6 +24,8 @@ async function main() {
     if (message.type === "question.request") void service.handle({ type: "question.respond", chatId: "live", requestId: message.requestId, answers: {} }, send);
   };
   let conversationId;
+  const claudeModel = process.env.FIGLINK_SMOKE_CLAUDE_MODEL || "haiku";
+  const codexModel = process.env.FIGLINK_SMOKE_CODEX_MODEL || "gpt-6-luna";
   async function turn(messageId, text, expected) {
     const beginning = received.length;
     const startedAt = Date.now();
@@ -51,14 +53,14 @@ async function main() {
   }
   try {
     for (const agent of ["claude", "codex"]) assert.equal((await adapters.getAdapter(agent).detect()).installed, true, agent + " must be installed");
-    await service.handle({ type: "chat.start", chatId: "live", folder, agent: "claude", mode: "managed", model: "haiku", permissionMode: "manual", transport: "cli", sessionId: null }, send);
+    await service.handle({ type: "chat.start", chatId: "live", folder, agent: "claude", mode: "managed", model: claudeModel, permissionMode: "manual", transport: "cli", sessionId: null }, send);
     conversationId = received.find((message) => message.type === "chat.started")?.conversationId;
     assert.ok(conversationId, "Managed conversation started");
     await turn("live-a", "Synthetic smoke check only. Do not use tools, read files, contact services or change anything. Remember the invented codeword LANTERN742. Reply only OK.", /OK/i);
     const originalClaudeSession = store.get(conversationId).bindings.find((binding) => binding.agent === "claude").nativeSessionId;
-    await change("codex", "gpt-6-luna", "live-switch-b");
+    await change("codex", codexModel, "live-switch-b");
     await turn("live-b", "Synthetic smoke check only. Do not use tools or change anything. What invented codeword did I ask the earlier agent to remember? Reply with that word, then remember a second invented codeword CEDAR913.", /LANTERN742/i);
-    await change("claude", "haiku", "live-switch-a");
+    await change("claude", claudeModel, "live-switch-a");
     await turn("live-c", "Synthetic smoke check only. Do not use tools or change anything. Reply with both invented codewords from this conversation, including the one given while the other agent was active.", /(?=[\s\S]*LANTERN742)(?=[\s\S]*CEDAR913)/i);
     assert.equal(store.get(conversationId).bindings.find((binding) => binding.agent === "claude").nativeSessionId, originalClaudeSession, "Claude resumes its own native session");
     console.log(JSON.stringify({ passed: true, conversationId, bindings: store.get(conversationId).bindings.length, evidenceDirectory: scratch, providerSessionsRetained: true }));

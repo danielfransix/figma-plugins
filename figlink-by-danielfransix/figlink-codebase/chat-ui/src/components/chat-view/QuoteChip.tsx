@@ -1,4 +1,5 @@
-import { QuotesIcon } from "@phosphor-icons/react";
+import { outlinedChipClassName } from "@ds/ui/badge";
+import { QuotesIcon } from "@ds/ui/icons";
 import type { ReactElement } from "react";
 import { Avatar, AvatarFallback } from "@ds/ui/avatar";
 import { Popover, PopoverPopup, PopoverTrigger } from "@ds/ui/popover";
@@ -12,7 +13,7 @@ type Quote = Extract<DraftAttachment, { kind: "quote" }>;
 export function QuoteChip({ quotes, onRemove }: { quotes: Quote[]; onRemove: () => void }): ReactElement {
   const label = chipLabel(quotes.length);
   return (
-    <div className="flex h-6 max-w-40 min-w-0 items-center gap-x-1 gap-y-[var(--ds-vspace-1)] rounded-md bg-[var(--ds-control-bg)] ps-1.5 pe-1 text-foreground text-xs">
+    <div className={`${outlinedChipClassName} flex h-6 max-w-40 min-w-0 items-center gap-x-1 gap-y-[var(--ds-vspace-1)] rounded-md ps-1.5 pe-1 text-foreground text-xs`}>
       <Popover>
         <PopoverTrigger openOnHover delay={150} className="group flex min-w-0 cursor-pointer items-center gap-x-1 gap-y-[var(--ds-vspace-1)] rounded-sm px-0.5 py-0.5" aria-label={`${label} quoted from the chat`}>
           <QuotesIcon className="size-3 shrink-0 text-muted-foreground group-hover:text-foreground" weight="fill" />

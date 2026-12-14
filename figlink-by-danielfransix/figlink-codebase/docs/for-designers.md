@@ -1,14 +1,20 @@
 # Figlink for Designers
 
-Figlink lets an AI assistant read and change an open Figma file. Start with the [first-time setup and user guide](../../README.md#first-time-setup): install Figma Desktop and a supported Node.js LTS release (22.13 or newer), download this repository and import the plugin. Built-in chat also needs Claude Code or Codex installed and signed in separately.
+Figlink lets an AI assistant read and change an open Figma file. Follow the [first-time setup and user guide](../../README.md#first-time-setup): install Figma Desktop and supported Node.js LTS (22.13 or newer), download this repository and import the plugin. Built-in chat also requires separately installed, signed-in Claude Code or Codex.
+
+---
+
+## Browser references and inspiration
+
+Figlink agents must use **OpenCode Browse** for inspiration, reference websites, web apps and website screenshots. Follow the [installation and usage guide](opencode-browse.md): install for your agent, connect the intended browser profile and verify it. Finish unavailable setup before browser work; do not substitute standalone Playwright. Use Figlink for Figma canvas changes.
 
 ---
 
 ## The problem it solves
 
-Most Figma work isn't designing — it's maintenance. Rebinding variables after a token rename. Renaming 200 layers to match the new naming convention. Applying a text style to every heading across 15 screens. Checking contrast on 40 components. This is the work that takes half your day and requires zero creative thought.
+Figma maintenance can take half your day without creative thought: rebinding renamed variables, renaming 200 layers to a new convention, styling every heading across 15 screens, or checking contrast on 40 components.
 
-Figlink hands that work to an AI. You keep your hands on the decisions that actually matter.
+Figlink gives that maintenance to AI while you make design decisions.
 
 ---
 
@@ -16,18 +22,18 @@ Figlink hands that work to an AI. You keep your hands on the decisions that actu
 
 ### Connecting a file to your design system
 
-You've inherited a file full of hardcoded hex values and detached text layers. Normally you'd spend hours hunting them down and re-binding one by one.
+Inherited hardcoded hex values and detached text layers can take hours to find and rebind individually.
 
 With Figlink:
 > *"Look at the styles and variables in this file, then bind every fill to the closest color variable and every text layer to the closest text style."*
 
-The AI reads your file, compares every fill's RGB value against your color variables, and binds them — flagging anything it couldn't confidently match.
+The AI compares each fill's RGB value with your color variables, binds matches and flags uncertain ones.
 
 ---
 
 ### Keeping Figma in sync with your codebase
 
-Your design system lives in a `tokens.json` or `tailwind.config.js` in the repo. Every time a developer updates a spacing value or renames a color token, your Figma file is out of date.
+A design system in the repo's `tokens.json` or `tailwind.config.js` can leave Figma outdated when a developer changes spacing or renames a color token.
 
 With Figlink, your AI can read both:
 > *"Read `tailwind.config.js` and compare its spacing scale to the auto-layout gaps in this file. Update the Figma values to match exactly."*
@@ -38,18 +44,18 @@ With Figlink, your AI can read both:
 
 ### Localizing an entire product
 
-Translating text in Figma means opening every layer, typing the new content, and adjusting frames that now overflow. Multiplied by 40 screens and 6 languages.
+Translating 40 screens into 6 languages means opening each text layer, replacing content and adjusting overflowing frames.
 
 With Figlink:
 > *"Translate all text layers in these screens to German. Where the translated text overflows its frame, convert the parent to auto-layout so it expands to fit."*
 
-One prompt. Every screen. The AI handles the overflow logic too.
+One prompt covers every screen, including overflow handling.
 
 ---
 
 ### Accessibility auditing
 
-Manually checking WCAG contrast ratios across a full product is tedious enough that it often doesn't happen. With Figlink you can make it a routine step:
+Manual product-wide WCAG contrast checks are tedious and often skipped. Figlink can make them routine:
 
 > *"Scan this entire page for WCAG AA contrast violations. Adjust the lightness of failing text until each one passes, and give me a list of every change you made."*
 
@@ -57,7 +63,7 @@ Manually checking WCAG contrast ratios across a full product is tedious enough t
 
 ### Bulk component cleanup after a system update
 
-Your design system team renamed the button component variants — `Type=Primary` is now `Variant=Primary`. Half your file's instances are pointing to the wrong variant.
+A button-variant rename from `Type=Primary` to `Variant=Primary` can leave half your file's instances pointing to the wrong variant.
 
 With Figlink:
 > *"Swap all button instances in this file to use the new component set. Match variants intelligently — if the old instance was 'Primary / Large', find the equivalent in the new set."*
@@ -66,7 +72,7 @@ With Figlink:
 
 ### Prototyping navigation flows
 
-Wiring up a full prototype by hand — selecting each button, dragging to the right frame, setting the interaction — is mechanical work that scales badly across large files.
+Manually selecting buttons, dragging connections to target frames and setting interactions scales poorly across large prototype files.
 
 With Figlink:
 > *"Find every button labeled 'Next' and connect it to the next frame on the page. Find every 'Back' button and connect it to the frame that logically precedes the current screen in the user flow, not just the previous frame on the canvas."*
@@ -75,7 +81,7 @@ With Figlink:
 
 ### Rebuilding a live design from a website
 
-Starting a redesign from a live product? Rather than building components from scratch, you can have the AI extract the existing design language and build it directly in Figma:
+For a live-product redesign, AI can extract the existing design language and build it in Figma instead of starting components from scratch:
 
 > *"Go to this URL, extract all the color tokens, font sizes, and spacing values, then apply them to the selected frames and create text styles for each type size you find."*
 
@@ -83,7 +89,7 @@ Starting a redesign from a live product? Rather than building components from sc
 
 ### Enforcing naming conventions across a file
 
-Before handing a file off to a developer, layer names need to be clean. Figlink can rename everything at once based on your rules:
+Before developer handoff, Figlink can clean up all layer names using your rules:
 
 > *"Rename every frame to match the first text layer inside it. Rename every text layer to the first 30 characters of its content. Rename any unnamed group to 'Group'."*
 
@@ -91,30 +97,30 @@ Before handing a file off to a developer, layer names need to be clean. Figlink 
 
 ## What it feels like to use
 
-You work in Figma as normal. The AI runs in your IDE (Cursor, Windsurf, Claude, etc.) alongside the open repository folder. You describe what you want, the AI sends instructions to your file, and you see the changes appear in real time.
+Work normally in Figma while AI runs in your IDE (Cursor, Windsurf, Claude, etc.) alongside the open repository folder. Describe the task; the AI sends file instructions and changes appear in real time.
 
-If you don't like a change, you undo it in Figma. The AI can also read what's in the file at any moment and explain what it's looking at.
+Undo unwanted changes in Figma. The AI can read and explain the file at any time.
 
-There's no special syntax to learn. You just tell it what you want done.
+Describe the task without special syntax.
 
 ---
 
 ## Chat inside the plugin
 
-Follow the [setup guide](../../README.md#5-connect-your-first-built-in-chat) to start the local host, open the Chat tab, choose **Built-in chat**, then paste its **pairing token** and choose **Connect**. The optional Figma personal access token is for comments; it is separate from pairing and your AI provider login.
+Follow the [setup guide](../../README.md#5-connect-your-first-built-in-chat): start the local host, open Chat, choose **Built-in chat**, paste its **pairing token** and choose **Connect**. The optional Figma personal access token serves comments and differs from pairing and provider login.
 
-For the first CLI chat, select the absolute path of `figlink-codebase` as the project folder. Current instructions use relative Figma tool paths; choosing another workspace may prevent the agent from finding them. Choose **Ask** or **Plan** and first ask it to list the file's pages without making changes.
+For the first CLI chat, use the absolute `figlink-codebase` project path; current relative Figma tool paths may be unavailable in another workspace. Choose **Ask** or **Plan** and first request a read-only page listing.
 
-**Native session** keeps one agent and model. **FigLink chat** stores a managed conversation that can switch agents at a safe turn boundary. Attach the selection explicitly with the selection control or configured shortcut and inspect the attachments before sending. A selection screenshot is not automatically added to every message; when several layers are selected, it captures the first selected layer.
+**Native session** keeps one agent and model. **FigLink chat** stores a managed conversation with agent switching at safe turn boundaries. Attach selections explicitly with the selection control and inspect them before sending. Each selected layer gets its own screenshot; messages do not capture automatically. Click a saved layer chip to jump to its Figma layer, or its screenshot to preview the image. The draft identifies layers whose capture failed.
 
-Approval behavior depends on the agent. Claude can request approval; Codex's noninteractive runner cannot display approval prompts and uses read-only execution for Ask and Plan. Review broader permissions before enabling them.
+Approval varies by agent. Claude can request it; Codex's noninteractive runner has no approval prompts and uses read-only Ask and Plan. Review broader permissions before enabling them.
 
-Conversations and configuration stay in the installation's `.figlink-local/` directory by default, independent of the selected project. A native session remains owned by its provider; it is not guaranteed to appear in a particular VS Code extension. Use a native session in one place at a time. Keep backups before moving or replacing the installation; see [back up and update](../../README.md#back-up-and-update).
+Conversations and configuration default to the installation's `.figlink-local/`, independent of the selected project. Providers own native sessions; visibility in a particular VS Code extension is not guaranteed. Use each native session in one place at a time. Back up before moving or replacing the installation; see [back up and update](../../README.md#back-up-and-update).
 
 ---
 
 ## What makes this different from other Figma AI tools
 
-Most AI Figma tools give you a fixed set of actions: resize this, suggest a color, generate a layout. Figlink doesn't have a menu of presets. The assistant can use the Figma operations exposed by the bridge, subject to the file, plugin APIs and chosen permissions. Inspect its proposals and check the resulting design.
+Most Figma AI tools offer fixed actions such as resizing, color suggestions or layout generation. Figlink has no preset menu: assistants use bridge-exposed Figma operations, subject to the file, plugin APIs and chosen permissions. Review proposals and resulting designs.
 
-If the AI needs a capability that doesn't exist yet, it can extend itself by modifying the underlying code. This is expected behavior, not a workaround.
+The AI can add missing capabilities by modifying the underlying code; this is expected behavior, not a workaround.

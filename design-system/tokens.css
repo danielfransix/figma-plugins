@@ -43,23 +43,25 @@
   --ds-on-accent: #fff;
   /* Controls are defined by surfaces, not perimeter strokes. Borders are for
      subtle section dividers; focus/selection use a paired surface and text. */
-  --ds-bg-selected: color-mix(in srgb, var(--ds-accent) 14%, var(--ds-bg));
+  --ds-bg-selected: color-mix(in srgb, var(--ds-text) 14%, var(--ds-bg));
   --ds-text-selected: var(--ds-text);
   --ds-control-bg: var(--ds-bg-secondary);
-  --ds-control-hover: color-mix(in srgb, var(--ds-accent) 8%, var(--ds-control-bg));
+  --ds-control-hover: color-mix(in srgb, var(--ds-text) 8%, var(--ds-control-bg));
   --ds-choice-bg: color-mix(in srgb, var(--ds-text) 10%, var(--ds-control-bg));
-  --ds-choice-hover: color-mix(in srgb, var(--ds-accent) 10%, var(--ds-choice-bg));
+  --ds-choice-hover: color-mix(in srgb, var(--ds-text) 10%, var(--ds-choice-bg));
   --ds-switch-thumb: var(--ds-text);
   --ds-control-selected: var(--ds-bg-selected);
   --ds-control-danger: var(--figma-color-bg-danger-tertiary, color-mix(in srgb, var(--ds-danger) 12%, var(--ds-bg-secondary)));
   --ds-control-danger-hover: color-mix(in srgb, var(--ds-danger) 8%, var(--ds-control-danger));
-  --ds-selected-hover: color-mix(in srgb, var(--ds-accent) 8%, var(--ds-bg-selected));
+  --ds-selected-hover: color-mix(in srgb, var(--ds-text) 8%, var(--ds-bg-selected));
   --ds-container-bg: var(--ds-bg-secondary);
   --ds-overlay-bg: var(--ds-bg);
   --ds-overlay-border: color-mix(in srgb, var(--ds-text) 8%, var(--ds-overlay-bg));
   --ds-overlay-text: var(--ds-text);
-  --ds-overlay-hover: color-mix(in srgb, var(--ds-accent) 8%, var(--ds-overlay-bg));
-  --ds-overlay-selected: var(--ds-bg-selected);
+  /* Dropdown and list options are the one place a hover field is wanted. Neutral, never blue. */
+  --ds-overlay-hover: color-mix(in srgb, var(--ds-text) 14%, var(--ds-overlay-bg));
+  --ds-overlay-selected: color-mix(in srgb, var(--ds-text) 22%, var(--ds-overlay-bg));
+  --ds-overlay-selected-hover: color-mix(in srgb, var(--ds-text) 26%, var(--ds-overlay-bg));
   --ds-overlay-selected-text: var(--ds-text-selected);
   --ds-scroll-fade-size: 24px;
   --ds-font: 'Plus Jakarta Sans', ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;

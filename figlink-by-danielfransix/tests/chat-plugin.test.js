@@ -16,10 +16,10 @@ function setup(storedSize) {
   return { p, resizes, store };
 }
 
-test('the Status tab still fits its own height until the user resizes the chat window', async () => {
+test('legacy Status auto-fit does not override the default window size', async () => {
   const { p, resizes } = setup();
   await p.figma.ui.onmessage({ type: 'resize', height: 640 });
-  assert.deepEqual(resizes, [[500, 640]]);
+  assert.deepEqual(resizes, []);
 });
 
 test('chat/resize clamps the size, and later automatic fitting is ignored', async () => {

@@ -1,8 +1,7 @@
-/** Capture the complete shipped plugin UI with safe illustrative data.
- * Install Playwright separately and its Chromium browser, then run:
- *   node docs/scripts/capture-guide.cjs   (from figlink-codebase)
- * Optional: PLAYWRIGHT_MODULE=/path/to/playwright, PLAYWRIGHT_CHANNEL=msedge.
- * No real Figma bridge, AI service, personal files or credentials are accessed.
+/** Historical capture harness retained to explain the existing guide images.
+ * New Figlink browser tasks must use OpenCode Browse; see ../opencode-browse.md.
+ * This harness is not the supported workflow for regenerating those images.
+ * Its illustrative fixtures access no real Figma bridge or AI service.
  */
 const fs = require('node:fs/promises');
 const path = require('node:path');

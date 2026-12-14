@@ -29,7 +29,18 @@ const WIN_SCRIPT = [
   "$owner.Close()",
 ].join("; ");
 
+// Escape separators before returning paths: POSIX filenames may contain newlines
+// or trailing spaces, so plain trimmed lines do not preserve a Mac selection.
 const MAC_SCRIPT = [
+  "on replaceText(findText, replacement, sourceText)",
+  "set previousDelimiters to AppleScript's text item delimiters",
+  "set AppleScript's text item delimiters to findText",
+  "set textParts to text items of sourceText",
+  "set AppleScript's text item delimiters to replacement",
+  "set resultText to textParts as text",
+  "set AppleScript's text item delimiters to previousDelimiters",
+  "return resultText",
+  "end replaceText",
   "on run argv",
   "set startDir to item 1 of argv",
   "if startDir is not \"\" then",
@@ -39,7 +50,11 @@ const MAC_SCRIPT = [
   "end if",
   "set out to \"\"",
   "repeat with f in fs",
-  "set out to out & POSIX path of f & linefeed",
+  "set filePath to POSIX path of f",
+  'set filePath to my replaceText("%", "%25", filePath)',
+  'set filePath to my replaceText(return, "%0D", filePath)',
+  'set filePath to my replaceText(linefeed, "%0A", filePath)',
+  "set out to out & filePath & linefeed",
   "end repeat",
   "return out",
   "end run",
@@ -109,8 +124,9 @@ function createFiles(options = {}) {
         return finish({ paths: [], error: platform !== "win32" && platform !== "darwin" ? "No file dialog available" : "Could not open file dialog: " + e.message });
       }
       timer = setTimeout(() => {
-        try { child.kill(); } catch { /* already gone */ }
+        // Settle before kill: some children emit close immediately on termination.
         finish({ paths: [], error: "File dialog timed out" });
+        try { child.kill(); } catch { /* already gone */ }
       }, timeoutMs);
       if (child.stdout) { child.stdout.setEncoding && child.stdout.setEncoding("utf8"); child.stdout.on("data", (d) => { stdout += d; }); }
       if (child.stderr) { child.stderr.setEncoding && child.stderr.setEncoding("utf8"); child.stderr.on("data", (d) => { stderr += d; }); }
@@ -119,9 +135,12 @@ function createFiles(options = {}) {
         finish({ paths: [], error: missing && platform !== "win32" && platform !== "darwin" ? "No file dialog available" : "Could not open file dialog: " + (e && e.message) });
       });
       child.on("close", (code) => {
-        const paths = stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-        if (paths.length) return finish({ paths });
-        if (code === 0 || /user canceled|-128/i.test(stderr) || (code === 1 && !stderr.trim())) return finish({ paths: [], cancelled: true });
+        const lines = stdout.split(/\r?\n/).filter((s) => s.length > 0);
+        const paths = platform === "darwin"
+          ? lines.map((s) => s.replace(/%25|%0D|%0A/g, (escape) => ({ "%25": "%", "%0D": "\r", "%0A": "\n" })[escape]))
+          : lines.map((s) => s.trim()).filter(Boolean);
+        if (code === 0 && paths.length) return finish({ paths });
+        if (code === 0 || /user canceled|-128/i.test(stderr) || (platform !== "win32" && platform !== "darwin" && code === 1 && !stderr.trim())) return finish({ paths: [], cancelled: true });
         finish({ paths: [], error: "File dialog failed: " + (stderr.trim().split(/\r?\n/)[0] || "exit " + code) });
       });
     });

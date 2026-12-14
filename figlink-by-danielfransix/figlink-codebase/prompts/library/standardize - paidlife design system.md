@@ -1,15 +1,15 @@
 # Figma Design System Processor — ExampleApp Design System
 
 > **Sample prompt — not a generic template.**
-> This file contains standardization rules written specifically for the **ExampleApp design system** (e.g. naming conventions, token structures, title-text logic). If you are using FigLink with a different design system, treat this as a reference example and write your own version tailored to your system's tokens, style names, and conventions. Only the workflow structure (the commands and step order) is reusable as-is; the rules themselves are opinionated to ExampleApp.
+> These rules target the **ExampleApp design system** (e.g. naming, token structures and title-text logic). For another system, use this reference to write rules for its tokens, style names and conventions. Only the commands and step order are reusable as-is; the rules are opinionated to ExampleApp.
 
-> **Workflow note:** This is an optional follow-on workflow. Before following any of the instructions in this document, explicitly ask the user whether they want to run the design system standardization process. Confirm with them first — this guide describes a specific opinionated process that may not match what they want.
+> **Workflow note:** This optional follow-on process is opinionated and may not fit the user’s intent. Before following any instructions here, explicitly ask whether they want design system standardization and receive confirmation.
 
 ---
 
 ## Core Objective
 
-Standardize the layers, text styles, colors, spacing, border radii etc against an established design system — with the eye of an expert designer, not a mechanical find-and-replace. Every decision should ask: *does this look and feel intentional?*
+Standardize layers, text styles, colors, spacing, border radii, etc. against an established design system with expert design judgment, not mechanical find-and-replace. Ask of every decision: *does this look and feel intentional?*
 
 ---
 
@@ -49,7 +49,7 @@ If only one file is connected, `--file` can be omitted.
 
 ### Design Sensibilities
 
-Approach every standardization pass as an expert designer reviewing a handoff. Beyond mechanical binding, ask:
+Review each standardization pass as an expert designer assessing a handoff. Beyond binding, ask:
 
 - **Visual hierarchy** — Does the type scale read clearly from heading → body → caption? If not, flag it.
 - **Intentionality** — Would a skilled designer have made this choice? If a binding would produce a visually wrong result (e.g., applying a caption style to a large headline), skip it and note why.
@@ -71,9 +71,9 @@ Approach every standardization pass as an expert designer reviewing a handoff. B
 1. `fontWeight` is `Medium`, `SemiBold`, `Bold`, `ExtraBold`, or `Black`
 2. `fontSize` ≥ 18px (large enough to read as a heading regardless of weight)
 
-Title text must **always** be resolved to a `text-title` style matched by closest `fontSize` — even if the node is already bound to another style, and even if the original font family differs. This enforces the design system's heading convention unconditionally. Only fall back to general matching if no `text-title` styles exist in the file.
+Title text must **always** use the closest `fontSize`-matched `text-title` style, even when already bound elsewhere or using a different font family. Enforce this heading convention unconditionally; use general matching only if the file has no `text-title` styles.
 
-**Intelligent title recognition:** Beyond font weight and size, use design judgment to identify implicit titles — the primary label in a card, the screen heading, a section name. If a Regular-weight text node is clearly functioning as a title in its context, treat it as title text and apply the closest `text-title` style.
+**Intelligent title recognition:** Use judgment beyond weight and size to identify implicit titles: a card’s primary label, screen heading or section name. Treat a Regular-weight node clearly serving as a title as title text, applying the closest `text-title` style.
 
 ### Color Variable Binding
 - Find fills not bound to a variable (`colorVariableId` is null)
@@ -85,7 +85,7 @@ Title text must **always** be resolved to a `text-title` style matched by closes
 - Match numeric values against `spacing/*` or `radius/*` `FLOAT` variables — values within 4px of a token snap to it
 - **Exception**: skip binding on nodes named with "illustration" or "vector" — leave them free-form
 
-**Spacing cadence:** After binding, step back and review the spacing rhythm like a designer. Spacing values should follow a coherent scale (e.g. 4 → 8 → 12 → 16 → 24 → 32). If you see erratic values like 7, 13, 19 px that didn't snap, flag them — they are almost always design mistakes, not intentional choices. Prefer snapping to the nearest step rather than leaving values unbound, and note any that needed judgment calls.
+**Spacing cadence:** Review the spacing rhythm after binding. Values should follow a coherent scale (e.g. 4 → 8 → 12 → 16 → 24 → 32). Flag unsnapped values like 7, 13, 19 px: they are almost always mistakes, not intentional. Prefer the nearest step over unbound values; note judgment calls.
 
 ### Clip Content
 - **Rule:** For every FRAME and COMPONENT node on the page, set `clipsContent` based on width:
@@ -103,14 +103,14 @@ Title text must **always** be resolved to a `text-title` style matched by closes
   - **Bold** → `border-width/1-8` (1.8px)
   - **Duotone** → `border-width/1-4` (1.4px, same as Regular)
   - **Fill** → skip (no stroke)
-- This resets any manual strokeWeight overrides so instances inherit the correct variable from the master component.
+- This clears manual strokeWeight overrides so instances inherit the master’s correct variable.
 
 ### Nesting Optimization
-- Standardize layouts to avoid unnecessary nesting. Use the `flatten` command (`node tools/process.js flatten <nodeId>`) to automatically remove wrapper frames/groups that only contain one child and have no visual properties of their own (no fills, strokes, padding, corner radius, effects, or opacity).
+- Avoid unnecessary nesting. The `flatten` command (`node tools/process.js flatten <nodeId>`) removes single-child wrapper frames/groups without visual properties (fills, strokes, padding, corner radius, effects or opacity).
 
 ### Component Instances
 - **Never** modify component instances during standardization — except for the icon stroke weight reset above, which specifically targets instance overrides.
-- Only modify a component's structure if it is the master component you are dealing with directly.
+- Modify component structure only when working directly on its master.
 
 ---
 

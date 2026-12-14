@@ -28,6 +28,13 @@ export function ButtonExample() {
         <Button loading>loading</Button>
         <Button disabled>disabled</Button>
       </div>
+      <div className="flex flex-col items-start gap-2 text-left">
+        <Button className="w-full">Start chat</Button>
+        <Button size="sm"><PlusIcon />Create chat</Button>
+        <Button size="xs">Save</Button>
+        <Button size="xs" disabled>Save</Button>
+        <Button className="w-full" loading>Continuing…</Button>
+      </div>
     </div>
   );
 }

@@ -10,6 +10,7 @@ const { createRouter } = require("./lib/router");
 const { createStore } = require("./lib/conversation-store");
 const { createConversationService } = require("./lib/conversation-service");
 const adapters = require("./adapters");
+const { installDevReload } = require("./lib/dev-reload");
 
 // opts: { port, dataDir, stateDir (legacy alias), enableFake, quiet }
 function createServer(opts = {}) {
@@ -32,6 +33,8 @@ function createServer(opts = {}) {
   // Conversation artifacts have references and export lifetime. Age alone is
   // not evidence that an upload is disposable; explicit retention is separate.
   ctx.conversations = createConversationService(ctx);
+  let activeRequests = 0;
+  let reloading = false;
 
   const httpServer = http.createServer((req, res) => {
     res.writeHead(404);
@@ -76,11 +79,13 @@ function createServer(opts = {}) {
         return;
       }
       log.in(m);
+      if (reloading) return router.send({ type: "error", reqId: m.reqId, code: "HOST_CLOSING", message: "The host is applying an update. Reconnect and try again." });
       if (m.type === "hello") return router.helloOk();
+      activeRequests++;
       void router.handle(m).catch((error) => {
         log.error("request failed: " + error.message);
         router.send({ type: "error", reqId: m.reqId, message: error.message });
-      });
+      }).finally(() => { activeRequests--; });
     });
     ws.on("close", () => {
       log.info("client disconnected");
@@ -98,6 +103,11 @@ function createServer(opts = {}) {
         token: cfg.token,
         config: cfg,
         dataDir: cfg.dataDir,
+        prepareReload() {
+          if (reloading || activeRequests || !ctx.conversations.prepareReload()) return false;
+          reloading = true;
+          return true;
+        },
         close() {
           ctx.conversations.close();
           for (const c of wss.clients) c.terminate();
@@ -121,14 +131,21 @@ function banner(h) {
   console.log("  In Figma: open Figlink, go to the Chat tab, paste the token");
   console.log("  into the pairing field and press Connect.");
   console.log("  Token file: " + h.config.file);
-  console.log("  Every message and agent log line appears below. Ctrl+C to stop.");
+  console.log('  Copy the existing token from another terminal (no restart):');
+  console.log('  node "' + path.join(__dirname, 'pairing.js') + '" --copy');
+  console.log("  One host token pairs both Figma Desktop and Figma Beta.");
+  console.log("  Connection notices and errors appear below. Ctrl+C to stop.");
+  console.log("  For detailed protocol logs, launch with FIGLINK_DEBUG_LOGS=1.");
   console.log(line + "\n");
 }
 
 module.exports = { createServer };
 
 if (require.main === module) {
-  createServer().then(banner).catch((e) => {
+  createServer().then(host => {
+    banner(host);
+    if (process.send) installDevReload({ prepareReload: () => host.prepareReload(), close: () => host.close() });
+  }).catch((e) => {
     console.error(e.code === "EADDRINUSE" ? "Port already in use. Set FIGLINK_AGENT_PORT to another port." : e.message);
     process.exit(1);
   });

@@ -6,6 +6,8 @@ import { cva, type VariantProps } from "class-variance-authority";
 import type React from "react";
 import { cn } from "@ds/lib/utils";
 
+export const outlinedChipClassName = "border border-[var(--ds-border)] bg-transparent";
+
 export const badgeVariants = cva(
   "relative inline-flex shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-sm font-medium outline-none focus-visible:outline-2 focus-visible:outline-[var(--ds-focus)] focus-visible:outline-offset-2 disabled:pointer-events-none disabled:text-muted-foreground data-disabled:pointer-events-none data-disabled:text-muted-foreground [&_svg:not([class*='opacity-'])]:opacity-80 [&_svg:not([class*='size-'])]:size-3.5 sm:[&_svg:not([class*='size-'])]:size-3 [&_svg]:pointer-events-none [&_svg]:shrink-0 [button&,a&]:cursor-pointer [button&,a&]:pointer-coarse:after:absolute [button&,a&]:pointer-coarse:after:size-full [button&,a&]:pointer-coarse:after:min-h-11 [button&,a&]:pointer-coarse:after:min-w-11",
   {
@@ -29,7 +31,7 @@ export const badgeVariants = cva(
           "bg-destructive/8 text-destructive-foreground dark:bg-destructive/16",
         info: "bg-info/8 text-info-foreground dark:bg-info/16",
         outline:
-          "bg-[var(--ds-control-bg)] text-secondary-foreground [button&,a&]:not-disabled:not-data-disabled:hover:bg-[var(--ds-control-hover)]",
+          `${outlinedChipClassName} text-secondary-foreground [button&,a&]:not-disabled:not-data-disabled:hover:bg-[var(--ds-control-hover)]`,
         secondary:
           "bg-[var(--ds-control-bg)] text-secondary-foreground [button&,a&]:not-disabled:not-data-disabled:hover:bg-[var(--ds-control-hover)]",
         success: "bg-success/8 text-success-foreground dark:bg-success/16",

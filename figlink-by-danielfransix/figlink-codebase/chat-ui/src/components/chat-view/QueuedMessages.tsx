@@ -35,6 +35,15 @@ function QueueRow({ item, disabled, editing, canEdit, onBeginEdit, onSteer, onCa
   const [error, setError] = useState<string | null>(null);
   const locked = disabled || pending !== null || editing;
   const attachments = item.attachments ?? 0;
+  const additions = (item.attachmentDetails || []).map(attachment => {
+    if (attachment.kind === "node") return "Layer: " + attachment.name;
+    if (attachment.kind === "file") return "File: " + attachment.name;
+    if (attachment.kind === "image") return "Saved image";
+    if (attachment.kind === "quote") return "Quote: " + attachment.text.slice(0, 240);
+    return "Comment by " + attachment.author + ": " + attachment.message.slice(0, 240);
+  });
+  if (item.context?.fileName) additions.push("Figma file: " + item.context.fileName);
+  const additionLabel = additions.join("\n") || attachments + (attachments === 1 ? " attachment" : " attachments");
   const body = item.text.trim().replace(/\s+/g, " ");
   const preview = body || (attachments ? attachments + (attachments === 1 ? " attachment" : " attachments") : "Empty message");
 
@@ -58,16 +67,19 @@ function QueueRow({ item, disabled, editing, canEdit, onBeginEdit, onSteer, onCa
     <li className="group/queued min-w-0 rounded-md px-1 py-[var(--ds-vspace-1,5px)]" aria-busy={pending !== null}>
       <div className="flex min-w-0 items-center gap-x-2">
         <QueueIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground group-hover/queued:text-foreground group-focus-within/queued:text-foreground" />
-        <span className="min-w-0 flex-1 truncate text-xs" title={item.text || preview}>{preview}</span>
+        <span className="min-w-0 flex-1 truncate text-xs" title={[item.text || preview, ...additions].join("\n")}>{preview}</span>
         {attachments > 0 && body && (
-          <span className="flex shrink-0 items-center gap-x-1 text-muted-foreground text-xs" aria-label={attachments + (attachments === 1 ? " attachment" : " attachments")}>
-            <PaperclipIcon className="size-3" aria-hidden="true" /><span aria-hidden="true">{attachments}</span>
-          </span>
+          <Tooltip>
+            <TooltipTrigger render={<span tabIndex={0} className="flex shrink-0 items-center gap-x-1 text-muted-foreground text-xs" />} aria-label={additionLabel}>
+              <PaperclipIcon className="size-3" aria-hidden="true" /><span aria-hidden="true">{attachments}</span>
+            </TooltipTrigger>
+            <TooltipPopup className="max-w-72 whitespace-pre-wrap">{additionLabel}</TooltipPopup>
+          </Tooltip>
         )}
         <div className="flex shrink-0 items-center gap-x-1">
           <Tooltip>
             <TooltipTrigger render={<span className="inline-flex" />}>
-              <Button size="xs" variant="ghost" disabled={locked} onClick={() => void act("steer")} aria-label="Steer queued message">
+              <Button size="xs" variant="ghost" disabled={locked} onClick={() => void act("steer")} aria-label="Steer queued message" title="Block further FigLink calls and send next after active calls finish">
                 <ArrowUpIcon className="size-3.5" />Steer
               </Button>
             </TooltipTrigger>
@@ -167,7 +179,7 @@ export function QueuedMessages({ items, notice, disabled = false, onSteer, onCan
       <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-[var(--ds-vspace-1,5px)]">
         {(orphan || stale) && <Button size="xs" variant="ghost" onClick={() => void copyEdit()}><CopyIcon />{copied ? "Copied" : "Copy draft"}</Button>}
         <Button size="xs" variant="ghost" disabled={saving} onClick={closeEdit}>{orphan ? "Close" : "Cancel"}</Button>
-        {!orphan && !stale && <Button size="xs" disabled={disabled || saving || editor.text === editor.original || (!editor.text.trim() && editor.attachments === 0)} onClick={() => void saveEdit()}><span className="-translate-y-px leading-none">{saving ? "Saving…" : "Save"}</span></Button>}
+        {!orphan && !stale && <Button size="xs" disabled={disabled || saving || editor.text === editor.original || (!editor.text.trim() && editor.attachments === 0)} onClick={() => void saveEdit()}>{saving ? "Saving…" : "Save"}</Button>}
       </div>
     </div>
   ) : undefined;

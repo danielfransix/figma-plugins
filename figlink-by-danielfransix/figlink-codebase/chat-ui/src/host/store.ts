@@ -1,8 +1,9 @@
 import { HostClient } from "./client.ts";
 import type { ConnectionStatus, HelloInfo, WebSocketCtor } from "./client.ts";
-import { DEFAULT_ATTACH_SHORTCUT } from "./shortcut.ts";
 import { parseFileKey, threadToAttachment } from "./comments.ts";
 import { normalizeQuote, quoteLabel } from "./quote.ts";
+import { resolveNodeNavigation } from "./node-navigation.ts";
+import type { NodeTarget } from "./node-navigation.ts";
 import type {
   AgentId,
   AgentsInfo,
@@ -65,8 +66,6 @@ export type Settings = {
   permissionMode: PermissionMode;
   folder: string;
   token: string;
-  /** stored shortcut string, see shortcut.ts */
-  attachShortcut: string;
   /** Legacy single global key; only read as a one-time fallback, see effectiveFileKey. */
   fileKey: string;
   /** Pasted Figma file keys per Figlink file id, for when the plugin cannot report the real key */
@@ -92,6 +91,7 @@ export function effectiveFileKey(s: Pick<ChatState, "pluginFileKey" | "fileInfo"
 export const MIN_WINDOW = { width: 320, height: 400 };
 export const MAX_WINDOW = { width: 1200, height: 1400 };
 export const MAX_SELECTION_CHIPS = 20;
+export const MAX_MESSAGE_ATTACHMENTS = 30;
 
 export function clampWindowSize(width: number, height: number): { width: number; height: number } {
   const c = (v: number, min: number, max: number) => Math.round(Math.min(max, Math.max(min, Number.isFinite(v) ? v : min)));
@@ -122,6 +122,7 @@ export type DraftAttachment =
       nodeIds?: string[];
       /** true for the screenshot added by attachSelection */
       fromSelection?: boolean;
+      sourceNodeAttachmentId?: string;
     }
   | { id: string; kind: "file"; name: string; path?: string; size?: number; status: "uploading" | "ready" }
   /** one selected layer added by attachSelection */
@@ -131,6 +132,12 @@ export type DraftAttachment =
       name: string;
       nodeId: string;
       nodeType: string;
+      capturing?: boolean;
+      captureError?: string;
+      fileKey?: string;
+      figlinkFileId?: string;
+      pageId?: string;
+      editorType?: "figma" | "figjam";
       width?: number;
       height?: number;
       parent?: string;
@@ -146,17 +153,20 @@ export type DraftAttachment =
 export type CommentsState = { status: "idle" | "loading" | "ready" | "error"; threads: CommentThread[]; error: string | null; needsToken: boolean };
 
 /** What the sent user message shows for pasted or picked attachments. */
-export type SentAttachment =
-  | { kind: "image"; name: string; mime: string; data: string }
+export type SentAttachment = (
+  | { kind: "image"; name: string; mime: string; data?: string; artifactId?: string }
+  | { kind: "node"; name: string; nodeId: string; nodeType: string; fileKey?: string; figlinkFileId?: string; pageId?: string; editorType?: "figma" | "figjam" }
   | { kind: "file"; name: string; path: string }
-  | { kind: "quote"; name: string; text: string };
+  | { kind: "quote"; name: string; text: string }
+  | { kind: "comment"; name: string; text: string }
+) & { inlineOffset?: number };
 
 export const MAX_INLINE_IMAGE_BYTES = 5 * 1024 * 1024;
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 
-export type ChatMessage =
+export type ChatMessage = (
   | { id: string; kind: "user"; text: string; attachments: AttachmentSummary; extras?: SentAttachment[] }
-  | { id: string; kind: "assistant"; text: string }
+  | ({ id: string; kind: "assistant"; text: string } & import("./protocol.ts").AssistantMessageMetadata)
   | { id: string; kind: "thinking"; text: string }
   | {
       id: string;
@@ -168,9 +178,13 @@ export type ChatMessage =
       result?: string;
     }
   | { id: string; kind: "notice"; text: string }
-  | { id: string; kind: "error"; text: string };
+  | { id: string; kind: "error"; text: string }
+  | ({ id: string; kind: "subagent" } & import("./protocol.ts").SubagentInfo)
+) & import("./protocol.ts").AgentScope;
 
 export type ActiveChat = {
+  forkingMessageId?: string;
+  forkError?: string;
   draftScope?: string;
   carryDraftFrom?: string;
   recovering?: boolean;
@@ -225,6 +239,8 @@ export type ChatState = {
   folderCheck: FolderCheck | null;
   models: Record<AgentId, Model[]>;
   conversations: ConversationSummary[];
+  /** Per conversation: a turn is running, or the chat is waiting for a permission or answer. Kept for chats in the background too. */
+  chatActivity: Record<string, { running: boolean; waiting: boolean }>;
   activeChat: ActiveChat | null;
   selection: SelectionState;
   selectionImage: SelectionImage | null;
@@ -252,7 +268,6 @@ export function defaultSettings(): Settings {
     permissionMode: "manual",
     folder: "",
     token: "",
-    attachShortcut: DEFAULT_ATTACH_SHORTCUT,
     fileKey: "",
     fileKeys: {},
   };
@@ -272,6 +287,7 @@ function initialState(): ChatState {
     folderCheck: null,
     models: { claude: [], codex: [] },
     conversations: [],
+    chatActivity: {},
     activeChat: null,
     selection: { nodes: [] },
     selectionImage: null,
@@ -318,6 +334,8 @@ export function createChatStore(options?: StoreOptions) {
   const draftsByScope = new Map<string, DraftAttachment[]>();
   const pendingSends = new Map<string, { chatId: string; row: Extract<ChatMessage, { kind: "user" }> }>();
   const uncertainSends = new Map<string, Map<string, Extract<ClientMessage, { type: "chat.send" }>>>();
+  const attachmentPreviews = new Map<string, { mime: string; data: string }>();
+  const pendingAttachmentPreviews = new Map<string, Promise<{ mime: string; data: string }>>();
   /** At most one queue mutation per message until its host acknowledgment. */
   const queueControls = new Map<string, object>();
   function dropPending(keep?: (chatId: string) => boolean) {
@@ -399,21 +417,39 @@ export function createChatStore(options?: StoreOptions) {
   function applyEvent(chatId: string, ev: ChatEvent) {
     updateChat(chatId, (c) => {
       const msgs = c.messages;
+      const scope = ev.agentId ? { agentId: ev.agentId, ...(ev.parentAgentId ? { parentAgentId: ev.parentAgentId } : {}) } : {};
+      if (ev.agentId && ["init", "done", "usage"].includes(ev.type)) return c;
+      const apply = (): ActiveChat => {
       switch (ev.type) {
+        case "subagent": {
+          const id = "agent:" + ev.agentId;
+          const previous = msgs.find(message => message.id === id);
+          const row: ChatMessage = { ...previous, ...ev, id, kind: "subagent",
+            name: ev.name ?? (previous?.kind === "subagent" ? previous.name : undefined),
+            task: ev.task ?? (previous?.kind === "subagent" ? previous.task : undefined),
+            report: ev.report ?? (previous?.kind === "subagent" ? previous.report : undefined),
+            parentAgentId: ev.parentAgentId ?? previous?.parentAgentId,
+          };
+          return { ...c, messages: previous ? msgs.map(message => message.id === id ? row : message) : [...msgs, row] };
+        }
         case "init":
           return { ...c, sessionId: c.sessionId ?? ev.sessionId };
         case "text": {
           const id = "a:" + ev.id;
           const i = msgs.findIndex((m) => m.id === id);
-          const row: ChatMessage = { id, kind: "assistant", text: ev.text };
+          const previous = i >= 0 && msgs[i].kind === "assistant" ? msgs[i] as Extract<ChatMessage, { kind: "assistant" }> : undefined;
+          const row: ChatMessage = { ...previous, id, kind: "assistant", text: ev.text, ...scope,
+            timestamp: previous?.timestamp ?? ev.timestamp, anchorId: ev.anchorId ?? previous?.anchorId,
+            completed: ev.completed ?? previous?.completed,
+          };
           return { ...c, messages: i >= 0 ? msgs.map((m, k) => (k === i ? row : m)) : [...msgs, row] };
         }
         case "thinking": {
           const last = msgs[msgs.length - 1];
-          if (last && last.kind === "thinking") {
+          if (last && last.kind === "thinking" && last.agentId === ev.agentId) {
             return { ...c, messages: [...msgs.slice(0, -1), { ...last, text: last.text + ev.text }] };
           }
-          return { ...c, messages: [...msgs, { id: nextId("th"), kind: "thinking", text: ev.text }] };
+          return { ...c, messages: [...msgs, { id: nextId("th"), kind: "thinking", text: ev.text, ...scope }] };
         }
         case "tool_use": {
           const id = "t:" + ev.toolUseId;
@@ -424,6 +460,7 @@ export function createChatStore(options?: StoreOptions) {
             name: ev.name,
             input: ev.input,
             status: "running",
+            ...scope,
           };
           const i = msgs.findIndex((m) => m.id === id);
           return { ...c, messages: i >= 0 ? msgs.map((m, k) => (k === i ? row : m)) : [...msgs, row] };
@@ -441,6 +478,7 @@ export function createChatStore(options?: StoreOptions) {
               input: undefined,
               status,
               result: ev.content,
+              ...scope,
             };
             return { ...c, messages: [...msgs, row] };
           }
@@ -469,44 +507,111 @@ export function createChatStore(options?: StoreOptions) {
           return next;
         }
         case "error":
-          return { ...c, messages: [...msgs, { id: nextId("er"), kind: "error", text: ev.message }] };
+          return { ...c, messages: [...msgs, { id: nextId("er"), kind: "error", text: ev.message, ...scope }] };
         default:
           return c;
       }
+      };
+      return apply();
     });
   }
 
-  function durableUserRow(id: string, text: string, attachments: RestoredAttachment[] = []): Extract<ChatMessage, { kind: "user" }> {
+  function durableUserRow(id: string, text: string, attachments: RestoredAttachment[] = [], displayText?: string, context?: FileContext): Extract<ChatMessage, { kind: "user" }> {
+    text = displayText ?? text;
     const extras: SentAttachment[] = [];
     for (const attachment of attachments) {
+      const placement = typeof attachment.inlineOffset === "number" && Number.isFinite(attachment.inlineOffset)
+        ? { inlineOffset: Math.min(text.length, Math.max(0, Math.floor(attachment.inlineOffset))) }
+        : {};
       if (attachment.kind === "image") {
-        if (attachment.data) extras.push({ kind: "image", name: "Image", mime: attachment.mime, data: attachment.data });
+        const reference = attachment as { path?: string; artifactId?: string };
+        if (attachment.data || reference.artifactId) extras.push({ kind: "image", name: attachment.name || "Image", mime: attachment.mime, data: attachment.data, artifactId: reference.artifactId, ...placement });
         else {
-          const reference = attachment as { path?: string; artifactId?: string };
-          extras.push({ kind: "file", name: "Saved image", path: reference.path || reference.artifactId || "Image stored with this conversation" });
+          extras.push({ kind: "file", name: attachment.name || "Saved image", path: reference.path || reference.artifactId || "Image stored with this conversation", ...placement });
         }
       }
-      else if (attachment.kind === "file") extras.push({ kind: "file", name: attachment.name, path: attachment.path });
-      else if (attachment.kind === "quote") extras.push({ kind: "quote", name: quoteLabel(attachment.speaker, attachment.text), text: attachment.text });
+      else if (attachment.kind === "node") {
+        // Older records inherit only their own saved turn context. Never infer
+        // a historical attachment's file from the currently open Figma file.
+        const source = attachment.fileKey || attachment.figlinkFileId ? attachment : context;
+        extras.push({ kind: "node", name: attachment.name, nodeId: attachment.id, nodeType: attachment.type,
+          ...(source?.fileKey ? { fileKey: source.fileKey } : {}), ...(source?.figlinkFileId ? { figlinkFileId: source.figlinkFileId } : {}),
+          ...(attachment.pageId || source?.pageId ? { pageId: attachment.pageId || source?.pageId } : {}),
+          ...(source?.editorType ? { editorType: source.editorType } : {}), ...placement });
+      }
+      else if (attachment.kind === "file") extras.push({ kind: "file", name: attachment.name, path: attachment.path, ...placement });
+      else if (attachment.kind === "quote") extras.push({ kind: "quote", name: quoteLabel(attachment.speaker, attachment.text), text: attachment.text, ...placement });
+      else if (attachment.kind === "comment") extras.push({ kind: "comment", name: "Comment by " + attachment.author, text: [attachment.message, ...attachment.replies.map(reply => reply.author + ": " + reply.message)].join("\n"), ...placement });
     }
     return { id: id.startsWith("u:") ? id : "u:" + id, kind: "user", text, attachments: summarize(attachments), ...(extras.length ? { extras } : {}) };
+  }
+
+  function cacheAttachmentPreview(key: string, preview: { mime: string; data: string }) {
+    attachmentPreviews.delete(key);
+    attachmentPreviews.set(key, preview);
+    let size = [...attachmentPreviews.values()].reduce((total, entry) => total + entry.data.length, 0);
+    while (attachmentPreviews.size > 12 || size > 32 * 1024 * 1024) {
+      const oldest = attachmentPreviews.entries().next().value;
+      if (!oldest) break;
+      size -= oldest[1].data.length;
+      attachmentPreviews.delete(oldest[0]);
+    }
+  }
+
+  /** Canonical queue/dispatch records replace inline bytes with saved references.
+   * Keep bytes we already have so a just-sent image needs no second host request. */
+  function retainSentImagePreviews(scope: string, previous: Extract<ChatMessage, { kind: "user" }> | undefined, attachments: RestoredAttachment[]) {
+    const originals = previous?.extras?.filter((item): item is Extract<SentAttachment, { kind: "image" }> => item.kind === "image") || [];
+    const saved = attachments.filter((item): item is Extract<RestoredAttachment, { kind: "image" }> => item.kind === "image");
+    if (originals.length !== saved.length) return;
+    saved.forEach((attachment, index) => {
+      const original = originals[index];
+      const artifactId = (attachment as { artifactId?: string }).artifactId;
+      if (artifactId && original.data && original.mime === attachment.mime) cacheAttachmentPreview(scope + ":" + artifactId, { mime: original.mime, data: original.data });
+    });
   }
 
   function historyRows(items: import("./protocol.ts").HistoryItem[]): ChatMessage[] {
     return items.map((item, index): ChatMessage => {
       const id = item.id || "history-" + index;
-      if (item.kind === "user") return durableUserRow(item.messageId || id, item.text, item.attachments);
-      if (item.kind === "assistant") return { id, kind: "assistant", text: item.text };
-      if (item.status === "unknown") return { id, kind: "notice", text: item.name + ": the host could not confirm the outcome. Review the result before repeating this action." };
-      return { id, kind: "tool", toolUseId: item.toolUseId || (id.startsWith("t:") ? id.slice(2) : id), name: item.name, input: item.input, result: item.result, status: item.status || (item.isError ? "error" : "ok") };
+      const scope = { agentId: item.agentId, parentAgentId: item.parentAgentId };
+      if (item.kind === "subagent") return { ...item, id: "agent:" + item.agentId };
+      if (item.kind === "user") return { ...durableUserRow(item.messageId || id, item.text, item.attachments, item.displayText, item.context), ...scope };
+      if (item.kind === "assistant") return { id, kind: "assistant", text: item.text, timestamp: item.timestamp, anchorId: item.anchorId, completed: item.completed, ...scope };
+      if (item.status === "unknown") return { ...scope, id, kind: "notice", text: item.name + ": the host could not confirm the outcome. Review the result before repeating this action." };
+      return { ...scope, id, kind: "tool", toolUseId: item.toolUseId || (id.startsWith("t:") ? id.slice(2) : id), name: item.name, input: item.input, result: item.result, status: item.status || (item.isError ? "error" : "ok") };
+    });
+  }
+
+  const chatConv = new Map<string, string>();
+  const parentRunning = new Map<string, boolean>();
+  const runningChildren = new Map<string, Set<string>>();
+  function hasRunningChildren(conversationId: string | undefined) {
+    return !!conversationId && !!runningChildren.get(conversationId)?.size;
+  }
+  function setActivity(conversationId: string | undefined, patch: Partial<{ running: boolean; waiting: boolean }>) {
+    if (!conversationId) return;
+    setState((s) => {
+      const cur = s.chatActivity[conversationId] || { running: false, waiting: false };
+      const next = { ...cur, ...patch };
+      if (next.running === cur.running && next.waiting === cur.waiting && s.chatActivity[conversationId]) return {};
+      return { chatActivity: { ...s.chatActivity, [conversationId]: next } };
     });
   }
 
   function applySnapshot(snapshot: ConversationSnapshot) {
+    chatConv.set(snapshot.chatId, snapshot.conversationId);
     const visible = state.activeChat;
     if (!visible || visible.chatId !== snapshot.chatId || (visible.conversationId && visible.conversationId !== snapshot.conversationId) || (visible.revision ?? 0) > snapshot.revision) return;
+    parentRunning.set(snapshot.conversationId, snapshot.state === "busy");
+    runningChildren.set(snapshot.conversationId, new Set((snapshot.history || [])
+      .filter((item) => item.kind === "subagent" && item.status === "running")
+      .map((item) => item.agentId!)));
+    setActivity(snapshot.conversationId, { running: snapshot.state === "busy" || hasRunningChildren(snapshot.conversationId), waiting: false });
     for (const queued of snapshot.queue || []) {
-      if (!pendingSends.has(queued.messageId)) pendingSends.set(queued.messageId, { chatId: snapshot.chatId, row: { id: "u:" + queued.messageId, kind: "user", text: queued.text, attachments: { nodes: 0, names: [], image: false } } });
+      const existing = pendingSends.get(queued.messageId);
+      if (existing?.chatId === snapshot.chatId && queued.attachmentDetails) retainSentImagePreviews(snapshot.conversationId, existing.row, queued.attachmentDetails);
+      pendingSends.set(queued.messageId, { chatId: snapshot.chatId, row: queued.attachmentDetails ? durableUserRow(queued.messageId, queued.text, queued.attachmentDetails, queued.displayText, queued.context) : existing ? { ...existing.row, text: queued.displayText ?? queued.text } : durableUserRow(queued.messageId, queued.text, [], queued.displayText, queued.context) });
     }
     updateChat(snapshot.chatId, (chat) => {
       if (chat.conversationId && chat.conversationId !== snapshot.conversationId) return chat;
@@ -550,6 +655,9 @@ export function createChatStore(options?: StoreOptions) {
       ...current, revision: base.revision, conversationId: base.conversationId ?? current.conversationId,
       mode: base.mode ?? current.mode, agent: base.agent ?? current.agent, model: base.model ?? current.model,
     });
+    const idOf = msg as { chatId?: string; conversationId?: string };
+    if (idOf.chatId && idOf.conversationId) chatConv.set(idOf.chatId, idOf.conversationId);
+    const convOf = (chatId?: string) => (chatId ? chatConv.get(chatId) : undefined);
     switch (msg.type) {
       case "chat.snapshot":
         applySnapshot(msg);
@@ -566,10 +674,24 @@ export function createChatStore(options?: StoreOptions) {
       case "chat.configured":
         updateChat(msg.chatId, (current) => (msg.revision ?? current.revision ?? 0) < (current.revision ?? 0) ? current : { ...current, model: msg.model, effort: msg.effort, permissionMode: msg.permissionMode, transport: msg.transport });
         break;
-      case "chat.event":
+      case "chat.event": {
+        const conversationId = convOf(msg.chatId);
+        if (conversationId && msg.event.type === "subagent") {
+          const children = runningChildren.get(conversationId) || new Set<string>();
+          if (msg.event.status === "running") children.add(msg.event.agentId);
+          else children.delete(msg.event.agentId);
+          if (children.size) runningChildren.set(conversationId, children);
+          else runningChildren.delete(conversationId);
+          setActivity(conversationId, { running: !!parentRunning.get(conversationId) || children.size > 0 });
+        }
         if (chat && chat.chatId === msg.chatId) applyEvent(msg.chatId, msg.event);
         break;
-      case "chat.state":
+      }
+      case "chat.state": {
+        // Child work can continue while the parent is ready for another message.
+        const conversationId = convOf(msg.chatId);
+        if (conversationId) parentRunning.set(conversationId, msg.state === "busy");
+        setActivity(conversationId, msg.state === "busy" ? { running: true } : { running: hasRunningChildren(conversationId), waiting: false });
         if (chat && chat.chatId === msg.chatId) {
           updateChat(msg.chatId, (c) => ({ ...c, state: msg.state, queued: msg.queued }));
           if (msg.state === "idle") {
@@ -580,15 +702,17 @@ export function createChatStore(options?: StoreOptions) {
           }
         }
         break;
+      }
       case "chat.queue":
         if (chat && chat.chatId === msg.chatId) {
           const items = Array.isArray(msg.items) ? msg.items : [];
           for (const item of items) {
             const pending = pendingSends.get(item.messageId);
             if (pending?.chatId === msg.chatId) {
+              if (item.attachmentDetails) retainSentImagePreviews(chat.conversationId || chat.chatId, pending.row, item.attachmentDetails);
               // Host snapshots contain the exact body, including accepted edits.
               // Sync before a following chat.user_message can consume this row.
-              pendingSends.set(item.messageId, { ...pending, row: { ...pending.row, text: item.text } });
+              pendingSends.set(item.messageId, { ...pending, row: item.attachmentDetails ? durableUserRow(item.messageId, item.text, item.attachmentDetails, item.displayText, item.context) : { ...pending.row, text: item.displayText ?? item.text } });
             }
           }
           updateChat(msg.chatId, (c) => ({ ...c, queue: items }));
@@ -597,12 +721,13 @@ export function createChatStore(options?: StoreOptions) {
       case "chat.user_message":
         if (chat && chat.chatId === msg.chatId) {
           const entry = pendingSends.get(msg.messageId);
+          if (entry?.chatId === msg.chatId && msg.attachments) retainSentImagePreviews(chat.conversationId || chat.chatId, entry.row, msg.attachments);
           pendingSends.delete(msg.messageId);
           updateChat(msg.chatId, (c) => {
             const queue = c.queue.filter((i) => i.messageId !== msg.messageId);
             if (c.messages.some((m) => m.id === "u:" + msg.messageId)) return { ...c, queue };
             const queued = c.queue.find((item) => item.messageId === msg.messageId);
-            const row: ChatMessage | undefined = entry?.chatId === c.chatId ? entry.row : msg.text !== undefined ? durableUserRow(msg.messageId, msg.text, msg.attachments) : queued ? durableUserRow(queued.messageId, queued.text) : undefined;
+            const row: ChatMessage | undefined = msg.attachments ? durableUserRow(msg.messageId, msg.text ?? entry?.row.text ?? queued?.text ?? "", msg.attachments, msg.displayText, msg.context || queued?.context) : entry?.chatId === c.chatId ? entry.row : msg.text !== undefined ? durableUserRow(msg.messageId, msg.text, [], msg.displayText, msg.context) : queued ? durableUserRow(queued.messageId, queued.text, queued.attachmentDetails, queued.displayText, queued.context) : undefined;
             return row ? { ...c, queue, messages: [...c.messages, row] } : { ...c, queue };
           });
         }
@@ -613,6 +738,7 @@ export function createChatStore(options?: StoreOptions) {
         }
         break;
       case "permission.request":
+        if (!chat || chat.chatId !== msg.chatId) setActivity(convOf(msg.chatId), { waiting: true });
         if (chat && chat.chatId === msg.chatId) {
           setState((s) => ({
             permissionRequests: [
@@ -623,6 +749,7 @@ export function createChatStore(options?: StoreOptions) {
         }
         break;
       case "question.request":
+        if (!chat || chat.chatId !== msg.chatId) setActivity(convOf(msg.chatId), { waiting: true });
         if (chat && chat.chatId === msg.chatId) {
           setState((s) => ({
             questionRequests: [...s.questionRequests, { requestId: msg.requestId, chatId: msg.chatId, questions: msg.questions }],
@@ -648,6 +775,12 @@ export function createChatStore(options?: StoreOptions) {
 
   function onStatus(status: ConnectionStatus, info?: { reconnected?: boolean; reason?: string }) {
     const patch: Partial<ChatState> = { connection: status };
+    if (status === "disconnected") {
+      // The next authoritative snapshot refreshes parent and child activity.
+      patch.chatActivity = {};
+      parentRunning.clear();
+      runningChildren.clear();
+    }
     if (status === "connected") patch.connectionError = null;
     else if (info && info.reason) patch.connectionError = info.reason;
     setState(patch);
@@ -683,12 +816,12 @@ export function createChatStore(options?: StoreOptions) {
     }
   }
 
-  async function recoverChat(): Promise<boolean> {
+  async function recoverChat(action: "discard_pending" | "resume_queued" = "resume_queued"): Promise<boolean> {
     const chat = state.activeChat;
     if (!chat?.recoveryRequired || chat.recovering || chat.nativeHistoryUnavailable || !client || state.connection !== "connected") return false;
     updateChat(chat.chatId, (current) => ({ ...current, recovering: true }));
     try {
-      const reply = await client.request({ type: "chat.recover", chatId: chat.chatId, action: "discard_pending" });
+      const reply = await client.request({ type: "chat.recover", chatId: chat.chatId, action });
       if (reply.type !== "chat.snapshot") throw new Error("The host did not confirm recovery");
       applySnapshot(reply);
       setState({ lastError: null });
@@ -760,7 +893,7 @@ export function createChatStore(options?: StoreOptions) {
       (reply.items || []).forEach((it, i) => {
         const id = "h-" + i;
         if (it.kind === "user") rows.push({ id, kind: "user", text: it.text, attachments: { nodes: 0, names: [], image: false } });
-        else if (it.kind === "assistant") rows.push({ id, kind: "assistant", text: it.text });
+        else if (it.kind === "assistant") rows.push({ id, kind: "assistant", text: it.text, timestamp: it.timestamp, anchorId: it.anchorId, completed: it.completed, agentId: it.agentId, parentAgentId: it.parentAgentId });
         else if (it.kind === "tool") {
           rows.push({
             id,
@@ -829,7 +962,8 @@ export function createChatStore(options?: StoreOptions) {
       post({ type: "chat/ready" });
       const stored = await waiting;
       if (stored && stored.value && typeof stored.value === "object") {
-        const v = stored.value as Partial<Settings>;
+        const v = { ...stored.value } as Partial<Settings> & { attachShortcut?: unknown };
+        delete v.attachShortcut;
         const d = defaultSettings();
         setState({
           settings: {
@@ -1039,7 +1173,8 @@ export function createChatStore(options?: StoreOptions) {
       updateChat(chatId, (current) => ({ ...current, draftScope: targetScope, carryDraftFrom: carry }));
       setState({ draftAttachments: targetDrafts });
       if (previousChat && previousChat.chatId !== chatId) {
-        try { client?.send({ type: "chat.detach", chatId: previousChat.chatId }); } catch { /* the durable original remains resumable */ }
+        // Keep the previous chat subscribed so it keeps running and reporting its status in the background.
+        if (previousChat.conversationId && (previousPermissions.length > 0 || previousQuestions.length > 0)) setActivity(previousChat.conversationId, { waiting: true });
       }
       dropPending((id) => id === chatId);
       return true;
@@ -1093,7 +1228,14 @@ export function createChatStore(options?: StoreOptions) {
   }
 
   function removeAttachment(id: string) {
-    setState((s) => ({ draftAttachments: s.draftAttachments.filter((d) => d.id !== id) }));
+    setState((current) => {
+      const removed = current.draftAttachments.find(draft => draft.id === id);
+      const remaining = current.draftAttachments.filter(draft => draft.id !== id);
+      if (removed?.kind !== "node") return { draftAttachments: remaining };
+      const nodeIds = new Set(remaining.flatMap(draft => draft.kind === "node" ? [draft.nodeId] : []));
+      return { draftAttachments: remaining.filter(draft => draft.kind !== "image" || !draft.fromSelection ||
+        (draft.sourceNodeAttachmentId ? remaining.some(node => node.kind === "node" && node.id === draft.sourceNodeAttachmentId) : draft.nodeIds?.some(nodeId => nodeIds.has(nodeId)))) };
+    });
   }
 
   // ----- Figma comments -----
@@ -1158,14 +1300,31 @@ export function createChatStore(options?: StoreOptions) {
 
   /** Select and zoom to the layer a comment is pinned to; returns an error text or null. */
   async function selectCommentLayer(nodeId: string): Promise<string | null> {
+    const requestId = nextId("comment-node");
     const waiting = waitPlugin(
-      (m): m is Extract<PluginToUi, { type: "chat/select-node-result" }> => m.type === "chat/select-node-result",
+      (m): m is Extract<PluginToUi, { type: "chat/select-node-result" }> => m.type === "chat/select-node-result" && (!m.requestId || m.requestId === requestId),
       selectionTimeoutMs,
     );
-    post({ type: "chat/select-node", nodeId });
+    post({ type: "chat/select-node", nodeId, requestId });
     const r = await waiting;
     if (!r) return "Figma did not answer.";
     return r.ok ? null : r.error || "Could not select that layer.";
+  }
+
+  async function navigateToNode(target: NodeTarget): Promise<string | null> {
+    const plan = resolveNodeNavigation(target, { fileKey: effectiveFileKey(state), figlinkFileId: state.fileInfo?.figlinkFileId });
+    if (plan.kind === "unavailable") return plan.error;
+    const requestId = nextId("node");
+    if (plan.kind === "external") {
+      const waiting = waitPlugin((message): message is Extract<PluginToUi, { type: "chat/open-node-url-result" }> => message.type === "chat/open-node-url-result" && message.requestId === requestId, 5000);
+      post({ type: "chat/open-node-url", requestId, url: plan.url });
+      const result = await waiting;
+      return result?.ok ? null : result?.error || "Figma did not confirm opening that layer. Reopen the updated plugin and try again.";
+    }
+    const waiting = waitPlugin((message): message is Extract<PluginToUi, { type: "chat/select-node-result" }> => message.type === "chat/select-node-result" && message.requestId === requestId && message.nodeId === plan.nodeId, 5000);
+    post({ type: "chat/select-node", requestId, nodeId: plan.nodeId, fileKey: plan.fileKey, figlinkFileId: state.fileInfo?.figlinkFileId });
+    const result = await waiting;
+    return result?.ok ? null : result?.error || "Figma did not confirm selecting that layer. Reopen the updated plugin and try again.";
   }
 
   /** Remove one layer from live canvas selection; the plugin supplies the new selection. */
@@ -1179,6 +1338,33 @@ export function createChatStore(options?: StoreOptions) {
     const result = await waiting;
     if (!result) return "Figma did not confirm the selection change. Try again.";
     return result.ok ? null : result.error || "Could not deselect that layer.";
+  }
+
+  /** Fetch only the image the user is inspecting; conversation snapshots keep durable references. */
+  async function loadAttachmentPreview(artifactId: string, expectedConversationId?: string): Promise<{ mime: string; data: string }> {
+    const chat = state.activeChat;
+    if (!chat || expectedConversationId && expectedConversationId !== (chat.conversationId || chat.chatId)) throw new Error("Open this conversation to preview its attachment.");
+    const key = (chat.conversationId || chat.chatId) + ":" + artifactId;
+    const cached = attachmentPreviews.get(key);
+    if (cached) {
+      attachmentPreviews.delete(key);
+      attachmentPreviews.set(key, cached);
+      return cached;
+    }
+    const pending = pendingAttachmentPreviews.get(key);
+    if (pending) return pending;
+    const host = client;
+    if (!host || state.connection !== "connected") throw new Error("Reconnect to preview this attachment.");
+    const request = (async () => {
+      const reply = await host.request({ type: "chat.attachment_preview", chatId: chat.chatId, artifactId }, { timeoutMs: 30000 });
+      if (reply.type !== "chat.attachment_preview" || reply.chatId !== chat.chatId || reply.artifactId !== artifactId || !reply.mime.startsWith("image/") || !reply.data) throw new Error("The host did not return an image preview.");
+      const preview = { mime: reply.mime, data: reply.data };
+      cacheAttachmentPreview(key, preview);
+      return preview;
+    })();
+    pendingAttachmentPreviews.set(key, request);
+    try { return await request; }
+    finally { pendingAttachmentPreviews.delete(key); }
   }
 
   /** Opens the host's native file dialog; picked files become `file` attachments with their real local path. */
@@ -1256,14 +1442,26 @@ export function createChatStore(options?: StoreOptions) {
     }
   }
 
-  /** Adds the current selection as one chip per layer plus a screenshot of the first layer. */
+  const pendingSelectionImages = new Set<string>();
+
+  /** Attach each captured layer with its own source identity and screenshot. */
   async function attachSelection(): Promise<boolean> {
-    const nodes = state.selection.nodes;
+    const sourceChat = state.activeChat;
+    const sourceScope = sourceChat?.draftScope || sourceChat?.conversationId || sourceChat?.chatId;
+    const nodes = state.selection.nodes.map(node => ({ ...node }));
     if (nodes.length === 0) {
       setState({ attachError: "Select a layer in Figma first." });
       return false;
     }
-    const chips: DraftAttachment[] = nodes.slice(0, MAX_SELECTION_CHIPS).map((n) => ({
+    if (nodes.length > MAX_SELECTION_CHIPS) {
+      setState({ attachError: "Select fewer layers to attach their details and screenshots together." });
+      return false;
+    }
+    const fileInfo = state.fileInfo;
+    const fileKey = effectiveFileKey(state) || undefined;
+    const figlinkFileId = fileInfo?.figlinkFileId;
+    const sourceKey = (nodeId: string, fileId?: string, key?: string) => `${fileId || key || ""}:${nodeId}`;
+    const chips: Extract<DraftAttachment, { kind: "node" }>[] = nodes.map((n) => ({
       id: nextId("d"),
       kind: "node",
       name: n.name,
@@ -1272,42 +1470,63 @@ export function createChatStore(options?: StoreOptions) {
       width: n.width,
       height: n.height,
       parent: n.parent,
+      fileKey, figlinkFileId, pageId: fileInfo?.pageId, editorType: fileInfo?.editorType,
       status: "ready",
     }));
-    if (nodes.length > MAX_SELECTION_CHIPS) {
-      const count = nodes.length - MAX_SELECTION_CHIPS;
-      chips.push({ id: nextId("d"), kind: "more", name: `+${count} more`, count, status: "ready" });
+    const existing = state.draftAttachments.filter((draft): draft is Extract<DraftAttachment, { kind: "node" }> => draft.kind === "node");
+    const existingBySource = new Map(existing.map(draft => [sourceKey(draft.nodeId, draft.figlinkFileId, draft.fileKey), draft]));
+    const additions = chips.filter(draft => !existingBySource.has(sourceKey(draft.nodeId, draft.figlinkFileId, draft.fileKey)));
+    const relevant = chips.map(draft => existingBySource.get(sourceKey(draft.nodeId, draft.figlinkFileId, draft.fileKey)) || draft);
+    const hasScreenshot = (node: Extract<DraftAttachment, { kind: "node" }>) => state.draftAttachments.some(draft => draft.kind === "image" && draft.fromSelection &&
+      (draft.sourceNodeAttachmentId ? draft.sourceNodeAttachmentId === node.id : draft.nodeIds?.[0] === node.nodeId && !node.figlinkFileId && !node.fileKey));
+    const capture = relevant.filter(node => !pendingSelectionImages.has(node.id) && !hasScreenshot(node));
+    if (!additions.length && !capture.length) return true;
+    // Each layer consumes a detail slot and an image slot. Keep the host's
+    // 30-item limit visible instead of accepting a draft that cannot be sent.
+    if (state.draftAttachments.filter(draft => draft.kind !== "more").length + additions.length + capture.length + pendingSelectionImages.size > MAX_MESSAGE_ATTACHMENTS) {
+      setState({ attachError: "These layers and screenshots exceed the 30-attachment message limit. Attach up to 15 layers at a time, or remove other attachments." });
+      return false;
     }
-    // Replace an earlier attach so pressing the shortcut twice does not duplicate chips.
-    const isSelectionDraft = (d: DraftAttachment) => d.kind === "node" || d.kind === "more" || (d.kind === "image" && d.fromSelection);
-    setState((s) => ({ draftAttachments: [...chips, ...s.draftAttachments.filter((d) => !isSelectionDraft(d))], attachError: null }));
+    setState((current) => ({ draftAttachments: [...current.draftAttachments, ...additions], attachError: null }));
+    if (!capture.length) return true;
+    const requestId = nextId("selection");
+    for (const node of capture) pendingSelectionImages.add(node.id);
+    setState(current => ({ draftAttachments: current.draftAttachments.map(draft => draft.kind === "node" && capture.some(node => node.id === draft.id) ? { ...draft, capturing: true, captureError: undefined } : draft) }));
     const waiting = waitPlugin(
-      (m): m is Extract<PluginToUi, { type: "chat/selection-image" }> => m.type === "chat/selection-image",
-      selectionTimeoutMs,
+      (message): message is Extract<PluginToUi, { type: "chat/selection-image" }> => message.type === "chat/selection-image" && message.requestId === requestId,
+      Math.min(60000, selectionTimeoutMs * capture.length),
     );
-    post({ type: "chat/export-selection" });
+    post({ type: "chat/export-selection", requestId, nodeIds: capture.map(node => node.nodeId) });
     const img = await waiting;
-    if (img && img.data && !img.error) {
-      const draft: DraftAttachment = {
-        id: nextId("d"),
-        kind: "image",
-        name: `${nodes[0].name || "Selection"}.png`,
-        mime: "image/png",
-        data: img.data,
-        size: Math.floor((img.data.length * 3) / 4),
-        status: "ready",
-        width: img.width,
-        height: img.height,
-        nodeIds: img.nodeIds,
-        fromSelection: true,
-      };
-      // The user may have removed the chips while the export ran.
-      if (state.draftAttachments.some((d) => d.kind === "node" || d.kind === "more")) {
-        setState((s) => ({ draftAttachments: [...s.draftAttachments.filter((d) => !(d.kind === "image" && d.fromSelection)), draft] }));
-      }
-    } else if (img && img.error) {
-      setState({ attachError: "Attached the layers, but the screenshot failed: " + img.error });
+    for (const node of capture) pendingSelectionImages.delete(node.id);
+    // A chat switch saves these same draft IDs in its scope cache. Finish the
+    // source scope, never append its late screenshots to the newly open chat.
+    const isCurrent = capture.some(node => state.draftAttachments.some(draft => draft.id === node.id));
+    const targetDrafts = isCurrent ? state.draftAttachments : sourceScope ? draftsByScope.get(sourceScope) || [] : [];
+    // Draft identity prevents a late export from attaching to another session
+    // or to a selection that was removed while its screenshot was exporting.
+    const retained = capture.filter(node => targetDrafts.some(draft => draft.id === node.id && draft.kind === "node"));
+    if (!retained.length) return true;
+    const images = img?.images || (img?.data && !img.error ? [{ data: img.data, mime: img.mime || "image/png", width: img.width, height: img.height, nodeIds: [img.nodeIds?.[0] || capture[0].nodeId] }] : []);
+    const errors: string[] = [];
+    const nodeErrors = new Map<string, string>();
+    const drafts: DraftAttachment[] = [];
+    let totalBytes = targetDrafts.reduce((sum, draft) => sum + ((draft.kind === "image" || draft.kind === "file") ? draft.size || 0 : 0), 0);
+    for (const node of retained) {
+      const image = images.find(image => image.nodeIds?.length === 1 && image.nodeIds[0] === node.nodeId && image.data);
+      const failure = img?.errors?.find(error => error.nodeId === node.nodeId)?.error;
+      if (!image) { const error = `${node.name}: ${failure || img?.error || (img ? "No screenshot was returned. Reopen the updated plugin and retry." : "Screenshot capture timed out. Try attaching this layer again.")}`; errors.push(error); nodeErrors.set(node.id, error); continue; }
+      const size = Math.floor(image.data.replace(/=+$/, "").length * 3 / 4);
+      if (targetDrafts.filter(draft => draft.kind !== "more").length + drafts.length >= MAX_MESSAGE_ATTACHMENTS) { const error = `${node.name}: the message already has 30 attachments.`; errors.push(error); nodeErrors.set(node.id, error); continue; }
+      if (totalBytes + size > MAX_UPLOAD_BYTES) { const error = `${node.name}: screenshots and files would exceed the 25 MB message limit.`; errors.push(error); nodeErrors.set(node.id, error); continue; }
+      totalBytes += size;
+      drafts.push({ id: nextId("d"), kind: "image", name: `${node.name || "Selection"}.png`, mime: image.mime, data: image.data, size,
+        status: "ready", width: image.width, height: image.height, nodeIds: [node.nodeId], fromSelection: true, sourceNodeAttachmentId: node.id });
     }
+    const finishDrafts = (existing: DraftAttachment[]): DraftAttachment[] => [...existing.map(draft => draft.kind === "node" && capture.some(node => node.id === draft.id)
+      ? { ...draft, capturing: false, captureError: nodeErrors.get(draft.id) } : draft), ...drafts];
+    if (isCurrent) setState(current => ({ draftAttachments: finishDrafts(current.draftAttachments), attachError: errors.length ? "Layer details are attached. Some screenshots are missing: " + errors.join("; ") : null }));
+    else if (sourceScope) draftsByScope.set(sourceScope, finishDrafts(targetDrafts));
     return true;
   }
 
@@ -1431,8 +1650,14 @@ export function createChatStore(options?: StoreOptions) {
     return requestModelChange(agent, state.settings.model[agent] || "");
   }
 
-  async function send(text: string, opts?: { steer?: boolean }): Promise<boolean> {
+  async function send(text: string, opts?: { steer?: boolean; attachmentPositions?: { id: string; offset: number }[]; displayText?: string }): Promise<boolean> {
     const body = text.trim();
+    const displayText = opts?.displayText;
+    if (displayText !== undefined && (displayText.trim() !== body || displayText.length > body.length + 65536)) {
+      setState({ attachError: "The message layout changed. Keep your draft and try sending again." });
+      return false;
+    }
+    const displayLength = (displayText ?? body).length;
     if (!client || state.connection !== "connected") {
       setState({ lastError: "Reconnect to send this message. Your draft is kept." });
       return false;
@@ -1448,48 +1673,51 @@ export function createChatStore(options?: StoreOptions) {
       if (!ok) return false;
     }
     const chat = state.activeChat;
-    if (!chat || !client || chat.starting || chat.preparing || chat.resumeError || chat.pendingSwitch || chat.recoveryRequired) return false;
+    if (!chat || !client || chat.starting || chat.preparing || chat.resumeError || chat.pendingSwitch || chat.recoveryRequired || state.draftAttachments.some(draft => draft.kind === "node" && draft.capturing)) return false;
     const chatId = chat.chatId;
     updateChat(chatId, (c) => ({ ...c, preparing: true }));
     const attachments: Attachment[] = [];
-    const extras: SentAttachment[] = [];
+    const positions = new Map((opts?.attachmentPositions || []).filter(position => Number.isFinite(position.offset)).map(position => [position.id, Math.min(displayLength, Math.max(0, Math.floor(position.offset)))]));
+    const tokenOrder = new Map((opts?.attachmentPositions || []).map((position, index) => [position.id, index]));
+    const attachmentOrder = new Map<Attachment, number>();
+    const placement = (draft: DraftAttachment) => positions.has(draft.id) ? { inlineOffset: positions.get(draft.id)! } : {};
+    const addAttachment = (draft: DraftAttachment, attachment: Attachment) => {
+      attachments.push(attachment);
+      attachmentOrder.set(attachment, tokenOrder.get(draft.id) ?? Infinity);
+    };
     if (!state.activeChat || state.activeChat.chatId !== chatId) return false; // chat ended meanwhile
     // Selection layers first, then everything else in the order the user added it.
     for (const d of drafts) {
       if (d.kind === "node") {
-        attachments.push({ kind: "node", id: d.nodeId, name: d.name, type: d.nodeType, width: d.width, height: d.height, parent: d.parent });
+        addAttachment(d, { kind: "node", id: d.nodeId, name: d.name, type: d.nodeType, width: d.width, height: d.height, parent: d.parent,
+          fileKey: d.fileKey, figlinkFileId: d.figlinkFileId, pageId: d.pageId, editorType: d.editorType, ...placement(d) });
       }
     }
-    const selectionSummary = summarize(attachments);
     for (const d of drafts) {
       if (d.kind === "image") {
-        attachments.push({ kind: "image", mime: d.mime, data: d.data, width: d.width, height: d.height, nodeIds: d.nodeIds });
-        extras.push({ kind: "image", name: d.name, mime: d.mime, data: d.data });
+        addAttachment(d, { kind: "image", name: d.name, mime: d.mime, data: d.data, width: d.width, height: d.height, nodeIds: d.nodeIds, ...placement(d) });
       } else if (d.kind === "file" && d.path) {
-        attachments.push({ kind: "file", path: d.path, name: d.name, size: d.size });
-        extras.push({ kind: "file", name: d.name, path: d.path });
+        addAttachment(d, { kind: "file", path: d.path, name: d.name, size: d.size, ...placement(d) });
       } else if (d.kind === "comment") {
-        attachments.push(d.thread);
+        addAttachment(d, { ...d.thread, ...placement(d) });
       } else if (d.kind === "quote") {
-        attachments.push({ kind: "quote", id: d.id, speaker: d.speaker, text: d.text });
-        extras.push({ kind: "quote", name: quoteLabel(d.speaker, d.text), text: d.text });
+        addAttachment(d, { kind: "quote", id: d.id, speaker: d.speaker, text: d.text, ...placement(d) });
       }
     }
+    // Stable ties preserve adjacent chips at the same text offset in composer order.
+    attachments.sort((a, b) => (attachmentOrder.get(a) ?? Infinity) - (attachmentOrder.get(b) ?? Infinity));
     const sendScope = chat.conversationId || chatId;
-    const fingerprint = JSON.stringify([sendScope, body, drafts.map((draft) => draft.id), !!opts?.steer]);
+    const fingerprint = JSON.stringify([sendScope, body, displayText, drafts.map((draft) => draft.id), opts?.attachmentPositions || [], !!opts?.steer]);
     const attempts = uncertainSends.get(sendScope) || new Map<string, Extract<ClientMessage, { type: "chat.send" }>>();
     uncertainSends.set(sendScope, attempts);
     const previousAttempt = attempts.get(fingerprint);
     const host = client;
     const payload: Extract<ClientMessage, { type: "chat.send" }> = previousAttempt
       ? { ...previousAttempt, chatId }
-      : { type: "chat.send", chatId, text: body, attachments, context: buildContext(), messageId: newMessageId(), ...(chat.state === "busy" && opts?.steer ? { steer: true } : {}) };
+      : { type: "chat.send", chatId, text: body, ...(displayText !== undefined ? { displayText } : {}), attachments, context: buildContext(), messageId: newMessageId(), ...(chat.state === "busy" && opts?.steer ? { steer: true } : {}) };
     attempts.set(fingerprint, payload);
     const messageId = payload.messageId!;
-    const row: Extract<ChatMessage, { kind: "user" }> = {
-      id: "u:" + messageId, kind: "user", text: payload.text,
-      attachments: selectionSummary, ...(extras.length ? { extras } : {}),
-    };
+    const row = durableUserRow(messageId, payload.text, payload.attachments, payload.displayText, payload.context);
     // Dispatch can arrive before the awaited acknowledgment continuation. The
     // row is registered first, but is rendered only when the host dispatches it.
     pendingSends.set(messageId, { chatId, row });
@@ -1581,7 +1809,7 @@ export function createChatStore(options?: StoreOptions) {
     }
   }
 
-  /** Send a queued message now: the host interrupts the current turn and sends it next. */
+  /** Send a queued message next, allowing active tools to finish before interruption. */
   function steerQueued(messageId: string): Promise<boolean> {
     return sendControl("steer", messageId);
   }
@@ -1619,6 +1847,109 @@ export function createChatStore(options?: StoreOptions) {
       client.send({ type: "chat.abort", chatId: chat.chatId });
     } catch (err) {
       addMessage(chat.chatId, { id: nextId("er"), kind: "error", text: (err as Error).message });
+    }
+  }
+
+  // Keep the same receipt key after a dropped reply so retry cannot create another fork.
+  const forkOperations = new Map<string, { operationId: string; pending: boolean }>();
+  async function readForkStorage(key: string): Promise<unknown> {
+    const waiting = waitPlugin((message): message is Extract<PluginToUi, { type: "chat/storage-value" }> => message.type === "chat/storage-value" && message.key === key, storageTimeoutMs);
+    post({ type: "chat/storage-get", key });
+    const reply = await waiting;
+    if (!reply || reply.type !== "chat/storage-value") throw new Error("Could not read the saved fork request. No new fork was sent.");
+    return reply.value;
+  }
+  async function writeForkStorage(key: string, value: unknown): Promise<void> {
+    const expected = JSON.stringify(value);
+    const waiting = waitPlugin((message): message is Extract<PluginToUi, { type: "chat/storage-value" }> => message.type === "chat/storage-value" && message.key === key && JSON.stringify(message.value) === expected, storageTimeoutMs);
+    post({ type: "chat/storage-set", key, value });
+    // Read back also supports bridges which acknowledge writes through a subsequent get.
+    post({ type: "chat/storage-get", key });
+    if (!await waiting) throw new Error("Could not confirm the saved fork request. Retry to check the same request.");
+  }
+  async function forkMessage(messageId: string): Promise<boolean> {
+    const source = state.activeChat;
+    const message = source?.messages.find((row) => row.id === messageId);
+    const host = client;
+    if (!source || !host || state.connection !== "connected") {
+      setState({ lastError: "Reconnect to the agent host before forking a reply." });
+      return false;
+    }
+    if (source.forkingMessageId) return false;
+    if (source.starting || source.resumeError || source.pendingSwitch) {
+      updateChat(source.chatId, (chat) => ({ ...chat, forkError: "Restore this conversation or finish its pending switch before forking." }));
+      return false;
+    }
+    if (!source.conversationId || message?.kind !== "assistant" || message.agentId || !message.anchorId || message.completed !== true) {
+      updateChat(source.chatId, (chat) => ({ ...chat, forkError: "Fork is available for saved, completed replies in the main conversation." }));
+      return false;
+    }
+    const sourceConversationId = source.conversationId;
+    const anchorId = message.anchorId;
+    const key = JSON.stringify([sourceConversationId, anchorId]);
+    const storageKey = settingsKey + ".fork." + sourceConversationId + "." + anchorId;
+    let operation = forkOperations.get(key);
+    if (operation?.pending) return false;
+    if (!operation) {
+      operation = { operationId: newMessageId(), pending: false };
+      forkOperations.set(key, operation);
+    }
+    operation.pending = true;
+    updateChat(source.chatId, (chat) => ({ ...chat, forkingMessageId: messageId, forkError: undefined }));
+    let savedConversationId: string | undefined;
+    try {
+      const stored = await readForkStorage(storageKey);
+      const hostUrl = o.url ?? DEFAULT_HOST_URL;
+      if (stored != null) {
+        const record = stored as { operationId?: unknown; sourceConversationId?: unknown; anchorId?: unknown; hostUrl?: unknown };
+        if (typeof record !== "object" || record.sourceConversationId !== sourceConversationId || record.anchorId !== anchorId || record.hostUrl !== hostUrl || typeof record.operationId !== "string" || !record.operationId || record.operationId.length > 64) {
+          throw new Error("The saved fork request could not be verified. No new fork was sent.");
+        }
+        operation.operationId = record.operationId;
+      }
+      await writeForkStorage(storageKey, { operationId: operation.operationId, sourceConversationId, anchorId, hostUrl });
+      if (client !== host || state.connection !== "connected") throw new Error("Reconnect before checking the saved fork request.");
+      const reply = await host.request({ type: "chat.fork", chatId: source.chatId, conversationId: sourceConversationId, anchorId, operationId: operation.operationId });
+      if (reply.type !== "chat.forked" || reply.sourceConversationId !== sourceConversationId || reply.anchorId !== anchorId || reply.operationId !== operation.operationId || !reply.conversationId || reply.conversationId === sourceConversationId || reply.mode !== "managed" || reply.sessionId !== null) {
+        throw new Error("The host did not confirm a separate fork. Retry to check the same request.");
+      }
+      savedConversationId = reply.conversationId;
+      const chatId = nextId("chat-");
+      const snapshot = await host.request({ type: "chat.attach", chatId, conversationId: reply.conversationId });
+      if (snapshot.type !== "chat.snapshot" || snapshot.chatId !== chatId || snapshot.conversationId !== reply.conversationId || snapshot.mode !== "managed") {
+        throw new Error("The fork was saved, but its conversation could not be opened. Retry to open the same fork.");
+      }
+      if (client !== host || state.connection !== "connected") throw new Error("The connection changed before the fork could be opened. Retry to open the same fork.");
+      await writeForkStorage(storageKey, null);
+      forkOperations.delete(key);
+      // Opening a completed fork must not replace a chat the user navigated to meanwhile.
+      if (state.activeChat?.chatId === source.chatId) {
+        const current = state.activeChat;
+        const sourceScope = current.draftScope || sourceConversationId;
+        draftsByScope.set(sourceScope, state.draftAttachments);
+        if (state.permissionRequests.length || state.questionRequests.length) setActivity(sourceConversationId, { waiting: true });
+        setState({
+          activeChat: { ...current, chatId, conversationId: snapshot.conversationId, mode: "managed", agent: snapshot.agent, model: snapshot.model, revision: 0,
+            sessionId: snapshot.sessionId, title: snapshot.title, draftScope: snapshot.conversationId, carryDraftFrom: undefined,
+            forkingMessageId: undefined, forkError: undefined, messages: [], queue: [], queued: 0, state: "idle", starting: false, preparing: false,
+            usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+          },
+          draftAttachments: draftsByScope.get(snapshot.conversationId) || [], permissionRequests: [], questionRequests: [], lastError: null,
+        });
+        applySnapshot(snapshot);
+      }
+      void listConversations(source.folder || state.settings.folder);
+      return true;
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : "The host did not confirm the outcome.";
+      const message = savedConversationId
+        ? "Fork saved (" + savedConversationId + "), but it could not be opened. Retry to open the same fork. " + detail
+        : "The fork was not confirmed. Retry to check the same request. " + detail;
+      updateChat(source.chatId, (chat) => ({ ...chat, forkError: message }));
+      return false;
+    } finally {
+      operation.pending = false;
+      updateChat(source.chatId, (chat) => ({ ...chat, forkingMessageId: undefined }));
     }
   }
 
@@ -1678,6 +2009,7 @@ export function createChatStore(options?: StoreOptions) {
     refreshFigmaToken,
     attachComment,
     selectCommentLayer,
+    navigateToNode,
     deselectNode,
     setCommentFile,
     resizeWindow,
@@ -1691,11 +2023,13 @@ export function createChatStore(options?: StoreOptions) {
     cancelQueued,
     editQueued,
     pickFiles,
+    loadAttachmentPreview,
     attachPastedFile,
     addQuote,
     removeAttachment,
     abort,
     newChat,
+    forkMessage,
     retryChat,
     recoverChat,
     respondPermission,

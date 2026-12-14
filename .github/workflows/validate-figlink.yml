@@ -1,0 +1,42 @@
+name: Validate FigLink
+on:
+  push:
+    branches: [main]
+    paths:
+      - "figlink-by-danielfransix/**"
+      - ".gitattributes"
+      - ".github/workflows/validate-figlink.yml"
+  pull_request:
+    paths:
+      - "figlink-by-danielfransix/**"
+      - ".gitattributes"
+      - ".github/workflows/validate-figlink.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+        node: [22, 24]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: figlink-by-danielfransix
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm run install:all
+      - if: runner.os == 'macOS'
+        run: |
+          bash -n "figlink-codebase/Mac Start Figlink.command"
+          bash -n figma-mcp/start-mcp.command
+          test -x "figlink-codebase/Mac Start Figlink.command"
+          test -x figma-mcp/start-mcp.command
+      - run: npm test

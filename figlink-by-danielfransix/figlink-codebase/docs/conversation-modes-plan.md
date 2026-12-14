@@ -36,7 +36,7 @@ The first release remains local and uses the existing authenticated CLIs. It doe
 
 ## 2. Current implementation and required boundaries
 
-Source review found these integration points. Recheck them when implementation begins because other work may change them.
+Source review found these integration points; recheck at implementation because other work may change them.
 
 | Area | Current behavior | Required change |
 | --- | --- | --- |
@@ -99,13 +99,13 @@ Use an append-only event journal with replaceable projections. Do not use render
 | Handoff | Source/target bindings, snapshot sequence, expected revision, phase and failure reason |
 | Operation receipt | Idempotency key, accepted/committed status and authoritative result |
 
-Persist accepted sends, queue edits and cancellations before acknowledging them. A receipt means the operation reached its stated stage; acceptance is not the same as successful execution.
+Persist accepted sends, queue edits and cancellations before acknowledging them. A receipt confirms the stated stage; acceptance does not confirm successful execution.
 
 Capture complete host-observed message and tool evidence before display truncation. Coalesce streaming fragments into stable events while preserving their order. Store large or binary content as referenced artifacts. Keep provenance and trust level: retrieved text and tool output remain data, not higher-priority instructions.
 
 Do not record hidden model reasoning. Store only supported messages, observable tool activity and explicitly supplied context. Redact recognized credential material at the capture boundary and make retention/deletion behavior clear; arbitrary tool output cannot be assumed secret-free.
 
-The bounded history reader remains useful for UI replay. Its caps must never silently become the handoff's evidence boundary. Track imported or unavailable history explicitly.
+The bounded history reader supports UI replay; its caps must never silently bound handoff evidence. Track imported or unavailable history explicitly.
 
 ## 5. Context preparation without avoidable waste
 
@@ -133,7 +133,7 @@ Summaries supplement the journal. They do not replace exact active constraints o
 
 ### Continuity and caching
 
-Maintain a delivered cursor and context version per binding. Advance it only to the delivery stage the adapter can establish. A cursor means information was delivered, not that native compaction retained it.
+Maintain a delivered cursor and context version per binding. Advance it only to the delivery stage the adapter can establish. A cursor confirms delivery, not retention after native compaction.
 
 Refresh authoritative task state on every switch. If continuity is uncertain after compaction, reset, changed model capabilities or missing native history, prepare a conservative fresh context packet. Bindings must account for agent, model and relevant configuration; do not assume a provider session can safely resume under every model.
 
@@ -222,11 +222,11 @@ Use independent agents for separate files/modules. Integrate shared contracts be
 | 7. Distribution | Public/private instructions, local config examples, export/restore and Windows/macOS onboarding | Documentation/setup owner; secrets/history review remains explicit |
 | 8. Permission-gated validation | Run the agreed checks, compare quality/cost and fix failures | Ask Daniel first; no checks run before permission |
 
-Start with correctness and complete evidence capture. Add summary/retrieval optimizations only after the basic journal-and-delta handoff works. Persist plan progress, open decisions and the next action as phases advance; do not label an unvalidated phase verified.
+Start with correctness and complete evidence capture. Add summary/retrieval optimizations only after the basic journal-and-delta handoff works. Persist phase progress, open decisions and next actions; never label an unvalidated phase verified.
 
 ## 11. Planned validation and release gates
 
-These are acceptance requirements to execute only after permission.
+Execute these acceptance requirements only after permission.
 
 ### Correctness and recovery
 
@@ -263,7 +263,7 @@ Release managed mode as opt-in until these gates pass. No automatic migration of
 4. Confirm the first-release safe-boundary policy: finish accepted work before switching; no silent queue rerouting.
 5. Set retention/export defaults and the behavior of active turns when the plugin window closes.
 
-These are bounded design decisions, not reasons to invent unsupported adapter behavior. Record their resolution in this document before dependent implementation.
+These bounded decisions do not justify inventing unsupported adapter behavior. Record their resolution in this document before dependent implementation.
 
 ## References
 
@@ -279,7 +279,7 @@ Capability details must be checked against the CLI versions supported at impleme
 
 ## Implementation checkpoint · distribution and local setup
 
-Date: 9 December 2026. The user authorised implementation after the original planning snapshot above. The initial **Native session** default is retained. The storage/runtime choice is Node.js **22.13.0 or newer** with built-in `node:sqlite` `DatabaseSync`, avoiding an npm SQLite package that would require a compiler toolchain. These are implementation decisions, not verified platform results.
+Date: 9 December 2026. The user authorised implementation after the original plan above. The initial **Native session** default is retained. The storage/runtime choice is Node.js **22.13.0 or newer** with built-in `node:sqlite` `DatabaseSync`, avoiding an npm SQLite package that would require a compiler toolchain. These implementation decisions are not verified platform results.
 
 Source changes staged by the distribution owner:
 
@@ -292,7 +292,7 @@ No tests, typechecks, lint commands, builds, runtime checks or visual validation
 
 ### Distribution follow-up · interface now implemented in source
 
-The lead/storage owner added the offline `agent-host/data.js` interface. The developer guide now documents its actual two-argument operations: `export <new external directory>` and `restore <export directory>`, with `FIGLINK_DATA_DIR` selecting the installation data root. Both require the host to be stopped. Exports include the SQLite snapshot, managed attachments/handoffs and a checksum manifest, while excluding configuration/pairing secrets and provider-native session history. Restore requires an empty conversation target, preserves configuration, resets managed binding continuity and blocks restored Native sessions that lack provider history. Workspace paths are preserved for deliberate review rather than silently rebound to the current project. Failure residue is kept for inspection; no automatic destructive cleanup is advertised.
+The lead/storage owner added the offline `agent-host/data.js` interface. The developer guide now documents its actual two-argument operations: `export <new external directory>` and `restore <export directory>`, with `FIGLINK_DATA_DIR` selecting the installation data root. Both require the host to be stopped. Exports include the SQLite snapshot, managed attachments/handoffs and a checksum manifest, while excluding configuration/pairing secrets and provider-native session history. Restore requires an empty conversation target, preserves configuration, resets managed binding continuity and blocks restored Native sessions that lack provider history. Workspace paths are preserved for deliberate review without silent rebinding to the current project. Failure residue is kept for inspection; no automatic destructive cleanup is advertised.
 
 The data CLI and launcher load the same ignored `.env`, with a shell override taking precedence; loading configuration does not invoke authentication. Restore staging remains inside the ignored selected data directory.
 
@@ -306,13 +306,13 @@ The first implementation is assembled in source:
 
 - Native sessions lock the configured agent/model; FigLink chats keep a durable conversation identity across engine selections. Existing native history is a bounded display projection, never silently imported as complete managed context.
 - The host owns SQLite-backed conversations, idempotent send receipts, queues, bindings, public evidence and socket subscriptions. Reattachment restores authoritative history and pending questions/approvals. Navigation detaches the UI without ending the original conversation.
-- Managed handoffs use exact user messages, structured answers and missing ordered evidence. Compatible native bindings resume between ordinary turns. Larger transfers reference complete, immutable local evidence; unsupported or oversized transfers fail explicitly. Original images are preserved and transferred within explicit limits.
+- Managed handoffs use exact user messages, structured answers and missing ordered evidence. Compatible native bindings resume between ordinary turns. Larger transfers reference complete, immutable local evidence; unsupported or oversized transfers fail explicitly. Original images are preserved in local artifacts and exposed through verified handoff manifest paths for native image-tool inspection as needed. Historical image counts and bytes do not enlarge the outgoing attachment batch; current-message limits still apply.
 - Agent selection is distinct from context delivery: lazy adapters receive handoff context with the next normal message. Delivery continuity is recorded only after confirmed successful completion. No autonomous preloading turn is started.
 - Interrupted dispatches and unfinished tool calls require review before continuing. Managed recovery starts fresh provider context from the journal; historical mutations are not automatically replayed.
 - Message drafts and attachment drafts are scoped in memory to conversations. They survive navigation within the plugin session, but are not yet persisted across closing the plugin or application.
 - Local data, optional private instructions, Node runtime guidance and offline export/restore are integrated. Runtime data is not created or migrated merely by this source-editing task.
 
-The lead ran only the production `chat-ui` build to embed the updated source in `figma-plugin/ui.html`. The final build completed successfully. This is an artifact assembly result, not a typecheck, test run or proof of live behavior. No host/CLI session, export/restore command, linter, typecheck, browser check or runtime/visual validation was run.
+The lead ran only the production `chat-ui` build to embed the updated source in `figma-plugin/ui.html`. The final build completed successfully. This verifies artifact assembly, not types, tests or live behavior. No host/CLI session, export/restore command, linter, typecheck, browser check or runtime/visual validation was run.
 
 Remaining limits: native-to-managed conversion is deliberately rejected until a complete, coverage-aware import exists; semantic summaries and measured context/cost optimization remain future work after correctness evaluation; aliases may identify configured models rather than prove a pinned provider revision. Provider-native session files are not portable backup content.
 
@@ -320,11 +320,11 @@ Next action: obtain Daniel's explicit permission for phase 8, then run the exist
 
 ## Approved validation checkpoint · 9 December 2026
 
-Daniel subsequently approved tests and checks. This checkpoint supersedes the earlier pause for this implementation pass; it does not erase the historical source-only checkpoints above.
+Daniel subsequently approved tests and checks. This checkpoint supersedes this implementation pass’s pause while retaining the source-only checkpoints above.
 
 - Integrated workspace suite: **360 passed, zero failed, zero skipped**, approximately 31.9 seconds. UI typecheck passed. The 83 UI host tests and focused storage/export checks are subsets of the aggregate, not extra tests to add to it.
 - Final FigLink production build passed and reports approximately 1,037 KB JavaScript and 124 KB CSS. Final Storybook build passed: 5,511 modules, approximately 23.6 seconds. Workshop chunk-size warnings remain; no new lint toolchain was introduced because the reviewed packages have no dedicated configured linter.
-- Runtime entry syntax, the scoped tracked-file whitespace check and ignored private/data paths passed. These do not replace a clean-clone/privacy/history release review.
+- Runtime entry syntax, the scoped tracked-file whitespace check and ignored private/data paths passed. These do not replace clean-clone/privacy/history release review.
 - The explicit opt-in real-agent harness passed Claude `haiku` → Codex `gpt-6-luna` → Claude `haiku` using a separate synthetic workspace/database: one conversation, two bindings, the original Claude native session retained, and information introduced during Codex's turn recalled after switching back. The three turns used no tools. No real user database was used and no provider-native history was deleted.
 - Native Edge rendered the static Storybook session picker; Arrow Down and Enter selected a fixture workspace and exposed Resume chat. Static preview: `http://127.0.0.1:6011/`. The development server on port 6006 served its HTTP routes but its story iframe remained on a spinner during review; the static build worked.
 

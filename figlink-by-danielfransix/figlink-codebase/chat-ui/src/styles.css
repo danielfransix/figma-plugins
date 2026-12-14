@@ -18,6 +18,13 @@
   outline: 2px solid var(--ds-focus); outline-offset: 2px;
 }
 #figlink-chat-root svg { flex-shrink: 0; }
+/* Use actual hover in the plugin iframe, independent of its reported pointer capability.
+   Keyboard focus reveals actions without retaining a pointer-click focus highlight. */
+#figlink-chat-root [data-reply-message]:hover [data-reply-actions],
+#figlink-chat-root [data-reply-actions]:has(:focus-visible) {
+  opacity: 1;
+  pointer-events: auto;
+}
 @media (prefers-reduced-motion: reduce) {
   #figlink-chat-root *, #figlink-chat-root *::before, #figlink-chat-root *::after {
     animation-duration: 0.01ms !important;

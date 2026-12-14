@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit -p figma-plugin/tsconfig.json && tsc --noEmit -p figma-plugin/tsconfig.ui.json",
     "build": "npm run typecheck && node scripts/build.mjs",
     "pretest": "node scripts/build-tests.mjs",
-    "test": "node --test test/batch.test.mjs test/reader.test.mjs test/fonts.test.mjs test/storage.test.mjs test/importer.test.mjs test/connection.test.mjs test/local-ui.test.mjs test/browser.test.mjs test/sandbox.test.mjs test/visual.test.mjs",
+    "test": "node --test test/batch.test.mjs test/reader.test.mjs test/fonts.test.mjs test/storage.test.mjs test/importer.test.mjs test/connection.test.mjs test/local-ui.test.mjs test/browser.test.mjs test/sandbox.test.mjs test/visual.test.mjs test/mac-launchers.test.mjs",
     "start": "node scripts/local-ui.mjs",
     "doctor": "node scripts/doctor.mjs",
     "benchmark": "node build/benchmark.mjs",

@@ -148,7 +148,10 @@ async function runOp(op, rawParams, fileKey, send) {
     }
     return { content: toContent(result) };
   } catch (err) {
-    return { isError: true, content: [textContent(err.message || String(err))] };
+    return { isError: true, content: [textContent(err.message || String(err))],
+      ...(err.outcomeUnknown === true || err.code === 'EXECUTION_OUTCOME_UNKNOWN'
+        ? { _meta: { code: 'EXECUTION_OUTCOME_UNKNOWN', outcomeUnknown: true } } : {}),
+    };
   }
 }
 

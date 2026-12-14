@@ -8,7 +8,7 @@ import { cn } from "@ds/lib/utils";
 import { Spinner } from "@ds/ui/spinner";
 
 export const buttonVariants = cva(
-  "relative inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-lg border-0 font-medium text-base outline-2 outline-transparent outline-offset-2 focus-visible:outline-[var(--ds-focus)] focus-visible:shadow-none pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 disabled:pointer-events-none disabled:opacity-100 disabled:text-[var(--ds-text-secondary)] data-disabled:pointer-events-none data-disabled:opacity-100 data-disabled:text-[var(--ds-text-secondary)] aria-disabled:pointer-events-none aria-disabled:opacity-100 aria-disabled:text-[var(--ds-text-secondary)] data-loading:select-none data-loading:text-transparent! sm:text-sm [&_svg:not([class*='opacity-'])]:opacity-80 [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:-mx-0.5 [&_svg]:shrink-0",
+  "relative inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-lg border-0 py-0 text-center font-medium text-base/none outline-2 outline-transparent outline-offset-2 focus-visible:outline-[var(--ds-focus)] focus-visible:shadow-none pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 disabled:pointer-events-none disabled:opacity-100 disabled:text-[var(--ds-text-secondary)] data-disabled:pointer-events-none data-disabled:opacity-100 data-disabled:text-[var(--ds-text-secondary)] aria-disabled:pointer-events-none aria-disabled:opacity-100 aria-disabled:text-[var(--ds-text-secondary)] data-loading:select-none data-loading:text-transparent! sm:text-sm/none [&_svg:not([class*='opacity-'])]:opacity-80 [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:-mx-0.5 [&_svg]:shrink-0",
   {
     defaultVariants: {
       size: "default",
@@ -26,8 +26,8 @@ export const buttonVariants = cva(
           "[&_svg]:mx-0 size-7 rounded-md before:rounded-[calc(var(--radius-md)-1px)] sm:size-6 not-in-data-[slot=input-group]:[&_svg:not([class*='size-'])]:size-4 sm:not-in-data-[slot=input-group]:[&_svg:not([class*='size-'])]:size-3.5",
         lg: "h-10 px-[calc(--spacing(3.5)-1px)] sm:h-9",
         sm: "h-8 gap-1.5 px-[calc(--spacing(2.5)-1px)] sm:h-7",
-        xl: "h-11 px-[calc(--spacing(4)-1px)] text-lg sm:h-10 sm:text-base [&_svg:not([class*='size-'])]:size-5 sm:[&_svg:not([class*='size-'])]:size-4.5",
-        xs: "h-7 gap-1 rounded-md px-[calc(--spacing(2)-1px)] text-sm before:rounded-[calc(var(--radius-md)-1px)] sm:h-6 sm:text-xs [&_svg:not([class*='size-'])]:size-4 sm:[&_svg:not([class*='size-'])]:size-3.5",
+        xl: "h-11 px-[calc(--spacing(4)-1px)] text-lg/none sm:h-10 sm:text-base/none [&_svg:not([class*='size-'])]:size-5 sm:[&_svg:not([class*='size-'])]:size-4.5",
+        xs: "h-7 gap-1 rounded-md px-[calc(--spacing(2)-1px)] text-sm/none before:rounded-[calc(var(--radius-md)-1px)] sm:h-6 sm:text-xs/none [&_svg:not([class*='size-'])]:size-4 sm:[&_svg:not([class*='size-'])]:size-3.5",
       },
       variant: {
         default:

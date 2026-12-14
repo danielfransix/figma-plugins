@@ -22,7 +22,7 @@ export function ChatComposerExample() {
   return (
     <div style={{ width: 380 }}>
       <ChatComposer
-        selectionCount={2} selectionAttached={true} shortcutLabel="Ctrl+Shift+L" hasMessages={true}
+        selectionCount={2} hasMessages={true}
         busy={false}
         queue={[{ messageId: "q1", text: "Also check dark mode contrast." }]}
         onSteerQueued={() => undefined} onCancelQueued={() => undefined} onEditQueued={async () => true}

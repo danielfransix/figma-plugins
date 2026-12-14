@@ -71,7 +71,8 @@ function eventsOf(chat) {
 async function turn(harness, chat, records, message = { text: "Inspect the frame" }) {
   const index = harness.spawns.length;
   const pending = chat.send(message);
-  for (let i = 0; i < 20 && harness.spawns.length === index; i++) await new Promise(setImmediate);
+  const deadline = Date.now() + 1000;
+  while (harness.spawns.length === index && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 1));
   assert.equal(harness.spawns.length, index + 1, "the fake CLI should be created");
   const spawn = harness.spawns[index];
   spawn.child.stdout.emit("data", records.map((record) => JSON.stringify(record)).join("\n") + "\n");
@@ -174,10 +175,10 @@ test("Claude missing durable image fails before spawning a child", async (t) => 
   assert.match(rec.evidence[0].message, /Could not read an attached image/);
 });
 
-test("Codex evidence captures canonical completed output before UI truncation", async (t) => {
+test("Codex legacy exec evidence captures canonical completed output before UI truncation", async (t) => {
   const home = fixtureHome(t);
   const harness = loadAdapter("codex", home);
-  const chat = harness.adapter.createChat({ folder: home, model: "requested-model", transport: "cli" });
+  const chat = harness.adapter._createExecChat({ folder: home, model: "requested-model", transport: "cli" });
   const rec = eventsOf(chat);
   const body = "完整 public output 🧩\n".repeat(900);
   await turn(harness, chat, [
@@ -204,7 +205,7 @@ test("Codex evidence captures canonical completed output before UI truncation", 
   assert.ok(rec.order.indexOf("evidence:tool_result") < rec.order.indexOf("ui:tool_result"));
 });
 
-test("Codex reuses durable Unicode image paths without copying or deleting them", async (t) => {
+test("Codex legacy exec reuses durable Unicode image paths without copying or deleting them", async (t) => {
   const home = fixtureHome(t);
   const harness = loadAdapter("codex", home, { noImageCopy: true });
   const dir = path.join(home, "équipe 页面 images");
@@ -212,16 +213,16 @@ test("Codex reuses durable Unicode image paths without copying or deleting them"
   const image = path.join(dir, "draft aperçu.png");
   const bytes = Buffer.from("saved artifact bytes");
   fs.writeFileSync(image, bytes);
-  const chat = harness.adapter.createChat({ folder: home, transport: "mcp", mcpUrl: "http://localhost:9003/mcp" });
+  const chat = harness.adapter._createExecChat({ folder: home, transport: "mcp", mcpUrl: "http://localhost:9003/mcp" });
   const spawn = await turn(harness, chat, [{ type: "turn.completed" }], { text: "Read image", attachments: [{ kind: "image", path: image, mime: "image/png" }] });
   assert.equal(spawn.args[spawn.args.indexOf("-i") + 1], image);
   assert.deepEqual(fs.readFileSync(image), bytes);
 });
 
-test("Codex per-turn dedupe resets while native resume ID is retained", async (t) => {
+test("Codex legacy exec per-turn dedupe resets while native resume ID is retained", async (t) => {
   const home = fixtureHome(t);
   const harness = loadAdapter("codex", home);
-  const chat = harness.adapter.createChat({ folder: home, transport: "cli" });
+  const chat = harness.adapter._createExecChat({ folder: home, transport: "cli" });
   const rec = eventsOf(chat);
   const records = [{ type: "thread.started", thread_id: "native-thread" }, { type: "item.completed", item: { id: "reused-item", type: "agent_message", text: "Hello" } }, { type: "turn.completed" }];
   await turn(harness, chat, records);
@@ -229,6 +230,35 @@ test("Codex per-turn dedupe resets while native resume ID is retained", async (t
   assert.equal(rec.evidence.filter((event) => event.type === "text").length, 2);
   assert.equal(second.args[1], "resume");
   assert.ok(second.args.includes("native-thread"));
+});
+
+for (const transport of ["cli", "mcp"]) for (const resumed of [false, true]) {
+  test(`Codex exec delivers current instructions once for ${transport}, resumed=${resumed}`, async (t) => {
+    const home = fixtureHome(t);
+    const systemPromptPath = path.join(home, "system.md");
+    fs.writeFileSync(systemPromptPath, "Use OpenCode Browse for browser tasks.");
+    const harness = loadAdapter("codex", home);
+    const chat = harness.adapter._createExecChat({ folder: home, transport, systemPromptPath,
+      mcpUrl: "http://localhost/gated", ...(resumed ? { sessionId: "native-thread" } : {}) });
+    const records = [{ type: "thread.started", thread_id: "native-thread" }, { type: "turn.completed" }];
+    const first = await turn(harness, chat, records, { text: "Inspect the frame" });
+    const prompt = first.child.written.join("");
+    assert.match(prompt, /<figlink_instructions>\nUse OpenCode Browse for browser tasks\./);
+    assert.match(prompt, /Inspect the frame/);
+    assert.ok(!first.args.some(argument => /mcp_servers\.(browse|.*\.enabled)/.test(argument)), "no other MCP server is disabled");
+    if (resumed) assert.ok(first.args.includes("native-thread"));
+    const second = await turn(harness, chat, records, { text: "Continue" });
+    assert.doesNotMatch(second.child.written.join(""), /figlink_instructions|OpenCode Browse/);
+    assert.match(second.child.written.join(""), /Continue/);
+  });
+}
+
+test("Codex exec refuses to send without a configured instruction file", async (t) => {
+  const home = fixtureHome(t);
+  const harness = loadAdapter("codex", home);
+  const chat = harness.adapter._createExecChat({ folder: home, transport: "mcp", systemPromptPath: path.join(home, "missing.md") });
+  await assert.rejects(chat.send({ text: "inspect" }), /Could not load FigLink instructions/);
+  assert.equal(harness.spawns.length, 0);
 });
 
 test("Claude native history excludes private prose and retains actual tool evidence", async (t) => {
@@ -282,10 +312,10 @@ test("Native adapters declare local-read capability across supported modes/trans
   }
 });
 
-test("Codex marks a stream-retry notice transient and a real failure not transient", async (t) => {
+test("Codex legacy exec marks a stream-retry notice transient and a real failure not transient", async (t) => {
   const home = fixtureHome(t);
   const harness = loadAdapter("codex", home);
-  const chat = harness.adapter.createChat({ folder: home, transport: "cli" });
+  const chat = harness.adapter._createExecChat({ folder: home, transport: "cli" });
   const rec = eventsOf(chat);
   await turn(harness, chat, [
     { type: "thread.started", thread_id: "native-thread" },
@@ -295,17 +325,17 @@ test("Codex marks a stream-retry notice transient and a real failure not transie
   const retry = rec.ui.find((event) => event.type === "error");
   assert.equal(retry.transient, true);
   assert.equal(rec.ui.find((event) => event.type === "done").isError, false);
-  const second = harness.adapter.createChat({ folder: home, transport: "cli" });
+  const second = harness.adapter._createExecChat({ folder: home, transport: "cli" });
   const secondEvents = eventsOf(second);
   await turn(harness, second, [{ type: "error", message: "unexpected EOF" }, { type: "turn.failed", error: { message: "Codex turn failed" } }]);
   assert.ok(secondEvents.ui.filter((event) => event.type === "error").every((event) => !event.transient));
   assert.equal(secondEvents.ui.find((event) => event.type === "done").isError, true);
 });
 
-test("Codex records a web search with its query once the query is known", async (t) => {
+test("Codex legacy exec records a web search with its query once the query is known", async (t) => {
   const home = fixtureHome(t);
   const harness = loadAdapter("codex", home);
-  const chat = harness.adapter.createChat({ folder: home, transport: "cli" });
+  const chat = harness.adapter._createExecChat({ folder: home, transport: "cli" });
   const rec = eventsOf(chat);
   await turn(harness, chat, [
     { type: "item.started", item: { id: "search-1", type: "web_search", query: "" } },

@@ -5,7 +5,11 @@ import { Badge } from "@ds/ui/badge";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ds/ui/collapsible";
 import { Spinner } from "@ds/ui/spinner";
 import type { ChatMessage } from "@/host/store.ts";
+import { chatActions, useStore } from "@/host/useStore.ts";
 import { ImageChip } from "./ImageChip.tsx";
+import { NodeChip } from "./NodeChip.tsx";
+import { SubagentRow } from "./SubagentNavigation.tsx";
+import { ReplyActions } from "./ReplyActions.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { limitChips, truncateResult } from "./text.ts";
 import { displayToolName, formatToolInput, summarizeToolInput } from "./toolSummary.ts";
@@ -13,49 +17,40 @@ import { displayToolName, formatToolInput, summarizeToolInput } from "./toolSumm
 type Msg<K extends ChatMessage["kind"]> = Extract<ChatMessage, { kind: K }>;
 
 function UserMessage({ m, image }: { m: Msg<"user">; image?: string }): ReactElement {
+  const conversationId = useStore(s => s.activeChat?.conversationId || s.activeChat?.chatId);
   const { shown, more } = limitChips(m.attachments.names, 5);
   const extras = m.extras ?? [];
+  const chipClass = "me-1 inline-flex h-6 max-w-40 min-w-0 align-middle rounded-md text-xs leading-none font-normal sm:h-6 sm:text-xs";
+  const inlineAttachments = extras.map((x, i) => ({
+    offset: x.inlineOffset ?? m.text.length,
+    content: x.kind === "image" ? (
+      <ImageChip key={i} src={x.data ? `data:${x.mime};base64,${x.data}` : undefined} name={x.name} className={chipClass}
+        loadSrc={x.artifactId ? async () => {
+          const preview = await chatActions().loadAttachmentPreview(x.artifactId!, conversationId);
+          return `data:${preview.mime};base64,${preview.data}`;
+        } : undefined} />
+    ) : x.kind === "node" ? (
+      <NodeChip key={i} target={x} name={x.name} nodeType={x.nodeType} className={chipClass} onNavigate={target => chatActions().navigateToNode(target)} />
+    ) : (
+      <Badge key={i} variant="outline" size="lg" className={chipClass} title={x.kind === "file" ? x.path : x.text}>
+        <FileIcon className="size-3" />
+        <span className="min-w-0 truncate">{x.name}</span>
+      </Badge>
+    ),
+  }));
+  // Older transcripts and fixtures may only have the selection summary.
+  // Give those chips a place in the bubble without duplicating detailed nodes.
+  if (!extras.some(x => x.kind === "node")) {
+    shown.forEach((name, i) => inlineAttachments.push({ offset: m.text.length, content: <Badge key={`node-${i}`} variant="outline" size="lg" className={chipClass} title={name}><span className="min-w-0 truncate">{name}</span></Badge> }));
+    if (more > 0) inlineAttachments.push({ offset: m.text.length, content: <Badge key="more" variant="outline" size="lg" className={chipClass}>+{more}</Badge> });
+    if (m.attachments.nodes > 0 && !m.attachments.names.length) inlineAttachments.push({ offset: m.text.length, content: <Badge key="layers" variant="outline" size="lg" className={chipClass}>{m.attachments.nodes} layers</Badge> });
+  }
+  if (image && !extras.some(x => x.kind === "image")) inlineAttachments.push({ offset: m.text.length, content: <ImageChip key="screenshot" src={image} name="Screenshot" className={chipClass} /> });
   return (
     <div className="flex flex-col items-end gap-x-2 gap-y-[var(--ds-vspace-2)]">
-      {extras.length > 0 && (
-        <div className="flex max-w-[90%] flex-wrap items-center justify-end gap-x-2 gap-y-[var(--ds-vspace-2)]">
-          {extras.map((x, i) =>
-            x.kind === "image" ? (
-              <ImageChip key={i} src={`data:${x.mime};base64,${x.data}`} name={x.name} />
-            ) : (
-              <Badge key={i} variant="secondary" size="lg" className="max-w-48" title={x.kind === "file" ? x.path : x.text}>
-                <FileIcon />
-                <span className="truncate">{x.name}</span>
-              </Badge>
-            ),
-          )}
-        </div>
-      )}
-      {m.text && (
+      {(m.text || inlineAttachments.length > 0) && (
         <div data-message-role="user" className="[--ds-markdown-code-bg:var(--ds-bg)] min-w-0 max-w-[90%] overflow-hidden [overflow-wrap:anywhere] rounded-lg rounded-br-sm bg-muted px-3 py-[var(--ds-vspace-2)] text-foreground text-sm leading-relaxed">
-          <Markdown text={m.text} />
-        </div>
-      )}
-      {(m.attachments.nodes > 0 || m.attachments.image) && (
-        <div className="flex max-w-[90%] flex-wrap items-center justify-end gap-x-2 gap-y-[var(--ds-vspace-2)]">
-          {image && (
-            <ImageChip src={image} name="Screenshot" />
-          )}
-          {shown.map((n, i) => (
-            <Badge key={i} variant="secondary" size="lg" className="max-w-36">
-              <span className="truncate">{n}</span>
-            </Badge>
-          ))}
-          {more > 0 && (
-            <Badge variant="secondary" size="lg">
-              +{more}
-            </Badge>
-          )}
-          {m.attachments.nodes > m.attachments.names.length && m.attachments.names.length === 0 && (
-            <Badge variant="secondary" size="lg">
-              {m.attachments.nodes} layers
-            </Badge>
-          )}
+          <Markdown text={m.text} compact preserveWhitespace attachments={inlineAttachments} />
         </div>
       )}
     </div>
@@ -166,15 +161,33 @@ function Banner({ kind, text }: { kind: "notice" | "error"; text: string }): Rea
 export const MessageItem = memo(function MessageItem({
   message,
   image,
+  onFork,
+  forkingMessageId,
+  forkDisabledReason,
 }: {
   message: ChatMessage;
   image?: string;
+  onFork?: (messageId: string) => void;
+  forkingMessageId?: string;
+  forkDisabledReason?: string;
 }): ReactElement {
   switch (message.kind) {
+    case "subagent": return <SubagentRow agent={message} />;
     case "user":
       return <UserMessage m={message} image={image} />;
     case "assistant":
-      return <div data-message-role="assistant" className="min-w-0 [overflow-wrap:anywhere]"><Markdown text={message.text} /></div>;
+      return (
+        <div data-reply-message="" className="group/reply min-w-0">
+          <div data-message-role="assistant" className="min-w-0 [overflow-wrap:anywhere]"><Markdown text={message.text} /></div>
+          <ReplyActions
+            timestamp={message.timestamp}
+            text={message.text}
+            onFork={onFork ? () => onFork(message.id) : undefined}
+            forking={forkingMessageId === message.id}
+            forkDisabledReason={forkDisabledReason || (forkingMessageId ? "Another fork is opening" : message.agentId ? "Fork from a reply in the main conversation" : message.completed !== true || !message.anchorId ? "This reply has no saved fork point yet" : undefined)}
+          />
+        </div>
+      );
     case "thinking":
       return <ThinkingMessage m={message} />;
     case "tool":

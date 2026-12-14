@@ -17,6 +17,8 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const figmaToken = require('./lib/figma-token');
+const { createDevWatcher } = require('./lib/dev-watch');
+const DEV_WATCH = process.argv.includes('--watch') || process.env.FIGLINK_DEV_WATCH === '1';
 
 // ─── Paths ────────────────────────────────────────────────────────────────────
 
@@ -172,6 +174,7 @@ function portHolderIsFiglink(port) {
 let serverProcess = null;
 let restarting = false;
 let recentExits = [];
+let hostChangePending = false;
 
 async function startServer() {
   if (serverProcess) {
@@ -181,6 +184,10 @@ async function startServer() {
 
   if (await isPortInUse(PORT)) {
     if (await portHolderIsFiglink(PORT)) {
+      if (DEV_WATCH) {
+        log('yellow', `  [Watch] A Figlink relay already owns port ${PORT}; leaving it running. This launcher cannot auto-reload it.`);
+        return;
+      }
       killPortHolders(PORT); // a previous Figlink server (or the child we just stopped)
       await new Promise((r) => setTimeout(r, 300));
     } else {
@@ -195,6 +202,12 @@ async function startServer() {
   });
 
   serverProcess.on('exit', (code, signal) => {
+    serverProcess = null;
+    if (code === 75) {
+      log('green', '\n  [Watch] Link server drained — applying update…');
+      void startServer();
+      return;
+    }
     // Auto-restart on unexpected crashes (not on our own SIGTERM or during restart)
     if (signal === 'SIGTERM' || restarting) return;
     const now = Date.now();
@@ -212,15 +225,23 @@ async function startServer() {
 }
 
 function restartServer() {
-  restarting = true;
-  log('yellow', '\n  [Watch] server.js changed — restarting link server…');
-  startServer().finally(() => { setTimeout(() => { restarting = false; }, 500); });
+  if (DEV_WATCH) {
+    log('yellow', '  [Watch] Relay source changed. Restart this launcher manually after all agent and Figma work is idle; the running relay and host were kept.');
+    return;
+  }
+  requestRelayReload();
+}
+
+function requestRelayReload() {
+  if (!serverProcess?.connected) return;
+  log('yellow', '\n  [Watch] Link server update queued; waiting for active Figma commands to finish…');
+  sendReloadMessage(serverProcess, { type: 'dev_reload' });
 }
 
 // ─── Agent host process (built-in chat) ───────────────────────────────────────
 // Runs next to the link server. Its output (including the pairing token banner)
-// goes straight to this terminal. It is never restarted on file changes, so live
-// chats survive edits; it is only restarted if it crashes.
+// goes straight to this terminal. Development watch requests a restart only at
+// an idle boundary, so active provider turns and children are never killed.
 
 let agentProcess = null;
 let agentStopping = false;
@@ -229,15 +250,23 @@ let agentExits = [];
 async function startAgentHost() {
   if (await isPortInUse(AGENT_PORT)) {
     log('yellow', `  [agent-host] Port ${AGENT_PORT} is already in use (agent host already running?). Not starting a second one.`);
+    log('white', `  Copy its existing pairing token without stopping it:`);
+    log('white', `  node "${path.join(AGENT_DIR, 'pairing.js')}" --copy`);
     return;
   }
   log('purple', `  [agent-host] Starting built-in chat host on ws://127.0.0.1:${AGENT_PORT} …`);
   agentProcess = spawn(process.execPath, [AGENT_FILE], {
-    stdio: ['ignore', 'inherit', 'inherit'],
+    stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
     cwd: AGENT_DIR,
   });
   agentProcess.on('exit', (code, signal) => {
     agentProcess = null;
+    if (code === 75 && !agentStopping) {
+      hostChangePending = false;
+      log('green', '\n  [Watch] Agent host idle — applying update. Chats reconnect to their saved sessions.');
+      void startAgentHost();
+      return;
+    }
     if (agentStopping || signal === 'SIGTERM') return;
     const now = Date.now();
     agentExits = agentExits.filter((t) => now - t < 15000);
@@ -251,6 +280,40 @@ async function startAgentHost() {
       startAgentHost();
     }, 1000);
   });
+  agentProcess.on('message', message => {
+    if (message?.type === 'dev_reload_pending') log('dim', '  [Watch] Agent host update queued; active turns, tools, requests and subagents will finish first.');
+    if (message?.type === 'dev_reload_error') console.error('  [Watch] Agent host reload failed: ' + message.message);
+  });
+}
+
+function requestAgentReload() {
+  if (!agentProcess?.connected) {
+    log('yellow', '  [Watch] The running agent host is not owned by this launcher; leaving it running. Restart its own launcher when idle to apply host changes.');
+    return;
+  }
+  sendReloadMessage(agentProcess, { type: 'dev_reload' });
+}
+
+function sendReloadMessage(child, message) {
+  if (!child?.connected) return;
+  try { child.send(message, error => { if (error) log('yellow', '  [Watch] Reload IPC unavailable: ' + error.message); }); }
+  catch (error) { log('yellow', '  [Watch] Reload IPC unavailable: ' + error.message); }
+}
+
+function cancelPendingReload() {
+  sendReloadMessage(agentProcess, { type: 'dev_reload_cancel' });
+}
+
+function applyPendingReloads() {
+  if (hostChangePending) requestAgentReload();
+}
+
+function runNode(args, cwd = ROOT) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, args, { cwd, stdio: 'inherit', windowsHide: true });
+    child.once('error', reject);
+    child.once('exit', code => code === 0 ? resolve() : reject(new Error('Node command exited with code ' + code)));
+  });
 }
 
 // ─── Code-change notification ─────────────────────────────────────────────────
@@ -258,7 +321,7 @@ async function startAgentHost() {
 function notifyCodeChanged() {
   console.log('');
   log('yellow', '  ┌─────────────────────────────────────────────────┐');
-  log('yellow', '  │  ⚠  Plugin code (code.js) was updated           │');
+  log('yellow', '  │  ⚠  Plugin source or UI was updated            │');
   log('yellow', '  │                                                  │');
   log('white',  '  │  Close and re-run the Figma plugin to apply      │');
   log('white',  '  │  the latest changes.                             │');
@@ -281,8 +344,31 @@ function notifyCodeChanged() {
 
 let serverRestartTimer = null;
 let notifyTimer = null;
+let devWatcher = null;
 
 function watchFiles() {
+  if (DEV_WATCH) {
+    devWatcher = createDevWatcher({
+      root: ROOT,
+      build: () => runNode([path.join(ROOT, 'chat-ui', 'build.js')], path.join(ROOT, 'chat-ui')),
+      validate: async files => {
+        for (const file of files) {
+          if (file.endsWith('.json')) JSON.parse(fs.readFileSync(file, 'utf8'));
+          else await runNode(['--check', file]);
+        }
+      },
+      requestHostReload: () => { hostChangePending = true; },
+      requestRelayReload: restartServer,
+      cancelReload: cancelPendingReload,
+      afterUpdate: applyPendingReloads,
+      notifyPlugin: notifyCodeChanged,
+      log: message => log('yellow', '  ' + message),
+    }).start();
+    log('dim', '  [Watch] Development watch: UI sources rebuild; the owned agent host reloads only when idle.');
+    log('dim', '  [Watch] Relay source changes require a manual launcher restart after work is idle.');
+    log('dim', '  [Watch] Figma plugin code/UI changes still need close and rerun in Figma.\n');
+    return;
+  }
   // Watch link-server directory for server.js changes
   fs.watch(SERVER_DIR, (event, filename) => {
     if (filename === 'server.js') {
@@ -309,6 +395,7 @@ function watchFiles() {
 function shutdown() {
   console.log('');
   log('dim', '  [Figlink] Shutting down…');
+  devWatcher?.close();
   if (serverProcess) {
     try { serverProcess.kill('SIGTERM'); } catch (_) {}
   }

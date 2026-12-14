@@ -5,6 +5,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { EventEmitter } = require("events");
+const { spawnSync } = require("node:child_process");
 const WebSocket = require("ws");
 const { createServer } = require("../server");
 const { createFiles, sanitizeName, MAX_UPLOAD_BYTES } = require("../lib/files");
@@ -118,6 +119,68 @@ test("pickFiles: windows command, paths, cancel, busy, error", async () => {
     assert.deepStrictEqual((await zen.pickFiles({})).paths, ["/home/a/x.txt", "/home/a/y.txt"]);
     assert.strictEqual(calls[calls.length - 1].cmd, "zenity");
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("pickFiles: macOS preserves special filenames and passes the folder as data", async (t) => {
+  const dir = tmp("figlink-mac-pick-");
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const folder = path.join(dir, process.platform === "win32" ? "Folder é 'quoted' $value" : 'Folder é "quoted" $value');
+  fs.mkdirSync(folder);
+  const calls = [];
+  const picker = createFiles({
+    stateDir: dir, platform: "darwin",
+    spawn: fakeSpawn((child) => {
+      child.stdout.emit("data", "/Users/test/notes é.txt \n/Users/test/line%0Abreak%0D.txt\n/Users/test/literal%250A.txt\n");
+      child.emit("close", 0);
+    }, calls),
+  });
+  assert.deepStrictEqual((await picker.pickFiles({ folder })).paths, [
+    "/Users/test/notes é.txt ", "/Users/test/line\nbreak\r.txt", "/Users/test/literal%0A.txt",
+  ]);
+  assert.strictEqual(calls[0].cmd, "osascript");
+  assert.strictEqual(calls[0].args.at(-1), path.resolve(folder));
+  assert.ok(!calls[0].args.slice(0, -1).some((arg) => arg.includes(folder)));
+  assert.ok(calls[0].args.includes('set filePath to my replaceText("%", "%25", filePath)'));
+  assert.ok(calls[0].args.includes('set filePath to my replaceText(linefeed, "%0A", filePath)'));
+  assert.strictEqual(calls[0].opts.shell, undefined);
+});
+
+test("pickFiles: native macOS compiles the complete AppleScript without opening a dialog", { skip: process.platform !== "darwin" }, async (t) => {
+  const dir = tmp("figlink-mac-compile-");
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const calls = [];
+  const picker = createFiles({ stateDir: dir, platform: "darwin", spawn: fakeSpawn((child) => child.emit("close", 0), calls) });
+  await picker.pickFiles();
+  const lines = [];
+  for (let i = 0; i < calls[0].args.length - 1; i += 2) {
+    assert.strictEqual(calls[0].args[i], "-e");
+    lines.push(calls[0].args[i + 1]);
+  }
+  const source = path.join(dir, "picker.applescript");
+  fs.writeFileSync(source, lines.join("\n"));
+  const compiled = spawnSync("/usr/bin/osacompile", ["-o", path.join(dir, "picker.scpt"), source], { encoding: "utf8", timeout: 15000 });
+  assert.ifError(compiled.error);
+  assert.strictEqual(compiled.status, 0, compiled.stderr || compiled.stdout);
+});
+
+test("pickFiles: macOS failures are not reported as cancellation or successful selections", async (t) => {
+  const dir = tmp("figlink-mac-failure-");
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const stdout of ["", "/Users/test/partial.txt\n"]) {
+    const picker = createFiles({ stateDir: dir, platform: "darwin", spawn: fakeSpawn((child) => {
+      child.stdout.emit("data", stdout);
+      child.emit("close", 1);
+    }) });
+    assert.match((await picker.pickFiles()).error, /File dialog failed: exit 1/);
+  }
+});
+
+test("pickFiles: timeout wins over synchronous close and frees the dialog", async (t) => {
+  const dir = tmp("figlink-mac-timeout-");
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const picker = createFiles({ stateDir: dir, platform: "darwin", timeoutMs: 5, spawn: fakeSpawn(() => {}) });
+  assert.deepStrictEqual(await picker.pickFiles(), { paths: [], error: "File dialog timed out" });
+  assert.deepStrictEqual(await picker.pickFiles(), { paths: [], error: "File dialog timed out" });
 });
 
 function client(port) {

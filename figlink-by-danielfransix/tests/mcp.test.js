@@ -70,6 +70,18 @@ test('grouped mode exposes a handful of tools, each with annotations', async () 
   await close();
 });
 
+test('external MCP clients receive the required Figlink browser policy during initialization', async () => {
+  const { client, close } = await mcp();
+  try {
+    const instructions = client.getInstructions();
+    assert.match(instructions, /MUST use OpenCode Browse/);
+    assert.match(instructions, /Do not fall back to standalone Playwright/);
+    assert.match(instructions, /Figma canvas operations stay on this Figlink connection/);
+  } finally {
+    await close();
+  }
+});
+
 test('every v1 operation is reachable as a grouped action and as a granular tool', async () => {
   const ops = loadOps();
   const ids = new Set(ops.map((o) => o.id));

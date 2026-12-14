@@ -105,7 +105,7 @@ test("startChat sends settings and records session; resume passes sessionId", as
   assert.equal(start.sessionId, null);
   await store.actions.startChat({ sessionId: "old" });
   assert.equal(ws().sentOfType("chat.close").length, 0);
-  assert.equal(ws().sentOfType("chat.detach").length, 1);
+  assert.equal(ws().sentOfType("chat.detach").length, 0);
   assert.equal(ws().sentOfType("chat.start")[1].sessionId, "old");
   c = store.getState().activeChat!;
   assert.equal(c.sessionId, "old");
@@ -203,7 +203,7 @@ function selectCard(bridge: ReturnType<typeof fakeBridge>, count = 1) {
   bridge.emit({ type: "chat/selection", editorType: "figma", nodes });
   bridge.onPost = (m) => {
     if (m.type === "chat/export-selection") {
-      queueMicrotask(() => bridge.emit({ type: "chat/selection-image", mime: "image/png", data: "QUJD", width: 10, height: 20, nodeIds: ["1:2"] }));
+      queueMicrotask(() => bridge.emit({ type: "chat/selection-image", requestId: m.requestId, images: m.nodeIds!.map(id => ({ mime: "image/png", data: "QUJD", width: 10, height: 20, nodeIds: [id] })) }));
     }
   };
 }
@@ -235,23 +235,141 @@ test("attachSelection adds one chip per layer plus a screenshot; send includes t
   assert.deepEqual(sent.attachments[1].nodeIds, ["1:2"]);
   const row = store.getState().activeChat!.messages[0] as any;
   assert.deepEqual(row.attachments, { nodes: 1, names: ["Card"], image: false });
-  assert.equal(row.extras.length, 1);
+  assert.deepEqual(row.extras.map((extra: any) => extra.kind), ["node", "image"]);
   assert.equal(store.getState().draftAttachments.length, 0);
   store.actions.disconnect();
 });
 
-test("attachSelection caps chips at 20 with a +N more chip that is never sent; selection alone can be sent", async () => {
+test("sent attachments retain composer offsets, adjacent chip order and image names", async (t) => {
+  const { store, ws } = await ready(); t.after(() => store.actions.disconnect());
+  store.setState({ draftAttachments: [
+    { id: "node-draft", kind: "node", name: "Reference card", nodeId: "1:2", nodeType: "FRAME", status: "ready" },
+    { id: "image-draft", kind: "image", name: "Board.png", mime: "image/png", data: "QUJD", size: 3, status: "ready" },
+  ] });
+  assert.equal(await store.actions.send("Read this", { attachmentPositions: [
+    { id: "image-draft", offset: 5 },
+    { id: "node-draft", offset: 5 },
+  ] }), true);
+  const sent = ws().sentOfType("chat.send")[0];
+  assert.deepEqual(sent.attachments.map((attachment: any) => [attachment.kind, attachment.name, attachment.inlineOffset]), [
+    ["image", "Board.png", 5], ["node", "Reference card", 5],
+  ]);
+  const row = store.getState().activeChat!.messages.find(message => message.kind === "user");
+  assert.ok(row && row.kind === "user");
+  assert.deepEqual(row.extras?.map(attachment => [attachment.kind, attachment.name, attachment.inlineOffset]), [
+    ["image", "Board.png", 5], ["node", "Reference card", 5],
+  ]);
+});
+
+test("restored sent attachment references retain inline placement without eagerly loading images", async (t) => {
+  const { store, ws } = await ready(); t.after(() => store.actions.disconnect());
+  await store.actions.startChat();
+  ws().receive({ type: "chat.user_message", chatId: store.getState().activeChat!.chatId, messageId: "saved-inline", text: "Read this", attachments: [
+    { kind: "image", name: "Board.png", mime: "image/png", artifactId: "saved-board", path: "/saved/board.png", inlineOffset: 5 },
+    { kind: "node", id: "1:2", name: "Reference card", type: "FRAME", inlineOffset: 5 },
+  ] });
+  const row = store.getState().activeChat!.messages.find(message => message.id === "u:saved-inline");
+  assert.ok(row && row.kind === "user");
+  assert.deepEqual(row.extras, [
+    { kind: "image", name: "Board.png", mime: "image/png", data: undefined, artifactId: "saved-board", inlineOffset: 5 },
+    { kind: "node", name: "Reference card", nodeId: "1:2", nodeType: "FRAME", inlineOffset: 5 },
+  ]);
+  assert.equal(ws().sentOfType("chat.attachment_preview").length, 0);
+});
+
+test("sent and restored layout keeps edge whitespace and offsets beyond the trimmed prompt", async (t) => {
+  const { store, ws } = await ready(); t.after(() => store.actions.disconnect());
+  const displayText = "\nRead this\n\n";
+  store.setState({ draftAttachments: [
+    { id: "node-draft", kind: "node", name: "Reference card", nodeId: "1:2", nodeType: "FRAME", status: "ready" },
+  ] });
+  assert.equal(await store.actions.send("Read this", { displayText, attachmentPositions: [{ id: "node-draft", offset: 11 }] }), true);
+  const sent = ws().sentOfType("chat.send")[0];
+  assert.equal(sent.text, "Read this", "the provider prompt stays trimmed");
+  assert.equal(sent.displayText, displayText);
+  assert.equal(sent.attachments[0].inlineOffset, 11);
+  const local = store.getState().activeChat!.messages.find(message => message.kind === "user");
+  assert.ok(local?.kind === "user");
+  assert.equal(local.text, displayText);
+  assert.equal(local.extras?.[0].inlineOffset, 11);
+  ws().receive({ type: "chat.user_message", chatId: store.getState().activeChat!.chatId, messageId: "restored-layout", text: sent.text, displayText, attachments: sent.attachments });
+  const restored = store.getState().activeChat!.messages.find(message => message.id === "u:restored-layout");
+  assert.ok(restored?.kind === "user");
+  assert.equal(restored.text, displayText);
+  assert.equal(restored.extras?.[0].inlineOffset, 11);
+});
+
+test("attachment previews deduplicate requests and cache only within their owning conversation", async (t) => {
+  const { store, ws } = await ready(); t.after(() => store.actions.disconnect());
+  await store.actions.startChat();
+  const firstScope = store.getState().activeChat!.chatId;
+  const base = ws().autoReply!;
+  ws().autoReply = (message, socket) => {
+    if (message.type === "chat.attachment_preview") socket.receive({ ...message, mime: "image/png", data: "QUJD" });
+    else base(message, socket);
+  };
+  const first = store.actions.loadAttachmentPreview("same-artifact", firstScope);
+  const concurrent = store.actions.loadAttachmentPreview("same-artifact", firstScope);
+  assert.deepEqual(await Promise.all([first, concurrent]), [{ mime: "image/png", data: "QUJD" }, { mime: "image/png", data: "QUJD" }]);
+  assert.equal(ws().sentOfType("chat.attachment_preview").length, 1);
+  assert.deepEqual(await store.actions.loadAttachmentPreview("same-artifact", firstScope), { mime: "image/png", data: "QUJD" });
+  assert.equal(ws().sentOfType("chat.attachment_preview").length, 1);
+  await store.actions.newChat();
+  await assert.rejects(store.actions.loadAttachmentPreview("same-artifact", firstScope), /Open this conversation/);
+  assert.equal(ws().sentOfType("chat.attachment_preview").length, 1);
+  await store.actions.loadAttachmentPreview("same-artifact", store.getState().activeChat!.chatId);
+  assert.equal(ws().sentOfType("chat.attachment_preview").length, 2);
+});
+
+test("a failed attachment preview can be retried without keeping a rejected cache entry", async (t) => {
+  const { store, ws } = await ready(); t.after(() => store.actions.disconnect());
+  await store.actions.startChat();
+  const base = ws().autoReply!;
+  let attempts = 0;
+  ws().autoReply = (message, socket) => {
+    if (message.type !== "chat.attachment_preview") return base(message, socket);
+    if (++attempts === 1) socket.receive({ type: "error", reqId: message.reqId, code: "ATTACHMENT_PREVIEW_UNAVAILABLE", message: "Image unavailable" });
+    else socket.receive({ ...message, mime: "image/png", data: "QUJD" });
+  };
+  await assert.rejects(store.actions.loadAttachmentPreview("saved-board"), /Image unavailable/);
+  assert.deepEqual(await store.actions.loadAttachmentPreview("saved-board"), { mime: "image/png", data: "QUJD" });
+  assert.equal(attempts, 2);
+});
+
+test("a canonical queue update retains just-sent image bytes for preview without another host request", async (t) => {
+  const { store, ws } = await ready(); t.after(() => store.actions.disconnect());
+  const base = ws().autoReply!;
+  ws().autoReply = (message, socket) => {
+    if (message.type !== "chat.send") return base(message, socket);
+    const attachments = message.attachments.map((item: any) => item.kind === "image" ? { ...item, data: undefined, artifactId: "saved-original", path: "/saved/original.png" } : item);
+    socket.receive({ type: "chat.accepted", reqId: message.reqId, chatId: message.chatId, messageId: message.messageId, queued: false });
+    socket.receive({ type: "chat.queue", chatId: message.chatId, items: [{ messageId: message.messageId, text: message.text, attachmentDetails: attachments }] });
+    socket.receive({ type: "chat.user_message", chatId: message.chatId, messageId: message.messageId, text: message.text, attachments });
+  };
+  store.setState({ draftAttachments: [{ id: "image-draft", kind: "image", name: "Reference.png", mime: "image/png", data: "QUJD", size: 3, status: "ready" }] });
+  assert.equal(await store.actions.send("Use this reference"), true);
+  const chat = store.getState().activeChat!;
+  store.setState({ connection: "disconnected" });
+  assert.deepEqual(await store.actions.loadAttachmentPreview("saved-original", chat.conversationId || chat.chatId), { mime: "image/png", data: "QUJD" });
+  assert.equal(ws().sentOfType("chat.attachment_preview").length, 0);
+});
+
+test("selection with too many pairs is rejected visibly, while 15 layers send with all 15 screenshots", async () => {
   const { store, ws, bridge } = await ready();
   selectCard(bridge, 23);
-  await store.actions.attachSelection();
+  assert.equal(await store.actions.attachSelection(), false);
+  assert.match(store.getState().attachError!, /fewer layers/);
+  assert.equal(store.getState().draftAttachments.length, 0);
+  selectCard(bridge, 15);
+  assert.equal(await store.actions.attachSelection(), true);
   const d = store.getState().draftAttachments;
-  assert.equal(d.filter((x) => x.kind === "node").length, 20);
-  const more = d.find((x) => x.kind === "more") as any;
-  assert.equal(more.name, "+3 more");
+  assert.equal(d.filter((x) => x.kind === "node").length, 15);
+  assert.equal(d.filter((x) => x.kind === "image").length, 15);
   assert.equal(await store.actions.send(""), true);
   const sent = ws().sentOfType("chat.send")[0];
-  assert.equal(sent.attachments.filter((a: any) => a.kind === "node").length, 20);
-  assert.equal(sent.attachments.length, 21);
+  assert.equal(sent.attachments.filter((a: any) => a.kind === "node").length, 15);
+  assert.equal(sent.attachments.filter((a: any) => a.kind === "image").length, 15);
+  assert.equal(sent.attachments.length, 30);
   store.actions.disconnect();
 });
 
@@ -305,7 +423,7 @@ test("native model replacement clears effort unsupported by its target model", a
   assert.equal(replacement.effort, undefined);
   assert.equal(ws().sentOfType("chat.configure").length, 0);
   assert.equal(ws().sentOfType("chat.close").length, 0);
-  assert.equal(ws().sentOfType("chat.detach")[0].chatId, original);
+  assert.equal(ws().sentOfType("chat.detach").length, 0);
   store.actions.disconnect();
 });
 
@@ -320,21 +438,18 @@ test("setAgent without a chat only saves; with a chat it restarts on the new age
   assert.equal(ws().sentOfType("chat.start")[0].agent, "codex");
   assert.equal(await store.actions.setAgent("claude"), true);
   assert.equal(ws().sentOfType("chat.close").length, 0);
-  assert.equal(ws().sentOfType("chat.detach")[0].chatId, first);
+  assert.equal(ws().sentOfType("chat.detach").length, 0);
   assert.equal(ws().sentOfType("chat.start")[1].agent, "claude");
   assert.equal(ws().sentOfType("chat.start")[1].model, "sonnet");
   assert.equal(store.getState().activeChat!.messages.length, 0);
   store.actions.disconnect();
 });
 
-test("resizeWindow clamps and posts chat/resize; shortcut default is saved and loaded", async () => {
+test("resizeWindow clamps and posts chat/resize", async () => {
   const { store, bridge } = await ready();
   assert.deepEqual(store.actions.resizeWindow(100, 9999), { width: 320, height: 1400 });
   assert.deepEqual(bridge.posted.filter((m) => m.type === "chat/resize").pop(), { type: "chat/resize", width: 320, height: 1400 });
   assert.deepEqual(store.actions.resizeWindow(700.4, 650), { width: 700, height: 650 });
-  assert.equal(store.getState().settings.attachShortcut, "Alt+KeyA");
-  store.actions.setSetting("attachShortcut", "Mod+KeyK");
-  assert.equal((bridge.storage["settings"] as any).attachShortcut, "Mod+KeyK");
   store.actions.disconnect();
 });
 
@@ -366,14 +481,14 @@ test("changing the folder clears the visible chat without closing its durable re
   store.actions.disconnect();
 });
 
-test("newChat detaches the old chat and starts a fresh one", async () => {
+test("newChat leaves the old chat running in the background and starts a fresh one", async () => {
   const { store, ws } = await ready();
   await store.actions.startChat();
   const first = store.getState().activeChat!.chatId;
   assert.equal(await store.actions.newChat(), true);
   assert.notEqual(store.getState().activeChat!.chatId, first);
   assert.equal(ws().sentOfType("chat.close").length, 0);
-  assert.equal(ws().sentOfType("chat.detach")[0].chatId, first);
+  assert.equal(ws().sentOfType("chat.detach").length, 0);
   store.actions.disconnect();
 });
 
@@ -770,5 +885,20 @@ test("a new chat has its own queue and disconnect retains the current authoritat
   await tick(2);
   assert.deepEqual(store.getState().activeChat!.queue.map((item) => item.text), ["b"]);
   assert.equal(store.getState().activeChat!.chatId, next);
+  store.actions.disconnect();
+});
+
+test("a chat in the background keeps reporting running and waiting", async () => {
+  const { store, ws } = await ready();
+  await store.actions.startChat();
+  const first = store.getState().activeChat!;
+  const conversationId = "conv-bg";
+  assert.equal(await store.actions.newChat(), true);
+  ws().receive({ type: "chat.state", chatId: first.chatId, conversationId, state: "busy", queued: 0 });
+  assert.equal(store.getState().chatActivity[conversationId]?.running, true);
+  ws().receive({ type: "permission.request", chatId: first.chatId, requestId: "r1", tool: "Bash", input: {} });
+  assert.equal(store.getState().chatActivity[conversationId]?.waiting, true);
+  ws().receive({ type: "chat.state", chatId: first.chatId, conversationId, state: "idle", queued: 0 });
+  assert.deepEqual(store.getState().chatActivity[conversationId], { running: false, waiting: false });
   store.actions.disconnect();
 });

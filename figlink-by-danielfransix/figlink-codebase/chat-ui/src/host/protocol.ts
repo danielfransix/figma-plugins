@@ -20,9 +20,14 @@ export type NodeAttachment = {
   width?: number;
   height?: number;
   parent?: string;
+  fileKey?: string;
+  figlinkFileId?: string;
+  pageId?: string;
+  editorType?: "figma" | "figjam";
 };
 export type ImageAttachment = {
   kind: "image";
+  name?: string;
   mime: string;
   data: string;
   width?: number;
@@ -54,8 +59,10 @@ export type CommentThread = {
 };
 /** Text the user selected from a chat bubble; the host quotes it at the top of the prompt. */
 export type QuoteAttachment = { kind: "quote"; id: string; speaker: "user" | "agent"; text: string };
-export type Attachment = NodeAttachment | ImageAttachment | FileAttachment | CommentAttachment | QuoteAttachment;
-export type RestoredAttachment = Attachment | { kind: "image"; mime: string; data?: string; path?: string; artifactId?: string; width?: number; height?: number; nodeIds?: string[] };
+/** Character offset in displayText (or text for legacy messages), retained durably. */
+export type AttachmentPlacement = { inlineOffset?: number };
+export type Attachment = (NodeAttachment | ImageAttachment | FileAttachment | CommentAttachment | QuoteAttachment) & AttachmentPlacement;
+export type RestoredAttachment = Attachment | ({ kind: "image"; name?: string; mime: string; data?: string; path?: string; artifactId?: string; width?: number; height?: number; nodeIds?: string[] } & AttachmentPlacement);
 
 /** Which Figma file the chat is working in; the host puts it at the start of every turn. */
 export type FileContext = {
@@ -66,6 +73,7 @@ export type FileContext = {
   figlinkFileId?: string;
   editorType?: "figma" | "figjam";
   page?: string;
+  pageId?: string;
   selectionCount?: number;
 };
 
@@ -77,24 +85,32 @@ export type Question = {
   multiSelect?: boolean;
 };
 
-export type ChatEvent =
+export type AssistantMessageMetadata = { timestamp?: string; anchorId?: string; completed?: boolean };
+
+export type AgentScope = { agentId?: string; parentAgentId?: string };
+export type SubagentInfo = { agentId: string; parentAgentId?: string; name?: string; task?: string; status: "running" | "completed" | "failed" | "unknown"; report?: string };
+export type ChatEvent = (
   | { type: "init"; sessionId: string; model?: string }
-  | { type: "text"; id: string; text: string }
+  | ({ type: "text"; id: string; text: string } & AssistantMessageMetadata)
   | { type: "thinking"; text: string }
   | { type: "tool_use"; toolUseId: string; name: string; input: unknown }
   | { type: "tool_result"; toolUseId: string; isError: boolean; content: string }
   | { type: "usage"; inputTokens: number; outputTokens: number; costUsd?: number }
   | { type: "done"; sessionId: string; isError: boolean; result?: string }
-  | { type: "error"; message: string; transient?: boolean };
+  | { type: "error"; message: string; transient?: boolean }
+  | ({ type: "subagent" } & SubagentInfo)
+) & AgentScope;
 
 /** One past conversation entry replayed by chat.history (chronological, at most the last 200). */
-export type HistoryItem =
-  | { kind: "user"; text: string; id?: string; messageId?: string; attachments?: RestoredAttachment[] }
-  | { kind: "assistant"; text: string; id?: string }
-  | { kind: "tool"; name: string; input?: unknown; result?: string; isError?: boolean; id?: string; toolUseId?: string; status?: "running" | "ok" | "error" | "unknown" };
+export type HistoryItem = (
+  | { kind: "user"; text: string; displayText?: string; id?: string; messageId?: string; attachments?: RestoredAttachment[]; context?: FileContext }
+  | ({ kind: "assistant"; text: string; id?: string } & AssistantMessageMetadata)
+  | { kind: "tool"; name: string; input?: unknown; result?: string; isError?: boolean; id?: string; toolUseId?: string; status?: "running" | "ok" | "error" | "unknown" }
+  | ({ kind: "subagent"; id?: string } & SubagentInfo)
+) & AgentScope;
 
 /** One message waiting behind the current turn (chat.queue is authoritative). */
-export type QueueItem = { messageId: string; text: string; attachments?: number };
+export type QueueItem = { messageId: string; text: string; displayText?: string; attachments?: number; attachmentDetails?: RestoredAttachment[]; context?: FileContext };
 
 export type AgentInfo = { installed: boolean; version?: string };
 export type AgentsInfo = { claude: AgentInfo; codex: AgentInfo };
@@ -120,9 +136,11 @@ export type ClientMessage =
       transport: Transport;
       reqId?: string;
     }
-  | { type: "chat.recover"; chatId: string; action: "discard_pending"; reqId?: string }
+  | { type: "chat.fork"; chatId: string; conversationId: string; anchorId: string; operationId: string; reqId?: string }
+  | { type: "chat.recover"; chatId: string; action: "discard_pending" | "resume_queued"; reqId?: string }
   | { type: "chat.detach"; chatId: string; reqId?: string }
   | { type: "chat.attach"; chatId: string; conversationId: string; reqId?: string }
+  | { type: "chat.attachment_preview"; chatId: string; artifactId: string; reqId?: string }
   | { type: "conversation.list"; folder: string; reqId?: string }
   | { type: "chat.switch"; chatId: string; operationId: string; expectedRevision: number; agent: AgentId; model: string; reqId?: string }
   | { type: "chat.cancel_switch"; chatId: string; operationId: string; targetOperationId?: string; reqId?: string }
@@ -131,6 +149,8 @@ export type ClientMessage =
       type: "chat.send";
       chatId: string;
       text: string;
+      /** Exact composer whitespace for display; never used as the execution prompt. */
+      displayText?: string;
       attachments: Attachment[];
       context?: FileContext;
       /** client-generated id (max 64 chars); the host echoes it in chat.queue and chat.user_message */
@@ -161,6 +181,22 @@ export type ClientMessage =
   | { type: "file.pick"; folder?: string; reqId?: string }
   | { type: "file.upload"; name: string; mime: string; data: string; reqId?: string };
 
+export type ContextTransferReport = {
+  through: number;
+  compacted: boolean;
+  source: string;
+  confidence: "reported" | "estimated" | "unknown";
+  counting: string;
+  countConfidence: "reported" | "estimated" | "unknown";
+  contextWindowTokens: number;
+  availableInputTokens: number;
+  inputTokens: number;
+  requestBytes: number;
+  requestMaxBytes: number;
+  imageTokensUnknown: boolean;
+  checkpoint: { kind: "extractive"; through: number; sourceSha256: string; includedUserSequences: number[]; omittedUserCount: number; includedRecentSequences: number[]; bytes: number } | null;
+};
+
 export type ConversationSnapshot = {
   type: "chat.snapshot";
   chatId: string;
@@ -180,14 +216,18 @@ export type ConversationSnapshot = {
   recoveryRequired?: boolean;
   recoveryMessage?: string | null;
   nativeHistoryUnavailable?: boolean;
+  contextTransfer?: ContextTransferReport | null;
   permissions?: { type: "permission.request"; requestId: string; tool: string; input: unknown; description?: string; generation?: number }[];
   questions?: { type: "question.request"; requestId: string; questions: Question[]; generation?: number }[];
   reqId?: string;
 };
 
+export type ForkedConversation = { type: "chat.forked"; sourceConversationId: string; anchorId: string; operationId: string; conversationId: string; mode: "managed"; agent: AgentId; model: string; revision: number; sessionId: null; title: string; status: string; reqId?: string };
+
 // Host to client
 
 export type HostMessage =
+  | ForkedConversation
   | { type: "hello.ok"; hostVersion: string; agents: AgentsInfo; folders: string[]; reqId?: string }
   | { type: "hello.error"; reason: string; reqId?: string }
   | { type: "folders"; folders: string[]; reqId?: string }
@@ -222,7 +262,8 @@ export type HostMessage =
   | { type: "chat.event"; chatId: string; event: ChatEvent; reqId?: string }
   | { type: "chat.state"; chatId: string; state: ChatRunState; queued: number; revision?: number; reqId?: string }
   | { type: "chat.queue"; chatId: string; items: QueueItem[]; revision?: number; reqId?: string }
-  | { type: "chat.user_message"; chatId: string; messageId: string; text?: string; attachments?: RestoredAttachment[]; reqId?: string }
+  | { type: "chat.user_message"; chatId: string; messageId: string; text?: string; displayText?: string; attachments?: RestoredAttachment[]; context?: FileContext; reqId?: string }
+  | { type: "chat.attachment_preview"; chatId: string; artifactId: string; mime: string; data: string; reqId?: string }
   | { type: "chat.session"; chatId: string; sessionId: string; title?: string; reqId?: string }
   | {
       type: "permission.request";
@@ -256,11 +297,14 @@ export type PluginToUi =
   | { type: "chat/selection"; editorType?: string; nodes: SelectionNode[] }
   | {
       type: "chat/selection-image";
+      requestId?: string;
       mime?: "image/png";
       data?: string;
       width?: number;
       height?: number;
       nodeIds?: string[];
+      images?: { mime: "image/png"; data: string; width?: number; height?: number; nodeIds: string[]; name?: string }[];
+      errors?: { nodeId: string; name?: string; error: string }[];
       error?: string;
     }
   | { type: "chat/storage-value"; key: string; value?: unknown }
@@ -273,15 +317,18 @@ export type PluginToUi =
       fileKey?: string;
       editorType?: "figma" | "figjam";
       page?: string;
+      pageId?: string;
     }
-  | { type: "chat/select-node-result"; ok: boolean; error?: string }
+  | { type: "chat/select-node-result"; requestId?: string; nodeId?: string; ok: boolean; error?: string }
+  | { type: "chat/open-node-url-result"; requestId: string; ok: boolean; error?: string }
   | { type: "chat/deselect-node-result"; nodeId: string | null; ok: boolean; error?: string };
 
 export type UiToPlugin =
   | { type: "chat/ready" }
-  | { type: "chat/export-selection"; maxDim?: number }
+  | { type: "chat/export-selection"; maxDim?: number; requestId?: string; nodeIds?: string[] }
   | { type: "chat/storage-get"; key: string }
   | { type: "chat/storage-set"; key: string; value: unknown }
   | { type: "chat/resize"; width: number; height: number }
-  | { type: "chat/select-node"; nodeId: string }
+  | { type: "chat/select-node"; nodeId: string; requestId?: string; fileKey?: string; figlinkFileId?: string }
+  | { type: "chat/open-node-url"; requestId: string; url: string }
   | { type: "chat/deselect-node"; nodeId: string };

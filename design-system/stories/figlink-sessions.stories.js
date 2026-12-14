@@ -13,7 +13,7 @@ export default {
   },
   parameters: {
     layout: 'centered',
-    docs: { description: { component: 'Actual SessionPicker dropdown: New session first, followed by the supplied sessions in the same order. Closed selection shows the title; popup items include agent and time metadata. The existing Select popup owns its keyboard behavior, hidden scrollbars and 384px height cap. Open and scroll normally to check it; no permanent radiolist, nested ScrollArea or simulated scroll-state classes. The static Storybook build passes; rendered and interaction checks are recorded separately in the verification notes.' } },
+    docs: { description: { component: 'Actual editable SessionPicker combobox. Type directly into the Session field to filter by title, agent, model or session ID, or use the dropdown arrow to browse. Choosing a row changes the selection; closing without choosing restores the selected title. FigLink and Native groups retain their metadata and activity marks. Includes empty results, keyboard navigation, and matching Light/Dark previews. Build and interaction evidence is recorded separately in the verification notes.' } },
   },
 };
 

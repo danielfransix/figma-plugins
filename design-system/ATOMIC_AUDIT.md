@@ -26,7 +26,7 @@ Generated from `atomic-map.json` (edit that file, then run `node scripts/gen-ato
 - QuoteChip
 - CommentChip
 
-## Molecules (25)
+## Molecules (24)
 
 - Select
 - SegmentedControl
@@ -50,7 +50,6 @@ Generated from `atomic-map.json` (edit that file, then run `node scripts/gen-ato
 - Markdown
 - QueuedMessages
 - AgentPicker
-- ShortcutControl
 - SessionPicker
 - ModelMenu
 

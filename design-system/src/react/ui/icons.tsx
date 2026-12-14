@@ -3,26 +3,59 @@ import { KIT_ICONS } from "../../icons.js";
 
 // Prefer the FigUI3 kit for shared UI actions. The remaining purposes have no
 // matching kit asset and use Phosphor. No icon fonts or network requests.
-export {
-  AsteriskIcon,
-  BrainIcon,
-  ChatCircleIcon as MessageSquareIcon,
-  ChecksIcon as CheckCheckIcon,
-  ClockIcon,
-  CodeIcon as CodeXmlIcon,
-  ArrowCounterClockwiseIcon as ResetIcon,
-  ArrowLeftIcon,
-  ArrowElbowDownLeftIcon as CornerDownLeftIcon,
-  ArrowElbowDownRightIcon as CornerDownRightIcon,
-  FileIcon,
-  ImageIcon,
-  InfoIcon,
-  PaperclipIcon,
-  QueueIcon,
-  SelectionIcon as BoxSelectIcon,
-  SmileyIcon as SmilePlusIcon,
-  SquareIcon,
+import {
+  AsteriskIcon as PhosphorAsteriskIcon,
+  BrainIcon as PhosphorBrainIcon,
+  ChatCircleIcon as PhosphorMessageSquareIcon,
+  ChecksIcon as PhosphorCheckCheckIcon,
+  ClockIcon as PhosphorClockIcon,
+  CodeIcon as PhosphorCodeXmlIcon,
+  ArrowCounterClockwiseIcon as PhosphorResetIcon,
+  ArrowLeftIcon as PhosphorArrowLeftIcon,
+  ArrowElbowDownLeftIcon as PhosphorCornerDownLeftIcon,
+  ArrowElbowDownRightIcon as PhosphorCornerDownRightIcon,
+  FileIcon as PhosphorFileIcon,
+  ImageIcon as PhosphorImageIcon,
+  InfoIcon as PhosphorInfoIcon,
+  PaperclipIcon as PhosphorPaperclipIcon,
+  QueueIcon as PhosphorQueueIcon,
+  SelectionIcon as PhosphorBoxSelectIcon,
+  SelectionPlusIcon as PhosphorSelectionPlusIcon,
+  SmileyIcon as PhosphorSmilePlusIcon,
+  SquareIcon as PhosphorSquareIcon,
+  QuotesIcon as PhosphorQuotesIcon,
+  type Icon,
+  type IconProps,
 } from "@phosphor-icons/react";
+
+// Compact icons need enough weight beside medium/semibold UI text. Keep an
+// explicit weight override for larger illustrations and filled state symbols.
+function compactIcon(Component: Icon) {
+  return function CompactIcon({ weight = "bold", ...props }: IconProps) {
+    return <Component weight={weight} {...props} />;
+  };
+}
+
+export const AsteriskIcon = compactIcon(PhosphorAsteriskIcon);
+export const BrainIcon = compactIcon(PhosphorBrainIcon);
+export const MessageSquareIcon = compactIcon(PhosphorMessageSquareIcon);
+export const CheckCheckIcon = compactIcon(PhosphorCheckCheckIcon);
+export const ClockIcon = compactIcon(PhosphorClockIcon);
+export const CodeXmlIcon = compactIcon(PhosphorCodeXmlIcon);
+export const ResetIcon = compactIcon(PhosphorResetIcon);
+export const ArrowLeftIcon = compactIcon(PhosphorArrowLeftIcon);
+export const CornerDownLeftIcon = compactIcon(PhosphorCornerDownLeftIcon);
+export const CornerDownRightIcon = compactIcon(PhosphorCornerDownRightIcon);
+export const FileIcon = compactIcon(PhosphorFileIcon);
+export const ImageIcon = compactIcon(PhosphorImageIcon);
+export const InfoIcon = compactIcon(PhosphorInfoIcon);
+export const PaperclipIcon = compactIcon(PhosphorPaperclipIcon);
+export const QueueIcon = compactIcon(PhosphorQueueIcon);
+export const BoxSelectIcon = compactIcon(PhosphorBoxSelectIcon);
+export const SelectionPlusIcon = compactIcon(PhosphorSelectionPlusIcon);
+export const SmilePlusIcon = compactIcon(PhosphorSmilePlusIcon);
+export const SquareIcon = compactIcon(PhosphorSquareIcon);
+export const QuotesIcon = compactIcon(PhosphorQuotesIcon);
 
 /** These SVG strings come only from the pinned, vendored kit. Normalize its
  * mask-oriented colors so inline SVGs inherit the current theme color. */

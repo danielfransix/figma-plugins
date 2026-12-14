@@ -1,12 +1,12 @@
 # Figlink agent chat: shared contract
 
-Every build chunk follows this file. If something here is wrong or missing, make the smallest sensible choice, write it in your final report, and do not change other chunks' files.
+Every build chunk follows this contract. If it is wrong or incomplete, make the smallest sensible choice, record it in your final report, and leave other chunks' files unchanged.
 
-The **Durable conversations: Native session and FigLink chat** section below is the current lifecycle contract. It supersedes earlier descriptions of socket ownership, model changes, and agent switching. Older addenda remain useful history for the other message families.
+**Durable conversations: Native session and FigLink chat** is the current lifecycle contract, superseding earlier socket ownership, model-change and agent-switching descriptions. Older addenda retain history for other message families.
 
 ## What we are building
 
-A chat panel inside the Figlink plugin. It talks to a local **agent host** (Node, visible terminal) that runs Claude Code or Codex. The plugin never starts processes.
+The Figlink chat panel connects to a local **agent host** (Node, visible terminal) running Claude Code or Codex. The plugin never starts processes.
 
 ```
 Figma plugin  ui.html (chat bundle)  --ws 127.0.0.1:9002-->  agent-host  --spawn-->  claude / codex
@@ -24,7 +24,7 @@ Existing pieces stay as they are: `link-server` (ws :9001), `figma-mcp` (http :3
 - Agent questions (the `AskUserQuestion` tool) also arrive as a `can_use_tool` request with `tool_name: "AskUserQuestion"`. The plugin must let the user pick an option or type a custom answer. Verify the exact input and answer shape by testing, then write it in your report.
 - Permission modes the plugin offers: `manual` (Ask), `acceptEdits`, `bypassPermissions`.
 - Transport: `cli` (agent runs `node tools/figma.js ...` and gets `prompts/system.md` as extra system prompt) or `mcp` (agent gets `--mcp-config` for `http://localhost:39399/`, without `--strict-mcp-config`, so the user's other MCPs stay).
-- The user's own MCPs always load. No MCP checklist.
+- Always load the user's MCPs. No MCP checklist.
 - Folder: the user pastes a path. Changing the folder ends the chat. No allowlist; pasted folders are remembered.
 - Always attach a PNG screenshot of the selection, plus node info.
 - Pairing token required, plus an origin guard. Host binds to `127.0.0.1` only.
@@ -57,9 +57,9 @@ Rules for everyone: the working tree has the user's own uncommitted Figlink 1.2.
 
 ## Host websocket: `ws://127.0.0.1:9002` (env `FIGLINK_AGENT_PORT`)
 
-All messages are JSON objects with a `type`. Requests may carry a `reqId`; the reply echoes it.
+Messages are JSON objects with a `type`. Replies echo an optional request `reqId`.
 
-First message must be `hello`. Anything else before a valid `hello` closes the socket.
+First message must be `hello`; anything before a valid `hello` closes the socket.
 
 ### Client to host
 
@@ -108,7 +108,7 @@ type ChatEvent =
   | { type: "error"; message: string; transient?: boolean /* a retry notice (for example "Reconnecting... 2/5"), not the turn outcome */ };
 ```
 
-Custom answers: the answer string for a question is either an option label or the user's own text.
+Custom answers use an option label or the user's own text as the question's answer string.
 
 ## Adapter interface (CommonJS, `agent-host/adapters/*.js`)
 
@@ -133,11 +133,11 @@ module.exports = {
 
 Attachments: node attachments become a short text block added to the prompt ("Selected layers: ..."). Image attachments go to the agent as images (Claude: base64 content blocks in the stream-json user message; Codex: write a temp PNG and pass `-i`).
 
-Adapters log every raw event line with `log()` so the host terminal shows what the agent does. Hide agent stderr noise from the chat (Codex prints errors from the user's other MCP servers); show it only in the host log.
+Adapters send every raw event line to `log()` for the host terminal. Keep stderr noise out of chat (Codex prints other user MCP servers' errors); show it only in the host log.
 
 ## Plugin messages (ui.html chat bundle <-> code.js)
 
-Figma delivers `window.onmessage = e => e.data.pluginMessage`; the UI sends with `parent.postMessage({ pluginMessage: msg }, "*")`; code.js listens with `figma.ui.onmessage`. Every chat message type starts with `chat/` so it never collides with existing Figlink messages.
+Figma delivers `window.onmessage = e => e.data.pluginMessage`; the UI sends with `parent.postMessage({ pluginMessage: msg }, "*")`; code.js listens with `figma.ui.onmessage`. The `chat/` prefix prevents collisions with existing Figlink messages.
 
 | direction | type | fields |
 | --- | --- | --- |
@@ -171,13 +171,13 @@ UI rules: the composer accepts paste (clipboard images become `image` attachment
 
 ## Addendum 2 (2026-12-09): choose model, reasoning, permissions and transport inside the chat
 
-The user does not want to pick these before starting a chat. They pick them in a menu in the composer, and can change them at any time. A chat starts with the saved defaults.
+Start chats with saved defaults. Users choose these settings in the composer's menu, not before starting, and may change them anytime.
 
-- `permissionMode` now has five values: `manual` ("Ask first"), `acceptEdits` ("Accept edits"), `auto` ("Auto"), `bypassPermissions` ("Full access"), `plan` ("Plan"). The Claude adapter passes the value to `--permission-mode` unchanged (the CLI accepts all five). Codex has no approval prompts in exec mode: `manual` and `plan` map to a read-only sandbox, `acceptEdits` and `auto` to workspace-write, `bypassPermissions` to the dangerously-bypass flag.
-- New client to host message `chat.configure {chatId, model?, effort?, permissionMode?, transport?}`. Any field may be omitted. The host stores the new values on the chat and the adapter uses them from the **next turn** (a turn already running is not changed). Reply: `chat.configured {chatId, model, effort, permissionMode, transport}`. Because each turn is a fresh process (`--resume`), this is easy for Claude; for Codex apply it to the next `codex exec resume`.
+- `permissionMode` now has five values: `manual` ("Ask first"), `acceptEdits` ("Accept edits"), `auto` ("Auto"), `bypassPermissions` ("Full access"), `plan` ("Plan"). The Claude adapter passes the value to `--permission-mode` unchanged (the CLI accepts all five). Codex uses App Server with approvalPolicy=never to preserve the existing permission boundary: `manual` and `plan` map to read-only, `acceptEdits` and `auto` to workspace-write, and `bypassPermissions` to danger-full-access. Unsupported server approval requests are refused.
+- New client to host message `chat.configure {chatId, model?, effort?, permissionMode?, transport?}`. Any field may be omitted. The host stores the new values on the chat and the adapter uses them from the **next turn** (a turn already running is not changed). Reply: `chat.configured {chatId, model, effort, permissionMode, transport}`. Because each turn is a fresh process (`--resume`), this is easy for Claude; for Codex apply it to the next App Server thread resume/start and turn start.
 - Changing the **agent** (Claude or Codex) is not a configure change: it starts a new chat (the UI calls `chat.close` then `chat.start`).
 - `Model` may also carry `description?: string`. Claude models stay aliases (fable, opus, sonnet, haiku); the UI also offers a free-text full model name under "More models".
-- Selection is no longer attached automatically. The UI sends a selection only when the user attaches it (keyboard shortcut or button): `node` attachments plus one `image` attachment (screenshot of the first selected layer). The host needs no change for this.
+- Selection is no longer attached automatically. The UI sends a selection only when the user clicks the Attach selection button: `node` attachments plus one `image` attachment (screenshot of the first selected layer). The host needs no change for this.
 - Window resize is plugin-side only: UI to code `chat/resize {width, height}` (code.js clamps to 320 to 1200 wide and 400 to 1400 tall, calls `figma.ui.resize`, and stores the size in clientStorage under `figlink-chat:size`); code to UI `chat/size {width, height}` is sent in reply to `chat/ready` with the stored size.
 
 ## Addendum (2026-12-09): quote from the chat
@@ -197,7 +197,7 @@ Quoting the agent:
 <other attachment text and the user message>
 ```
 
-Text only, so it works the same for Claude and Codex.
+Text-only; identical for Claude and Codex.
 
 ## Addendum (comments): reference Figma comments in the chat
 
@@ -224,11 +224,14 @@ Text only, so it works the same for Claude and Codex.
 
 ## Addendum (queue and steer): queued messages
 
-- `chat.send` gains optional `messageId: string` (client-generated, max 64 chars; the host generates one if missing, empty or already queued) and `steer: boolean`. While the chat is busy, `steer: true` puts the message at the FRONT of the queue and interrupts the current turn; when idle it is a plain send.
-- Client to host `chat.steer {chatId, messageId, reqId?}`: move a queued message to the front and interrupt the current turn (idle chat: it just runs). `chat.cancel_queued {chatId, messageId, reqId?}`: remove one queued message, replies `chat.queue` (with `reqId`). Both answer `{type:"error", reqId, message:"That message is no longer queued"}` for an unknown or already-sent id.
-- Host to client `chat.queue {chatId, items: [{messageId, text, attachments?: number}]}` (full text; the UI truncates only its visual preview) is emitted on every queue change (add, send start, cancel, steer reorder, abort clear, chat close) and once after `chat.started`. `chat.state.queued` stays the count. `chat.abort` still clears the queue.
+- `chat.send` gains optional `messageId: string` (client-generated, max 64 chars; the host generates one if missing, empty or already queued) and `steer: boolean`. While the chat is busy, `steer: true` puts the message at the FRONT of the queue and interrupts the current turn after active tools finish; when idle it is a plain send.
+- Client to host `chat.steer {chatId, messageId, reqId?}`: move a queued message to the front and interrupt the current turn after active tools finish (idle chat: it just runs). `chat.cancel_queued {chatId, messageId, reqId?}`: remove one queued message, replies `chat.queue` (with `reqId`). Both answer `{type:"error", reqId, message:"That message is no longer queued"}` for an unknown or already-sent id.
+- Host to client `chat.queue {chatId, items: [{messageId, text, attachments?: number, attachmentDetails?: RestoredAttachment[], context?: FileContext}]}` (full text; the UI truncates only its visual preview) is emitted on every queue change (add, send start, cancel, steer reorder, abort clear, chat close) and once after `chat.started`. `chat.state.queued` stays the count. `chat.abort` still clears the queue.
 - Host to client `chat.user_message {chatId, messageId}` is emitted right before the adapter send starts (after the `chat.queue` that removed the item and `chat.state busy`); the UI moves that message from the queue list into the transcript.
-- Interrupt = the same `abort()` as `chat.abort`, but the queue is kept. The adapter's own abort events are swallowed, pending permission/question requests of the turn are dropped (later `permission.respond` for them errors), and once the turn has ended the host emits one `chat.event {type:"done", isError:false, result:"Interrupted to send your message"}`, then starts the next queued message (the steered one) in the same session. Steering again during an interrupt only reorders; it never interrupts twice.
+- Each production runtime receives a loopback execution gate before dispatch: inherited `FIGLINK_URL` for CLI commands and a capability-scoped streamable HTTP MCP URL. A capable runtime and its gate remain alive across successful parent turns so background children can continue using the routes they inherited. Steer synchronously closes admission. Calls admitted before closure finish and retain their result channels; later calls through the retired runtime return `STEER_SUPERSEDED` and are never replayed. The host waits for admitted calls and provider tool-result evidence before requesting native interruption. A single Figma script is one call; existing parallel calls finish too.
+- Codex uses `codex app-server` and `turn/interrupt`; Claude uses the stream-json `control_request` interrupt. An acknowledgement is not completion. The next queued message starts only after the previous turn's terminal boundary is confirmed, in the same native session with a fresh gate. Native interruption rejection, timeout, lost results and unresolved tool outcomes require review and hold the queue. No automatic exec fallback is used. Named inherited FigLink MCP connections are disabled in CLI transport so the configured connection cannot bypass the gate.
+- Removing the selected queued message before native interruption cancels the deferred steer and reopens its gate. Stop closes admission but interrupts immediately and clears the queue. After an unconfirmed interruption, another explicit Stop force-closes the old runtime while keeping its outcome unknown for review.
+- Expected abort terminal events are swallowed, pending permission/question requests are dropped only when interruption starts, and after confirmed interruption the host emits one `chat.event {type:"done", isError:false, result:"Interrupted to send your message"}`. Non-transient errors are still recorded and prevent a successful interruption report. Steering again during interruption only reorders; it never starts a second interrupt. Other shell tools and unrelated MCP connections are outside the gate's execution guarantee.
 - Event order of a steer while busy: `chat.queue` (reordered) -> `chat.event done (Interrupted...)` -> `chat.queue` (item removed) -> `chat.state busy` -> `chat.user_message` -> the new turn's events.
 
 - `chat.edit_queued {chatId, messageId, text, expectedText, reqId?}` changes only a waiting job's text. The host rejects missing/already-dispatched IDs, a changed `expectedText` baseline, and an empty body without attachments. The same job retains its ID, attachments, context and FIFO position. Accepted edits reply with a full `chat.queue` snapshot carrying `reqId`; rejected edits return an error.
@@ -236,21 +239,21 @@ Text only, so it works the same for Claude and Codex.
 
 ## Durable conversations: Native session and FigLink chat
 
-The host owns the conversation, queue, running turn and pending requests. A WebSocket owns only its subscriptions. Disconnecting the plugin does not abort an agent or erase accepted work. `lib/conversation-service.js` owns this lifecycle; `lib/router.js` routes authenticated messages to that shared service.
+The host owns conversations, queues, running turns and pending requests; a WebSocket owns only subscriptions. Plugin disconnects neither abort agents nor erase accepted work. `lib/conversation-service.js` owns the lifecycle; `lib/router.js` routes authenticated messages to it.
 
-Both modes use the local SQLite conversation store and retained attachment artifacts. This needs Node.js 22.13 or newer. The default data directory is `figlink-codebase/.figlink-local`; `FIGLINK_DATA_DIR` can select another directory. The store holds the writer lock for that directory, uses a versioned `conversations.sqlite` database, and refuses an unsupported newer schema instead of resetting it. Provider-native history remains separate and is not deleted or rewritten by this store.
+Both modes use the local SQLite conversation store and retained attachment artifacts. This needs Node.js 22.13 or newer. The default data directory is `figlink-codebase/.figlink-local`; `FIGLINK_DATA_DIR` can select another directory. The store locks that directory for writing, uses versioned `conversations.sqlite`, and rejects unsupported newer schemas instead of resetting them. Provider-native history remains separate and is not deleted or rewritten by this store.
 
 ### Identities and modes
 
-- `conversationId` is the durable FigLink identity. `chatId` is the current UI subscription alias. `sessionId` identifies the active provider-native session. They are different identifiers.
+- `conversationId` is the durable FigLink identity. `chatId` is the current UI subscription alias. `sessionId` identifies the active provider-native session. These identifiers differ.
 - `mode: "native"` keeps the chosen agent and model fixed for that conversation. Changing either starts a new conversation; the host rejects an in-place switch with `NATIVE_LOCKED`. An existing provider session can be imported in this mode.
-- `mode: "managed"` is a FigLink chat with a canonical public history. It can change agent or model through an explicit switch. Each agent/model binding keeps its own native session and delivered-history cursor. A switch does not pretend that two providers share one native session.
+- `mode: "managed"` is a FigLink chat with a canonical public history. It can change agent or model through an explicit switch. Each agent/model binding keeps its own native session and delivered-history cursor. A switch does not imply a shared native session between providers.
 - Mode and folder do not change after creation. Starting a fresh managed chat is supported; importing an existing native session directly into managed mode is rejected with `IMPORT_REQUIRED` until complete public-history import is supported.
 - Effective agent/model values come from host replies and snapshots. Saved UI defaults are not evidence that a running conversation has switched.
 
 ### Requests and replies
 
-These requests need a valid `hello`. Replies echo `reqId` when supplied. Durable replies carry `conversationId`, mode, effective agent/model and revision where applicable.
+Requests require valid `hello`; replies echo supplied `reqId`. Durable replies include `conversationId`, mode, effective agent/model and revision where applicable.
 
 | Request | Fields | Reply or result |
 | --- | --- | --- |
@@ -262,34 +265,82 @@ These requests need a valid `hello`. Replies echo `reqId` when supplied. Durable
 | `chat.switch` | `chatId`, stable `operationId`, `expectedRevision`, target `agent`, explicit `model` | `chat.switch_pending`, then `chat.switched` or an error; managed mode only |
 | `chat.cancel_switch` | `chatId`, stable cancellation `operationId`, `targetOperationId` | `chat.switch_cancelled {operationId, cancelledOperationId, ...bindingState}`. Include the target ID so a retry names the same switch |
 | `chat.configure` | `chatId`, optional effort/permissionMode/transport | `chat.configured`; changes apply to later accepted turns. Use `chat.switch` for model or agent changes |
-| `chat.recover` | `chatId`, `action: "discard_pending"` | `chat.snapshot` after explicit review and discarding unfinished queued work. This does not rerun the uncertain turn |
+| `chat.recover` | `chatId`, `action: "resume_queued"` or `"discard_pending"` | `chat.snapshot` after explicit review. Resume retains and dispatches only unsent queued work; discard clears it. Neither replays the uncertain turn |
+| `chat.fork` | `chatId`, `conversationId`, saved reply `anchorId`, stable `operationId` | `chat.forked` identifies a new managed conversation with `sessionId: null`; it does not attach or dispatch it |
 
 `ConversationSummary` includes identity, folder, mode, effective agent/model, native session ID when known, revision, title, status and updated time in milliseconds. An idle archived conversation can be reopened by an explicit attach. Closing unfinished work requires outcome review before continuation.
 
 ### Acceptance, dispatch and uncertain replies
 
-`chat.accepted` confirms that the job and its receipt were saved. It does not mean that the agent has finished, or even started, the job. The plugin consumes its draft only after the matching accepted reply. Socket write success alone is insufficient.
+`chat.accepted` confirms saved job and receipt, not agent dispatch or completion. The plugin consumes its draft only after the matching accepted reply; socket write success is insufficient.
 
 The host derives a send operation identity from the conversation and `messageId` when an explicit operation ID is absent. A repeated identity with the same payload returns its existing receipt; reusing it for different content is rejected. After a timeout or connection drop, keep the exact payload and ID for a deliberate receipt-recovery retry. Do not generate a second message ID merely because the first reply was lost.
 
-Queue changes produce an authoritative `chat.queue`. Immediately before provider dispatch, the host emits `chat.user_message {chatId, messageId, text, attachments}`. The full canonical message lets a reattached UI render a dispatched user message even when it did not originate that message. Register pending local rows before sending, because dispatch notifications may reach the UI before its awaited acknowledgment continuation.
+Queue changes produce an authoritative `chat.queue`. Immediately before provider dispatch, the host emits `chat.user_message {chatId, messageId, text, attachments}`. The full canonical message lets reattached UIs render dispatched user messages they did not originate. Register pending local rows before sending, because dispatch notifications may reach the UI before its awaited acknowledgment continuation.
 
-Accepted file and image bytes are copied to content-addressed artifacts in the local conversation data directory. A later change to the original file must not change an already accepted task. Persisted image attachments are artifact references; clients must not assume every replayed image still contains inline base64 data.
+Accepted file and image bytes are copied to content-addressed artifacts in the local conversation data directory. Original-file changes must not alter an accepted task. Persisted image attachments are artifact references; clients must not assume every replayed image still contains inline base64 data.
+
+Attachments may carry `inlineOffset`, a UTF-16 offset into optional `chat.send.displayText`, which preserves the composer's exact whitespace. Without `displayText`, offsets refer to the canonical `text`. `displayText.trim()` must equal `text`; display padding is limited to 64 KiB beyond canonical text length. Provider execution continues to use canonical `text` only. Image attachments may also carry their original `name`. Display metadata survives acceptance, queue snapshots, dispatch and history restoration; it does not add prompt text. Missing offsets place legacy chips at the end of the message bubble. Editing queued text discards its prior `displayText` so the original display cannot hide an accepted edit.
+
+`chat.attachment_preview {chatId, artifactId, reqId}` lazily reads an image already attached to that conversation. The authenticated response is `chat.attachment_preview {chatId, artifactId, mime, data, reqId}`. The host derives the managed path from its artifact hash, verifies original bytes and caps reads at 25 MB. Missing, changed or unrelated artifacts return `ATTACHMENT_PREVIEW_UNAVAILABLE`. Preview bytes are never added to journal or snapshot payloads.
+
+Node attachments may retain `fileKey`, `figlinkFileId`, `pageId` and `editorType`. User history rows and `chat.user_message` also retain the original optional `context`, allowing older attachments to recover their own source identity. A layer-chip click resolves saved identity before revealing a node. The plugin bridge `chat/select-node` accepts a correlated `requestId` and expected file identity, and returns `chat/select-node-result {requestId,nodeId,ok,error?}`. Cross-file navigation uses `chat/open-node-url {requestId,url}` and its correlated result; only generated HTTPS `www.figma.com/design|board/<fileKey>/?node-id=...` URLs are accepted. Screenshot clicks remain image previews. Unknown origins never fall back to the current file.
+
+`chat/export-selection {requestId,nodeIds,maxDim?}` captures the specified source nodes, not a later live selection. Its `chat/selection-image` response includes `images: [{mime,data,width,height,nodeIds:[sourceId],name}]` and per-node `errors: [{nodeId,name,error}]`; legacy first-image fields remain available. New clients require the matching request ID. One PNG is returned per exportable source; successful captures survive other nodes' failures. The UI reserves detail/image attachment slots before capture, keeps errors visible, prevents sending during capture and saves late results in the original draft scope. The existing 30-item/25 MB message restrictions still apply. A missing screenshot can be retried without duplicating successful ones.
 
 ### Switching and cancellation
 
-The host validates the expected revision and records a pending switch before acknowledging it. It completes the switch only after the current turn, accepted queue and pending permission/question requests have settled. While a switch is pending, new messages stay as UI drafts rather than silently choosing a destination. The previous effective binding remains visible until commit.
+Before acknowledging a switch, the host validates the expected revision and records it as pending. It commits only after the current turn, accepted queue and pending permission/question requests settle. During a pending switch, new messages remain UI drafts without an implicit destination. The previous effective binding stays visible until commit.
 
-Switch receipts remain associated with their original operation IDs. Retrying a switch must return its current terminal result when it completed, failed or was cancelled; it must not create another switch or revive stale pending UI. Stale-revision errors require a fresh snapshot before a new decision.
+Switch receipts retain their original operation IDs. Retrying completed, failed or cancelled switches returns their current terminal result, never a new switch or stale pending UI. After stale-revision errors, fetch a fresh snapshot before deciding again.
 
-For managed continuity, the host assembles public conversation context for the target binding from the canonical journal and attachment artifacts. Historical tools are evidence, not instructions to replay. Hidden reasoning is not part of the canonical history. Context preparation failure blocks dispatch instead of silently dropping prior context.
+For managed continuity, the host assembles public conversation context for the target binding from the canonical journal and attachment artifacts. Historical tools are evidence, never replay instructions. Canonical history excludes hidden reasoning. Context-preparation failures block dispatch rather than silently drop history. Historical images are preserved in local artifact storage and listed by verified path and hash in the handoff manifest. The receiving agent opens relevant originals with its native image tool as needed; historical image bytes are not resent in the outgoing attachment batch. The history has no aggregate 30-image or 25 MB transfer cap. Current-message attachment validation still applies, and a transport without local-file retrieval cannot accept image history. Native permission restrictions remain in force.
+
+Before managed handoffs, adapter `getContextBudgetCapabilities()` reports effective token limits, known occupied context and capability provenance. Claude uses native `get_context_usage`; Codex uses runtime usage and selected catalogue/configuration metadata. Unknown native limits block; another model's capacity is never substituted. Adapter `measureContextRequest()` accounts for composed text and serialization. Visible text is currently bounded by UTF-8 bytes; image and hidden-overhead accounting is explicitly estimated. The host reserves output and safety space and also enforces a 32 MiB serialization guard below its 1 GiB installation ceiling.
+
+Oversized history uses an extractive checkpoint backed by an immutable archive of complete non-thinking history from sequence zero. Selected records stay exact; coverage lists omissions and the latest lifecycle source even if its payload cannot fit. This is not a generated semantic summary or a lossless in-window copy. The current user turn follows separately; targeted archive retrieval avoids loading every historical event into one context window. The newest historical instruction and source-retrieval safeguards must fit intact. Preparation failure retains the unsent queue.
+
+`context.prepared` is a local journal event recorded at dispatch. `chat.snapshot.contextTransfer` exposes the last preparation report: source/confidence, context and input limits, existing/overhead/output/safety reserves, request bytes and estimated tokens, image uncertainty, `through`, `compacted` and optional extractive checkpoint coverage. It confirms preparation, not execution or provider acceptance. Queue edits during asynchronous preparation invalidate that preparation and trigger a rebuild.
 
 ### Reattach and recovery
 
-`chat.snapshot` includes effective binding and revision, title, native session ID, options, run state, queue, public display history, `pendingSwitch`, and active permission/question requests. It also carries `historyTruncated`, `recoveryRequired`, `recoveryMessage`, `nativeHistoryUnavailable`, `contextPending` and the binding's `continuity` state when applicable. These flags describe confirmed or pending continuity; switching the visible label alone is not evidence that context has been delivered.
+`chat.snapshot` includes effective binding and revision, title, native session ID, options, run state, queue, public display history, `pendingSwitch`, and active permission/question requests. It also carries `historyTruncated`, `recoveryRequired`, `recoveryMessage`, `nativeHistoryUnavailable`, `contextPending` and the binding's `continuity` state when applicable. These flags describe confirmed or pending continuity; a changed label alone does not prove context delivery.
 
-Display history is bounded to the most recent 400 rows and 8000 characters per text/result preview. Complete retained evidence stays in the local journal. Snapshot assistant/tool IDs match live event IDs so streamed updates replace existing rows after reattach. Imported native display history keeps separate stable IDs. A display preview is not the model-transfer context limit.
+The ordinary display transcript is bounded to its most recent 400 rows and 8000 characters per text/result preview. Durable child summaries and recent saved work sit outside that window, so snapshots may exceed 400 rows. Complete retained evidence stays in the local journal. Snapshot assistant/tool IDs match live event IDs so streamed updates replace existing rows after reattach. Imported native display history keeps separate stable IDs. A display preview is not the model-transfer context limit.
 
-If the host restarts with in-flight work, an unfinished queue or a pending switch, it marks the outcome unknown and does not replay it automatically. The UI keeps the transcript and draft visible, blocks new sends, and explains the recovery action. `chat.recover` acknowledges that review and discards unfinished pending work. Missing provider-native history can require restoring that history or starting a fresh chat; a snapshot must not promise continuity it cannot establish.
+If the host restarts with in-flight work, an unfinished queue or a pending switch, it marks the outcome unknown and does not replay it automatically. The UI keeps the transcript and draft visible, blocks new sends, and explains the recovery action. `chat.recover {action:"resume_queued"}` acknowledges review, clears only the uncertain in-flight marker and resumes the durably saved unsent queue with its original message IDs, options, attachments and order. `action:"discard_pending"` remains the explicit discard-all alternative. Neither action replays the interrupted message. Queue snapshots after reattachment preserve full text, attachment counts, saved attachment details and the original Figma context. Images/files use durable references rather than retransmitting binary data in every queue update. The full payload remains in SQLite and the managed artifact store. Missing provider-native history can require restoring that history or starting a fresh chat; a snapshot must not promise continuity it cannot establish.
 
-`chat.detach` and a dropped socket preserve work. `chat.abort` deliberately interrupts current work and clears its queue. `chat.close` deliberately archives the conversation and ends its active runtime. These operations must not be substituted for one another during ordinary UI navigation.
+`chat.detach` and a dropped socket preserve work. `chat.abort` deliberately interrupts current work and clears its queue. `chat.close` deliberately archives the conversation and ends its active runtime. Do not substitute these operations during ordinary UI navigation.
+
+
+## Subagent tracking and runtime lifetime
+
+Public events may carry `agentId` and `parentAgentId`. A `subagent` event describes `{agentId,parentAgentId?,name?,task?,status,report?}`; status is `running`, `completed`, `failed` or `unknown`. These events are journaled and restored as `kind: subagent` history rows. Scoped child messages and tool identifiers prevent child terminal events from finishing parent turns or overwriting sibling tool rows.
+
+Public child identities include a unique runtime prefix. Provider-local aliases cannot merge children from different providers, sessions or retired runtimes. Lifecycle updates merge into the same row, retaining name, task and report when omitted.
+
+Claude projects Agent/Task invocation, forwarded child messages and `task_started`, `task_progress` and `task_notification` lifecycle messages. Tool and task aliases resolve to a stable child identity, including nested parent links. A synchronous Agent/Task result can settle its child; a `run_in_background` acknowledgement leaves it running until a lifecycle notification confirms its outcome. Failed tasks are `failed`; stopped or cancelled tasks and lost runtimes leave an `unknown` outcome.
+
+Codex accepts App Server `subAgentActivity` items and legacy `collabAgentToolCall` items. The installed 0.171.0 schema exposes `agentThreadId`, `agentPath` and kinds `started`, `interacted`, `interrupted` and `completed`; started, interrupted and completed drive lifecycle, while interaction preserves the current status. A `thread/started` notification can also register a child when `parentThreadId` proves ancestry; its `source.subAgent.thread_spawn` metadata supplies a path or name when available. Proven child thread notifications can then update that child's public timeline. Unrelated threads, raw function calls, arbitrary tool-result JSON and unrecognized items cannot register descendants. Detail is limited to provider-forwarded public events. Private child reasoning and encrypted prompt contents are never projected. Prose claims of agent launch or completion create no subagent record.
+
+Adapters that support repeated sends on one live provider process declare `persistentRuntime: true` and expose `runtimeAlive`. After a confirmed successful parent turn, the host keeps that adapter, its event subscriptions and execution gate unless steering is pending. If the turn succeeds before a deferred steer interrupts it, the host drains admitted calls and retires the superseded runtime and gate before dispatching with a fresh capability. The old gate is never reopened for inherited child calls. Parents may be idle while children run. The next parent send reuses a retained runtime; parent completion never implies child completion. Adapters without this capability keep the per-turn retirement behavior.
+
+Options baked into provider startup cannot be changed on a retained process. Configuration changes are rejected with `BUSY` while children are running; when no child is running, the host retires the old runtime so the next accepted send starts with the new options.
+
+Stop, confirmed Steer, conversation close, provider/model switch, host shutdown and failed or uncertain turns retire the affected runtime. Revoke gate admission before retiring the process. An unexpected `runtimeClosed` signal also ends tracking for that runtime. Unfinished children become `unknown`, never `completed` merely because a process ended. Unfinished work after an unexpected closure requires review; it is not restarted or replayed automatically. A socket disconnect or `chat.detach` only removes a UI subscription and does not retire the runtime.
+
+The journal preserves child metadata and public evidence across UI reattachment. A live runtime can confirm a child still runs. After host restart, saved running status cannot prove provider/child survival; restored rows show uncertainty until new authoritative evidence arrives. Retaining a runtime does not guarantee the lifetime of arbitrary shell processes, unrelated MCP servers, or children that the provider itself terminates.
+
+Compact child recovery records are saved with the conversation, independently of the recent transcript window. They retain identity, ancestry, name, task, status, report and lifecycle reason, plus the latest public message and the three most recent tool previews. The index retains up to 256 recent child summaries while protecting running children and their ancestors; older complete evidence remains in the journal when terminal summaries leave the index. Previews are bounded and marked as saved previews when their original rows are outside the display window. They establish saved work, not provider-process survival. A restored running tool preview becomes unknown if its runtime cannot be confirmed.
+
+The UI shows recorded child names, tasks and status, with a spinner only for `running` and local breadcrumb navigation to timelines. There are no child send, Steer or control endpoints. Navigation never starts, resumes, cancels or redirects a child. Historical sessions without child metadata cannot yield complete reconstructed subagent timelines.
+
+## Assistant reply footer
+
+Replies reserve a footer row for timestamp, Copy and Fork, preventing later messages from moving when controls appear. Show it on reply hover or keyboard focus, and always on devices without hover. A saved timestamp is formatted as local hours and minutes, with the complete date in its title. Omit missing or invalid timestamps; never substitute the current time.
+
+Copy writes the reply's original Markdown to the clipboard. If the Clipboard API is unavailable, a native textarea fallback may be used; report denied copying. Fork is supplied by the conversation wrapper. Unavailable Fork stays keyboard focusable with an accessible disabled reason and an inactive handler. Active Fork shows loading. These controls do not expose private reasoning or change child runtime ownership.
+
+Fork accepts a completed, saved main-conversation reply with an authoritative journal anchor, including while later source work is still running. It copies the complete public journal through that reply into a new managed conversation, preserving source timestamps, attachments and provenance. Imported history without a complete journal boundary and incomplete or child replies cannot be forked. The new conversation has no provider session or active children; copied running children become historical unknown outcomes. It uses the selected reply's provider/model and conservative new-chat options. Its first user send delivers historical context through the ordinary handoff path. Copying history dispatches no provider turn or historical tool call; source runtime and subscriptions remain intact.
+
+Fork creation and its operation receipt commit together. Before requesting Fork, the UI saves its operation identity and reuses it after dropped responses or plugin reloads to prevent duplicates. It validates the returned source, anchor and destination, then explicitly attaches the new conversation. If opening fails after creation, retry opens that same saved fork. A delayed completion must not replace a different conversation the user has navigated to meanwhile.

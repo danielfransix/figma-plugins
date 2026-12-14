@@ -137,6 +137,10 @@ if (fileIdentity.idSource === 'ephemeral') {
 
 const CHAT_STORAGE_PREFIX = 'figlink-chat:';
 const CHAT_MAX_NODES = 50;
+// Keep capture batches within the host's attachment image/count limits. The
+// client additionally reserves message slots for node details and other drafts.
+const CHAT_MAX_SELECTION_IMAGES = 30;
+const CHAT_MAX_SELECTION_IMAGE_BYTES = 25 * 1024 * 1024;
 let chatSelectionTimer = null;
 
 function chatSelectionPayload() {
@@ -168,6 +172,7 @@ function chatFileInfoPayload() {
     figlinkFileId: fileIdentity.fileKey,
     editorType: EDITOR_TYPE,
     page: figma.currentPage ? figma.currentPage.name : undefined,
+    pageId: figma.currentPage ? figma.currentPage.id : undefined,
   };
   if (figma.fileKey) info.fileKey = figma.fileKey;
   return info;
@@ -187,24 +192,57 @@ if (typeof figma.on === 'function') figma.on('selectionchange', () => {
   }, 150);
 });
 
-async function chatExportSelection(maxDim) {
-  const sel = Array.from((figma.currentPage && figma.currentPage.selection) || []);
-  if (sel.length === 0) return { type: 'chat/selection-image', error: 'Nothing is selected.' };
-  const limit = Number(maxDim) > 0 ? Number(maxDim) : 1024;
-  // Figma can only export one node per call, so with several selected we export the first.
-  const node = sel[0];
-  const longest = Math.max(node.width || 0, node.height || 0);
-  const scale = longest > 0 ? Math.min(2, limit / longest) : 1;
-  const res = await exportNodeAsImage(node, { format: 'PNG', scale });
-  const out = {
-    type: 'chat/selection-image',
-    mime: 'image/png',
-    data: res.data,
-    width: res.metadata.width,
-    height: res.metadata.height,
-    nodeIds: [node.id],
-  };
-  if (sel.length > 1) out.note = 'Exported the first of ' + sel.length + ' selected nodes.';
+async function chatExportSelection(maxDim, nodeIds) {
+  // Copy requested IDs/live references immediately. Neither later canvas
+  // selections nor a rename while an earlier layer exports changes this batch.
+  const requested = Array.isArray(nodeIds) ? Array.from(nodeIds) : null;
+  const live = requested ? null : Array.from((figma.currentPage && figma.currentPage.selection) || []);
+  const entries = requested ? await Promise.all(requested.map(async (id) => {
+    try {
+      if (typeof id !== 'string' || !id.trim() || id !== id.trim()) throw new Error('A valid captured layer id is required.');
+      const node = await figma.getNodeByIdAsync(id);
+      if (!node || node.removed) throw new Error('This captured layer no longer exists in this file.');
+      return { node };
+    } catch (err) { return { id: typeof id === 'string' ? id : '', error: (err && err.message) || String(err) }; }
+  })) : live.map(node => ({ node }));
+  const captured = entries.map(entry => entry.node ? {
+    node: entry.node, id: entry.node.id, name: entry.node.name,
+    width: entry.node.width, height: entry.node.height,
+  } : entry);
+  const out = { type: 'chat/selection-image', nodeIds: captured.map(entry => entry.id), images: [], errors: [] };
+  if (!captured.length) return Object.assign(out, { error: 'Nothing is selected.' });
+  const requestedLimit = Number(maxDim);
+  const limit = Number.isFinite(requestedLimit) && requestedLimit > 0 ? Math.min(4000, requestedLimit) : 1024;
+  const seen = new Set();
+  let totalBytes = 0;
+  for (const entry of captured) {
+    try {
+      if (entry.error) throw new Error(entry.error);
+      if (seen.has(entry.id)) continue;
+      seen.add(entry.id);
+      if (!entry.node || entry.node.removed) throw new Error('This captured layer no longer exists in this file.');
+      if (typeof entry.node.exportAsync !== 'function' || entry.node.type === 'PAGE' || entry.node.type === 'DOCUMENT') throw new Error('This layer does not support PNG export.');
+      if (out.images.length >= CHAT_MAX_SELECTION_IMAGES) throw new Error('The screenshot batch reached the limit of 30 images. Attach the remaining layers in another message.');
+      const longest = Math.max(entry.width || 0, entry.height || 0);
+      const scale = longest > 0 ? Math.min(2, limit / longest) : 1;
+      const res = await exportNodeAsImage(entry.node, { format: 'PNG', scale });
+      if (typeof res.data !== 'string' || !res.data.length) throw new Error('PNG export returned no image data.');
+      const padding = res.data.endsWith('==') ? 2 : res.data.endsWith('=') ? 1 : 0;
+      const size = Math.floor(res.data.length * 3 / 4) - padding;
+      if (size > CHAT_MAX_SELECTION_IMAGE_BYTES || totalBytes + size > CHAT_MAX_SELECTION_IMAGE_BYTES) throw new Error('This screenshot would exceed the 25 MB image limit for one message. Attach it in another message.');
+      totalBytes += size;
+      out.images.push({ mime: 'image/png', data: res.data, width: res.metadata.width, height: res.metadata.height,
+        nodeIds: [entry.id], name: (entry.name || 'Selection') + '.png' });
+    } catch (err) {
+      out.errors.push({ nodeId: entry.id, name: entry.name || entry.id || 'Unknown layer', error: (err && err.message) || String(err) });
+    }
+  }
+  // Old clients can still read a single successful image. New clients use the
+  // batch arrays, including explicit per-layer errors when only part succeeds.
+  if (out.images.length) {
+    const first = out.images[0];
+    out.mime = first.mime; out.data = first.data; out.width = first.width; out.height = first.height;
+  } else out.error = out.errors.map(entry => entry.name + ': ' + entry.error).join('; ') || 'No selected layer could be exported.';
   return out;
 }
 
@@ -220,10 +258,13 @@ function clampChatSize(width, height) {
 }
 
 // Select a layer by id (used by comment chips), switching page when needed.
-async function chatSelectNode(nodeId) {
+async function chatSelectNode(nodeId, expected) {
   const result = (ok, error) => (ok ? { type: 'chat/select-node-result', ok: true } : { type: 'chat/select-node-result', ok: false, error });
   try {
+    if (expected && ((expected.figlinkFileId && expected.figlinkFileId !== fileIdentity.fileKey) || (expected.fileKey && figma.fileKey && expected.fileKey !== figma.fileKey))) return result(false, 'This attachment belongs to a different Figma file. Open its original file and try again.');
+    if (expected && expected.fileKey && !figma.fileKey && !expected.figlinkFileId) return result(false, 'The current file identity cannot be verified. Reattach the layer from its original file.');
     const node = nodeId ? await figma.getNodeByIdAsync(String(nodeId)) : null;
+    if (expected && expected.figlinkFileId && expected.figlinkFileId !== fileIdentity.fileKey) return result(false, 'The active file changed before the layer could be selected. Try again.');
     if (!node || node.removed) return result(false, 'That layer no longer exists in this file.');
     let page = node;
     while (page && page.type !== 'PAGE') page = page.parent;
@@ -282,11 +323,19 @@ async function handleChatMessage(msg) {
         figma.clientStorage.setAsync(CHAT_STORAGE_PREFIX + 'size', size).catch(() => {});
       }, 400);
     } else if (msg.type === 'chat/select-node') {
-      figma.ui.postMessage(await chatSelectNode(msg.nodeId));
+      figma.ui.postMessage({ ...(await chatSelectNode(msg.nodeId, msg)), requestId: msg.requestId, nodeId: msg.nodeId });
+    } else if (msg.type === 'chat/open-node-url') {
+      const reply = { type: 'chat/open-node-url-result', requestId: msg.requestId, ok: false };
+      try {
+        if (typeof msg.url !== 'string' || msg.url.length > 2048 || !/^https:\/\/www\.figma\.com\/(design|board)\/[A-Za-z0-9]+\/\?node-id=[A-Za-z0-9%._~!-]+$/.test(msg.url)) throw new Error('This attachment has no valid Figma layer link.');
+        await figma.openExternal(msg.url);
+        reply.ok = true;
+      } catch (err) { reply.error = (err && err.message) || String(err); }
+      figma.ui.postMessage(reply);
     } else if (msg.type === 'chat/deselect-node') {
       figma.ui.postMessage(chatDeselectNode(msg.nodeId));
     } else if (msg.type === 'chat/export-selection') {
-      figma.ui.postMessage(await chatExportSelection(msg.maxDim));
+      figma.ui.postMessage({ ...(await chatExportSelection(msg.maxDim, msg.nodeIds)), requestId: msg.requestId });
     } else if (msg.type === 'chat/storage-get') {
       const value = await figma.clientStorage.getAsync(CHAT_STORAGE_PREFIX + msg.key);
       figma.ui.postMessage({ type: 'chat/storage-value', key: msg.key, value: value === undefined ? null : value });
@@ -296,7 +345,7 @@ async function handleChatMessage(msg) {
     }
   } catch (err) {
     if (msg.type === 'chat/export-selection') {
-      figma.ui.postMessage({ type: 'chat/selection-image', error: (err && err.message) || String(err) });
+      figma.ui.postMessage({ type: 'chat/selection-image', requestId: msg.requestId, error: (err && err.message) || String(err) });
     } else {
       logToUi('warn', 'chat: ' + ((err && err.message) || String(err)));
     }

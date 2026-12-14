@@ -22,7 +22,6 @@ import { ToolActivityGroupExample } from '../examples/ToolActivityGroupExample.t
 import { MarkdownExample } from '../examples/MarkdownExample.tsx';
 import { QueuedMessagesExample } from '../examples/QueuedMessagesExample.tsx';
 import { AgentPickerExample } from '../examples/AgentPickerExample.tsx';
-import { ShortcutControlExample } from '../examples/ShortcutControlExample.tsx';
 import { SessionPickerExample } from '../examples/SessionPickerExample.tsx';
 import { ModelMenuExample } from '../examples/ModelMenuExample.tsx';
 
@@ -50,6 +49,5 @@ export const ToolActivityGroup = { render: () => themedPair(ToolActivityGroupExa
 export const Markdown = { render: () => themedPair(MarkdownExample) };
 export const QueuedMessages = { render: () => themedPair(QueuedMessagesExample) };
 export const AgentPicker = { render: () => themedPair(AgentPickerExample) };
-export const ShortcutControl = { render: () => themedPair(ShortcutControlExample) };
 export const SessionPicker = { render: () => themedPair(SessionPickerExample) };
 export const ModelMenu = { render: () => themedPair(ModelMenuExample) };

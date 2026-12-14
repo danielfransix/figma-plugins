@@ -4,7 +4,7 @@ import { MessageSquareIcon } from "@ds/ui/icons"
 export function ChatEmptyStateExample() {
   return (
     <ChatEmptyState
-      icon={<MessageSquareIcon />}
+      icon={<MessageSquareIcon weight="regular" />}
       title="Start a conversation"
     />
   )

@@ -12,11 +12,11 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "@ds
 import { chatActions, useStore } from "@/host/useStore.ts";
 import type { AgentId } from "@/host/protocol.ts";
 import type { FolderCheck } from "@/host/store.ts";
-import { ShortcutControl } from "@/components/shortcut/ShortcutControl.tsx";
 import { ConnectionPanel } from "./ConnectionPanel.tsx";
 import { ExternalSelection } from "./ExternalSelection.tsx";
 import { SessionPicker } from "./SessionPicker.tsx";
 import type { PickedSession, TaggedSession } from "./SessionPicker.tsx";
+import { openChatFromSetup } from "./setup-navigation.ts";
 import {
   cleanFolderInput,
   shortFolder,
@@ -284,7 +284,7 @@ function FolderSection(props: {
   );
 }
 
-function SetupPanel() {
+function SetupPanel({ onChatReady }: { onChatReady?: () => void } = {}) {
   const placement = useStore((s) => s.settings.placement);
   const agent = useStore((s) => s.settings.agent);
   const mode = useStore((s) => s.settings.mode);
@@ -296,6 +296,7 @@ function SetupPanel() {
   const checking = useStore((s) => s.folderChecking);
   const starting = useStore((s) => !!s.activeChat?.starting);
   const lastError = useStore((s) => s.lastError);
+  const resumeError = useStore((s) => s.activeChat?.resumeError);
   const actions = chatActions();
   const contextId = useId();
 
@@ -377,16 +378,16 @@ function SetupPanel() {
                     </Field>
                   )}
                   <div className="flex flex-col gap-x-1 gap-y-[var(--ds-vspace-1)]">
-                    {lastError ? <p className="text-destructive-foreground text-xs" role="alert">{lastError} Try again, or choose another session.</p> : null}
+                    {lastError || resumeError ? <p className="text-destructive-foreground text-xs" role="alert">{lastError || resumeError} Try again, or choose another session.</p> : null}
                     <Button disabled={!canStart} className="w-full" size="default" onClick={() => {
-                      void actions.startChat({
+                      void openChatFromSetup(() => actions.startChat({
                         sessionId: effectivePicked?.conversationId ? undefined : effectivePicked?.id,
                         conversationId: effectivePicked?.conversationId,
                         mode: effectivePicked ? effectivePicked.mode || "native" : mode || "native",
                         agent: effectiveAgent,
                         model: effectivePicked?.model,
                         title: effectivePicked?.title,
-                      });
+                      }), onChatReady);
                     }}>
                       {starting ? "Starting…" : checking ? "Checking folder…" : effectivePicked ? "Resume chat" : "Start chat"}
                     </Button>
@@ -395,15 +396,6 @@ function SetupPanel() {
               ) : null}
             </section>
           ) : null}
-          <details className="ds-section text-xs text-muted-foreground [&>:not(summary)]:ms-1.5 [&>:not(summary)]:border-s [&>:not(summary)]:border-border [&>:not(summary)]:ps-3">
-            <DisclosureSummary>Settings</DisclosureSummary>
-            <div className="mt-[var(--ds-vgap-related,10px)] flex flex-col gap-x-[var(--ds-gap-group,16px)] gap-y-[var(--ds-vgap-group,20px)]">
-              <div className="flex flex-col gap-x-1 gap-y-[var(--ds-vspace-1)]">
-                <Label>Selection shortcut</Label>
-                <ShortcutControl />
-              </div>
-            </div>
-          </details>
         </>
       ) : null}
     </div>

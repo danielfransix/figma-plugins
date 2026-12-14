@@ -13,10 +13,9 @@
 .ds-text-action { padding-inline: 0; background: transparent; text-decoration: none; transition: color 120ms ease; }
 .ds-text-action--danger { color: var(--ds-danger); }
 .ds-info-trigger { background: transparent; border: 0; box-shadow: none; color: var(--ds-text-tertiary); }
-@media (hover: hover) and (pointer: fine) {
-  .ds-info-trigger:not(:disabled):not([data-disabled]):hover { background: transparent; box-shadow: none; color: var(--ds-text); }
-  .ds-text-action--danger:not(:disabled):hover { color: var(--ds-danger-hover); }
-}
+.ds-info-trigger:not(:disabled):not([data-disabled]):hover { background: transparent; box-shadow: none; color: var(--ds-text); }
+.ds-text-action--danger:not(:disabled):hover { color: var(--ds-danger-hover); }
+
 @media (prefers-reduced-motion: reduce) { .ds-text-action { transition: none; } }
 .ds-button--icon { width: var(--ds-control-height); padding: 0; flex: 0 0 auto; }
 .ds-button:disabled { color: var(--ds-text-secondary); cursor: default; }
@@ -89,17 +88,16 @@ details[open] > .ds-disclosure-trigger .ds-disclosure-icon { transform: rotate(1
 .ds-composer textarea:focus { outline: none; box-shadow: none; }
 .ds-composer:has(textarea:disabled) { color: var(--ds-text-secondary); }
 .ds-composer:has(textarea[readonly]) { background: var(--ds-bg-secondary); }
-@media (hover: hover) and (pointer: fine) {
-  .ds-input:not(:disabled):not([readonly]):not([aria-invalid='true']):not(:focus):hover { background: var(--ds-control-hover); }
-  .ds-input:not(:disabled):not([readonly])[aria-invalid='true']:not(:focus):hover { background: var(--ds-control-danger-hover); }
-  .ds-tab:not(:disabled):not([aria-selected='true']):hover { color: var(--ds-text); }
-  .ds-tab:not(:disabled)[aria-selected='true']:hover { background: var(--ds-selected-hover); }
-  .ds-disclosure-trigger:not([aria-disabled='true']):hover { background: transparent; color: var(--ds-text); }
-  .ds-button.ds-text-action:hover:not(:disabled), .ds-button.ds-text-action:active:not(:disabled) { background: transparent; color: var(--ds-text-secondary); }
-  .ds-button.ds-text-action.ds-text-action--danger:hover:not(:disabled), .ds-button.ds-text-action.ds-text-action--danger:active:not(:disabled) { color: var(--ds-danger-hover); }
-  .ds-link:not([aria-disabled='true']):hover { color: var(--ds-text-secondary); text-decoration-thickness: 2px; }
-  .ds-composer:not(:has(textarea:disabled, textarea[readonly], textarea:focus)):hover { border-color: var(--ds-border-strong); }
-}
+.ds-input:not(:disabled):not([readonly]):not([aria-invalid='true']):not(:focus):hover { background: var(--ds-control-hover); }
+.ds-input:not(:disabled):not([readonly])[aria-invalid='true']:not(:focus):hover { background: var(--ds-control-danger-hover); }
+.ds-tab:not(:disabled):not([aria-selected='true']):hover { color: var(--ds-text); }
+.ds-tab:not(:disabled)[aria-selected='true']:hover { background: var(--ds-selected-hover); }
+.ds-disclosure-trigger:not([aria-disabled='true']):hover { background: transparent; color: var(--ds-text); }
+.ds-button.ds-text-action:hover:not(:disabled), .ds-button.ds-text-action:active:not(:disabled) { background: transparent; color: var(--ds-text-secondary); }
+.ds-button.ds-text-action.ds-text-action--danger:hover:not(:disabled), .ds-button.ds-text-action.ds-text-action--danger:active:not(:disabled) { color: var(--ds-danger-hover); }
+.ds-link:not([aria-disabled='true']):hover { color: var(--ds-text-secondary); text-decoration-thickness: 2px; }
+.ds-composer:not(:has(textarea:disabled, textarea[readonly], textarea:focus)):hover { border-color: var(--ds-border-strong); }
+
 .ds-empty { padding: var(--ds-vspace-8) var(--ds-inset); text-align: center; }
 .ds-swatch { width: 100%; height: 48px; border: 0; border-radius: var(--ds-radius); background: var(--ds-control-bg); }
 @media (prefers-reduced-motion: reduce) { .ds-surface *, .ds-surface *::before, .ds-surface *::after { scroll-behavior: auto !important; } }

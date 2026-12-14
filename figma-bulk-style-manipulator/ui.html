@@ -819,7 +819,7 @@ svg { display: block; flex-shrink: 0; }
     <button class="tab" data-tab="GRID">Grid <span class="tab-count" id="count-GRID">0</span></button>
     <div id="tab-spacer"></div>
     <button id="btn-settings" title="Settings">
-      <i data-lucide="settings" width="16" height="16" stroke-width="1.5"></i>
+      <i data-lucide="settings" width="16" height="16" stroke-width="2"></i>
     </button>
   </div>
 
@@ -830,7 +830,7 @@ svg { display: block; flex-shrink: 0; }
     </div>
     <span id="style-count" class="secondary">Loading…</span>
     <div id="search-wrap">
-      <i data-lucide="search" width="12" height="12" stroke-width="1.5"></i>
+      <i data-lucide="search" width="12" height="12" stroke-width="2"></i>
       <input id="search-input" class="input sm" type="text" placeholder="Search styles…" autocomplete="off" spellcheck="false">
     </div>
   </div>
@@ -850,7 +850,7 @@ svg { display: block; flex-shrink: 0; }
   <div id="edit-panel" class="view">
     <div class="panel-header">
       <button class="btn ghost" id="btn-back">
-        <i data-lucide="chevron-left" width="16" height="16" stroke-width="1.5"></i>
+        <i data-lucide="chevron-left" width="16" height="16" stroke-width="2"></i>
         Back
       </button>
       <span class="panel-title" id="edit-title">Style Name</span>
@@ -866,7 +866,7 @@ svg { display: block; flex-shrink: 0; }
   <div id="bulk-panel">
     <div class="bulk-header">
       <button class="btn ghost" id="btn-close-bulk" aria-label="Close bulk edit">
-        <i data-lucide="x" width="10" height="10" stroke-width="1.5"></i>
+        <i data-lucide="x" width="10" height="10" stroke-width="2"></i>
       </button>
       <span class="bulk-title" id="bulk-title">0 styles selected</span>
     </div>
@@ -883,8 +883,8 @@ svg { display: block; flex-shrink: 0; }
       <span class="log-label">Log</span>
       <button type="button" class="copy-log-btn" id="copy-log-btn">
         <svg width="12" height="12" viewBox="0 0 12 12" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <rect x="4" y="4" width="7" height="7" rx="1" stroke="currentColor" stroke-width="1.1"/>
-          <path d="M2.5 8V2.5C2.5 1.94772 2.94772 1.5 3.5 1.5H8" stroke="currentColor" stroke-width="1.1"/>
+          <rect x="4" y="4" width="7" height="7" rx="1" stroke="currentColor" stroke-width="1.4"/>
+          <path d="M2.5 8V2.5C2.5 1.94772 2.94772 1.5 3.5 1.5H8" stroke="currentColor" stroke-width="1.4"/>
         </svg>
         <span id="copy-log-label">Copy</span>
       </button>
@@ -1246,7 +1246,7 @@ function renderList() {
     var items = grouped.groups[g];
     var collapsed = state.groupCollapsed[g];
     html += '<li class="group-row" data-group="' + escHtml(g) + '" role="option">' +
-      '<i data-lucide="chevron-right" class="group-chevron' + (collapsed ? '' : ' open') + '" width="8" height="8" stroke-width="1.5"></i>' +
+      '<i data-lucide="chevron-right" class="group-chevron' + (collapsed ? '' : ' open') + '" width="8" height="8" stroke-width="2"></i>' +
       '<span class="group-name">' + escHtml(g) + '</span>' +
       '<span class="group-count">' + items.length + '</span>' +
       '</li>';
@@ -1323,7 +1323,7 @@ function styleRowHtml(s, selMode, isCompact) {
     '</div>' +
     '<span class="row-meta">' + meta + '</span>' +
     (s.remote ? '' : '<button class="row-overflow" title="More options" aria-label="More options for ' + escHtml(s.name) + '">' +
-      '<i data-lucide="ellipsis" width="12" height="12" stroke-width="1.5"></i>' +
+      '<i data-lucide="ellipsis" width="12" height="12" stroke-width="2"></i>' +
       '</button>') +
     '</li>';
 }
@@ -1348,12 +1348,12 @@ function buildPreview(s) {
   }
   if (s.type === 'EFFECT') {
     return '<div class="row-preview" style="color:var(--text-muted);">' +
-      '<i data-lucide="sparkles" width="16" height="16" stroke-width="1.5"></i>' +
+      '<i data-lucide="sparkles" width="16" height="16" stroke-width="2"></i>' +
       '</div>';
   }
   // GRID
   return '<div class="row-preview" style="color:var(--text-muted);">' +
-    '<i data-lucide="layout-grid" width="16" height="16" stroke-width="1.5"></i>' +
+    '<i data-lucide="layout-grid" width="16" height="16" stroke-width="2"></i>' +
     '</div>';
 }
 
@@ -1504,7 +1504,7 @@ function makeAccordion(label, openByDefault, contentEl) {
   wrap.className = 'accordion';
   var hdr = document.createElement('div');
   hdr.className = 'accordion-header' + (openByDefault ? ' open' : '');
-  hdr.innerHTML = '<i data-lucide="chevron-right" width="8" height="8" stroke-width="1.5"></i>' +
+  hdr.innerHTML = '<i data-lucide="chevron-right" width="8" height="8" stroke-width="2"></i>' +
     '<span>' + label + '</span>' +
     '<span class="accordion-summary"></span>';
   var bdy = document.createElement('div');
@@ -1772,7 +1772,7 @@ function buildOTSection(style) {
     var subHdr = document.createElement('div');
     subHdr.className = 'ot-subhdr' + (active.length ? ' open' : '');
     subHdr.style.cssText = 'display:flex;align-items:center;height:28px;padding:0 8px;cursor:pointer;gap:6px;font-size:11px;color:var(--text-secondary);';
-    subHdr.innerHTML = '<i data-lucide="chevron-right" width="8" height="8" stroke-width="1.5"></i>' +
+    subHdr.innerHTML = '<i data-lucide="chevron-right" width="8" height="8" stroke-width="2"></i>' +
       '<span style="flex:1;">' + grp.label + '</span>' +
       (active.length ? '<span style="font-size:9px;color:var(--accent);">' + active.join('·') + '</span>' : '');
     var subBody = document.createElement('div');
@@ -1824,7 +1824,7 @@ function buildPaintForm(body, style) {
     });
     var addBtn = document.createElement('div');
     addBtn.className = 'add-layer-btn';
-    addBtn.innerHTML = '<i data-lucide="plus" width="12" height="12" stroke-width="1.5"></i>Add fill';
+    addBtn.innerHTML = '<i data-lucide="plus" width="12" height="12" stroke-width="2"></i>Add fill';
     addBtn.addEventListener('click', function() {
       var newPaints = paints.concat([{ type: 'SOLID', color: { r: 0.5, g: 0.5, b: 0.5 }, opacity: 1, blendMode: 'NORMAL', visible: true }]);
       setPatch('paints', newPaints);
@@ -1857,15 +1857,15 @@ function buildPaintLayer(paint, idx, allPaints, renderPaints) {
   }
 
   hdr.innerHTML =
-    '<div class="drag-handle"><i data-lucide="grip-horizontal" width="10" height="10" stroke-width="1.5"></i></div>' +
+    '<div class="drag-handle"><i data-lucide="grip-horizontal" width="10" height="10" stroke-width="2"></i></div>' +
     '<div class="vis-btn' + (!paint.visible ? ' hidden-vis' : '') + '" title="Toggle visibility">' +
-      '<i data-lucide="eye" width="12" height="12" stroke-width="1.5"></i>' +
+      '<i data-lucide="eye" width="12" height="12" stroke-width="2"></i>' +
     '</div>' +
     '<div class="swatch" style="' + swStyle + '" title="Edit color"></div>' +
     '<span style="flex:1;font-size:11px;">' + escHtml(typeLabel) + '</span>' +
     '<span style="font-size:11px;color:var(--text-muted);margin-right:4px;">' + Math.round((paint.opacity||1)*100) + '%</span>' +
     '<button style="color:var(--text-muted);width:20px;height:20px;display:flex;align-items:center;justify-content:center;border-radius:var(--radius-sm);" class="del-layer-btn" title="Remove">' +
-      '<i data-lucide="x" width="10" height="10" stroke-width="1.5"></i>' +
+      '<i data-lucide="x" width="10" height="10" stroke-width="2"></i>' +
     '</button>';
 
   // expanded props
@@ -1964,7 +1964,7 @@ function buildEffectForm(body, style) {
     });
     var addBtn = document.createElement('div');
     addBtn.className = 'add-layer-btn';
-    addBtn.innerHTML = '<i data-lucide="plus" width="12" height="12" stroke-width="1.5"></i>Add effect';
+    addBtn.innerHTML = '<i data-lucide="plus" width="12" height="12" stroke-width="2"></i>Add effect';
     var menu = document.createElement('div');
     menu.className = 'dropdown';
     menu.innerHTML = ['DROP_SHADOW','INNER_SHADOW','LAYER_BLUR','BACKGROUND_BLUR'].map(function(t) {
@@ -2006,9 +2006,9 @@ function buildEffectLayer(eff, idx, allEffects, renderEffects) {
   var typeLabel = eff.type.replace(/_/g,' ').toLowerCase().replace(/^\w/,function(c){return c.toUpperCase();});
   var hdr = document.createElement('div');
   hdr.className = 'layer-header';
-  hdr.innerHTML = '<div class="vis-btn" title="Visibility"><i data-lucide="eye" width="12" height="12" stroke-width="1.5"></i></div>' +
+  hdr.innerHTML = '<div class="vis-btn" title="Visibility"><i data-lucide="eye" width="12" height="12" stroke-width="2"></i></div>' +
     '<span style="flex:1;font-size:11px;">' + escHtml(typeLabel) + '</span>' +
-    '<button class="del-layer-btn" style="color:var(--text-muted);width:20px;height:20px;display:flex;align-items:center;justify-content:center;" title="Remove"><i data-lucide="x" width="10" height="10" stroke-width="1.5"></i></button>';
+    '<button class="del-layer-btn" style="color:var(--text-muted);width:20px;height:20px;display:flex;align-items:center;justify-content:center;" title="Remove"><i data-lucide="x" width="10" height="10" stroke-width="2"></i></button>';
 
   var expEl = document.createElement('div');
   expEl.className = 'layer-expanded';
@@ -2111,7 +2111,7 @@ function buildGridForm(body, style) {
     });
     var addBtn = document.createElement('div');
     addBtn.className = 'add-layer-btn';
-    addBtn.innerHTML = '<i data-lucide="plus" width="12" height="12" stroke-width="1.5"></i>Add grid';
+    addBtn.innerHTML = '<i data-lucide="plus" width="12" height="12" stroke-width="2"></i>Add grid';
     addBtn.addEventListener('click', function() {
       var ng = { pattern: 'COLUMNS', alignment: 'STRETCH', gutterSize: 20, count: 12, sectionSize: 60, offset: 0, visible: true, color: { r:1,g:0,b:0,a:0.1 } };
       var newGrids = grids.concat([ng]);
@@ -2131,9 +2131,9 @@ function buildGridLayer(g, idx, allGrids, renderGrids) {
   div.className = 'grid-layer';
   var hdr = document.createElement('div');
   hdr.className = 'layer-header';
-  hdr.innerHTML = '<div class="vis-btn"><i data-lucide="eye" width="12" height="12" stroke-width="1.5"></i></div>' +
+  hdr.innerHTML = '<div class="vis-btn"><i data-lucide="eye" width="12" height="12" stroke-width="2"></i></div>' +
     '<span style="flex:1;font-size:11px;">' + escHtml(g.pattern) + '</span>' +
-    '<button class="del-layer-btn" style="color:var(--text-muted);width:20px;height:20px;display:flex;align-items:center;justify-content:center;"><i data-lucide="x" width="10" height="10" stroke-width="1.5"></i></button>';
+    '<button class="del-layer-btn" style="color:var(--text-muted);width:20px;height:20px;display:flex;align-items:center;justify-content:center;"><i data-lucide="x" width="10" height="10" stroke-width="2"></i></button>';
 
   var expEl = document.createElement('div');
   expEl.className = 'layer-expanded';
