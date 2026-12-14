@@ -634,6 +634,31 @@ test("quotes: add, dedupe, remove, send with the next message and clear", async 
   store.actions.disconnect();
 });
 
+test("quotes record the source message and its user turn, and drop the turn when history is truncated", async () => {
+  const { store, ws } = await ready();
+  assert.equal(await store.actions.startChat({ sessionId: null }), true);
+  const user = (n: number) => ({ id: "u:m" + n, kind: "user" as const, text: "prompt " + n, attachments: { nodes: 0, names: [], image: false } });
+  const reply = (n: number) => ({ id: "event-" + n, kind: "assistant" as const, text: "reply " + n });
+  const withMessages = (messages: any[]) => store.setState({ activeChat: { ...store.getState().activeChat!, messages } });
+  withMessages([user(1), reply(1), user(2), { id: "tool-1", kind: "tool", toolUseId: "t", name: "x", input: {}, status: "ok" }, reply(2)]);
+  store.actions.addQuote("agent", "from the second reply", "event-2");
+  store.actions.addQuote("agent", "from the first reply", "event-1");
+  store.actions.addQuote("user", "my second prompt", "u:m2");
+  store.actions.addQuote("agent", "from the first reply", "event-2"); // same text, different message: kept
+  store.actions.addQuote("agent", "from the first reply", "event-1"); // exact duplicate: ignored
+  const drafts = store.getState().draftAttachments as any[];
+  assert.deepEqual(drafts.map((d) => [d.messageId, d.turn]), [["event-2", 2], ["event-1", 1], ["u:m2", 2], ["event-2", 2]]);
+  assert.equal(await store.actions.send(""), true);
+  const sent = ws().sentOfType("chat.send")[0];
+  assert.deepEqual(sent.attachments.map((a: any) => [a.messageId, a.turn]), [["event-2", 2], ["event-1", 1], ["u:m2", 2], ["event-2", 2]]);
+  withMessages([{ id: "h-truncated", kind: "notice", text: "Earlier messages not shown" }, user(5), reply(5)]);
+  store.actions.addQuote("agent", "after truncation", "event-5");
+  const [truncated] = store.getState().draftAttachments as any[];
+  assert.equal(truncated.messageId, "event-5");
+  assert.equal(truncated.turn, undefined);
+  store.actions.disconnect();
+});
+
 test("figmaToken status follows the host and resets on disconnect", async () => {
   const { store } = await ready();
   await new Promise((r) => setTimeout(r, 20));

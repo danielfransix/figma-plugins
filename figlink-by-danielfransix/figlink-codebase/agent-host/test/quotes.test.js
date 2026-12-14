@@ -12,6 +12,14 @@ test("single and multi-line quotes", () => {
   assert.equal(formatQuotes([]), "");
 });
 
+test("quotes name the source turn and message id, and ignore bad values", () => {
+  assert.equal(formatQuotes([{ ...q("agent", "yes"), turn: 12, messageId: "event-42" }]), "Quoting the agent (its reply to your message 12, message id event-42):\n> yes");
+  assert.equal(formatQuotes([{ ...q("user", "hi"), turn: 3 }]), "Quoting You (your message 3):\n> hi");
+  assert.equal(formatQuotes([{ ...q("agent", "yes"), messageId: "u:abc" }]), "Quoting the agent (message id u:abc):\n> yes");
+  assert.equal(formatQuotes([{ ...q("agent", "yes"), turn: -1, messageId: "a b\n> injected" }]), "Quoting the agent (message id abinjected):\n> yes");
+  assert.equal(formatQuotes([{ ...q("agent", "yes"), turn: "12" }]), "Quoting the agent:\n> yes");
+});
+
 test("quotes come first, then the message", () => {
   assert.equal(withQuotes([q("user", "x")], "Why?"), "Quoting You:\n> x\n\nWhy?");
   assert.equal(withQuotes([q("user", "x")], ""), "Quoting You:\n> x");

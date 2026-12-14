@@ -49,7 +49,7 @@ function UserMessage({ m, image }: { m: Msg<"user">; image?: string }): ReactEle
   return (
     <div className="flex flex-col items-end gap-x-2 gap-y-[var(--ds-vspace-2)]">
       {(m.text || inlineAttachments.length > 0) && (
-        <div data-message-role="user" className="[--ds-markdown-code-bg:var(--ds-bg)] min-w-0 max-w-[90%] overflow-hidden [overflow-wrap:anywhere] rounded-lg rounded-br-sm bg-muted px-3 py-[var(--ds-vspace-2)] text-foreground text-sm leading-relaxed">
+        <div data-message-role="user" data-message-id={m.id} className="[--ds-markdown-code-bg:var(--ds-bg)] min-w-0 max-w-[90%] overflow-hidden [overflow-wrap:anywhere] rounded-lg rounded-br-sm bg-muted px-3 py-[var(--ds-vspace-2)] text-foreground text-sm leading-relaxed">
           <Markdown text={m.text} compact preserveWhitespace attachments={inlineAttachments} />
         </div>
       )}
@@ -178,7 +178,7 @@ export const MessageItem = memo(function MessageItem({
     case "assistant":
       return (
         <div data-reply-message="" className="group/reply min-w-0">
-          <div data-message-role="assistant" className="min-w-0 [overflow-wrap:anywhere]"><Markdown text={message.text} /></div>
+          <div data-message-role="assistant" data-message-id={message.id} className="min-w-0 [overflow-wrap:anywhere]"><Markdown text={message.text} /></div>
           <ReplyActions
             timestamp={message.timestamp}
             text={message.text}

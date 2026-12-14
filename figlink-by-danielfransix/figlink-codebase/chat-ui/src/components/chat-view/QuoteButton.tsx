@@ -7,7 +7,7 @@ import { chatActions } from "@/host/useStore.ts";
 import { quoteFromRange } from "@/host/quote.ts";
 import type { RangeLike, Speaker } from "@/host/quote.ts";
 
-type Pending = { speaker: Speaker; text: string; left: number; top: number; width: number; height: number };
+type Pending = { speaker: Speaker; text: string; messageId?: string; left: number; top: number; width: number; height: number };
 
 /** Floating "Add to chat" button shown near a text selection inside a message bubble. Mount once. */
 export function QuoteButton(): ReactElement | null {
@@ -51,7 +51,7 @@ export function QuoteButton(): ReactElement | null {
       // mousedown would clear the selection before click; keep it until we read it
       onMouseDown={(e) => {
         e.preventDefault();
-        chatActions().addQuote(p.speaker, p.text);
+        chatActions().addQuote(p.speaker, p.text, p.messageId);
         window.getSelection()?.removeAllRanges();
         setP(null);
       }}

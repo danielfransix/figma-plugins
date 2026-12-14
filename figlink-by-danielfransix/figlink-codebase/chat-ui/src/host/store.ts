@@ -144,7 +144,7 @@ export type DraftAttachment =
       status: "ready";
     }
   /** text selected from a chat bubble (see quote.ts) */
-  | { id: string; kind: "quote"; speaker: "user" | "agent"; text: string; status: "ready" }
+  | { id: string; kind: "quote"; speaker: "user" | "agent"; text: string; messageId?: string; turn?: number; status: "ready" }
   /** "+N more" chip for layers beyond MAX_SELECTION_CHIPS; display only, never sent */
   | { id: string; kind: "more"; name: string; count: number; status: "ready" }
   /** a Figma comment thread; `replies` are shown on hover and sent to the agent */
@@ -1221,10 +1221,21 @@ export function createChatStore(options?: StoreOptions) {
     setState((s) => ({ draftAttachments: [...s.draftAttachments, d], attachError: null }));
   }
 
-  function addQuote(speaker: "user" | "agent", text: string) {
+  /** Which user turn a message belongs to (1-based): its own number for a user message, the prompt it answered for a reply. Unknown when earlier history is not shown. */
+  function quoteTurn(messageId: string | undefined): number | undefined {
+    const rows = state.activeChat?.messages;
+    if (!messageId || !rows || rows.some((row) => row.id === "history-truncated" || row.id === "h-truncated")) return undefined;
+    const at = rows.findIndex((row) => row.id === messageId);
+    if (at < 0) return undefined;
+    const turn = rows.slice(0, at + 1).filter((row) => row.kind === "user").length;
+    return turn > 0 ? turn : undefined;
+  }
+
+  function addQuote(speaker: "user" | "agent", text: string, messageId?: string) {
     const t = normalizeQuote(text);
-    if (!t || state.draftAttachments.some((d) => d.kind === "quote" && d.speaker === speaker && d.text === t)) return;
-    addDraft({ id: nextId("d"), kind: "quote", speaker, text: t, status: "ready" });
+    if (!t || state.draftAttachments.some((d) => d.kind === "quote" && d.speaker === speaker && d.text === t && d.messageId === messageId)) return;
+    const turn = quoteTurn(messageId);
+    addDraft({ id: nextId("d"), kind: "quote", speaker, text: t, ...(messageId ? { messageId } : {}), ...(turn ? { turn } : {}), status: "ready" });
   }
 
   function removeAttachment(id: string) {
@@ -1701,7 +1712,7 @@ export function createChatStore(options?: StoreOptions) {
       } else if (d.kind === "comment") {
         addAttachment(d, { ...d.thread, ...placement(d) });
       } else if (d.kind === "quote") {
-        addAttachment(d, { kind: "quote", id: d.id, speaker: d.speaker, text: d.text, ...placement(d) });
+        addAttachment(d, { kind: "quote", id: d.id, speaker: d.speaker, text: d.text, ...(d.messageId ? { messageId: d.messageId } : {}), ...(d.turn ? { turn: d.turn } : {}), ...placement(d) });
       }
     }
     // Stable ties preserve adjacent chips at the same text offset in composer order.

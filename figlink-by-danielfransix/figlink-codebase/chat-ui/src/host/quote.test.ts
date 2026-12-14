@@ -29,6 +29,19 @@ test("mergeQuote dedupes by speaker and text", () => {
   assert.equal(mergeQuote([a], { speaker: "agent", text: "hi" }).length, 2);
 });
 
+test("mergeQuote keeps the same text from different messages", () => {
+  const a = { speaker: "agent" as const, text: "yes", messageId: "m1" };
+  assert.equal(mergeQuote([a], { ...a }).length, 1);
+  assert.equal(mergeQuote([a], { ...a, messageId: "m2" }).length, 2);
+});
+
+test("quoteFromRange carries the source message id from the bubble", () => {
+  const bubble = { ...node("DIV", "assistant"), getAttribute: (n: string) => (n === "data-message-role" ? "assistant" : n === "data-message-id" ? "event-9" : null) };
+  const text = node(undefined, undefined, bubble);
+  assert.deepEqual(quoteFromRange(range(text, text, "picked")), { speaker: "agent", text: "picked", messageId: "event-9" });
+  assert.deepEqual(quoteFromRange(range(node(undefined, undefined, node("DIV", "user")), node(undefined, undefined, node("DIV", "user")), "no id")), { speaker: "user", text: "no id" });
+});
+
 test("labels", () => {
   assert.equal(quoteLabel("user", "short"), "Quote from You: short");
   assert.equal(quoteLabel("agent", "a".repeat(50)), `Quote from Agent: ${"a".repeat(40)}…`);

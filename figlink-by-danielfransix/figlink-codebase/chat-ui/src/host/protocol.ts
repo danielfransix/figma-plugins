@@ -58,7 +58,8 @@ export type CommentThread = {
   replies: { id: string; author: { handle?: string; id?: string }; message: string; createdAt?: string }[];
 };
 /** Text the user selected from a chat bubble; the host quotes it at the top of the prompt. */
-export type QuoteAttachment = { kind: "quote"; id: string; speaker: "user" | "agent"; text: string };
+/** `messageId` and `turn` (the user message this text belongs to, counted from 1) tell the agent where the excerpt came from. */
+export type QuoteAttachment = { kind: "quote"; id: string; speaker: "user" | "agent"; text: string; messageId?: string; turn?: number };
 /** Character offset in displayText (or text for legacy messages), retained durably. */
 export type AttachmentPlacement = { inlineOffset?: number };
 export type Attachment = (NodeAttachment | ImageAttachment | FileAttachment | CommentAttachment | QuoteAttachment) & AttachmentPlacement;

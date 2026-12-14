@@ -2,6 +2,7 @@
 export type Speaker = "user" | "agent";
 export const MAX_QUOTE_CHARS = 4000;
 export const BUBBLE_ATTR = "data-message-role";
+export const MESSAGE_ID_ATTR = "data-message-id";
 
 export type NodeLike = {
   parentNode?: NodeLike | null;
@@ -30,9 +31,9 @@ export function normalizeQuote(text: string): string {
   return t.length > MAX_QUOTE_CHARS ? t.slice(0, MAX_QUOTE_CHARS).trimEnd() : t;
 }
 
-/** Adds a quote unless the same speaker and text is already in the list. */
-export function mergeQuote<T extends { speaker: Speaker; text: string }>(list: T[], q: T): T[] {
-  return list.some((x) => x.speaker === q.speaker && x.text === q.text) ? list : [...list, q];
+/** Adds a quote unless the same speaker, text and source message is already in the list. */
+export function mergeQuote<T extends { speaker: Speaker; text: string; messageId?: string }>(list: T[], q: T): T[] {
+  return list.some((x) => x.speaker === q.speaker && x.text === q.text && x.messageId === q.messageId) ? list : [...list, q];
 }
 
 export function quoteLabel(speaker: Speaker, text: string): string {
@@ -45,17 +46,20 @@ export function chipLabel(count: number): string {
 }
 
 /** Walks up from a node to the message bubble; null if there is none or a button/input is in between. */
-export function findBubble(node: NodeLike | null | undefined): { el: NodeLike; speaker: Speaker } | null {
+export function findBubble(node: NodeLike | null | undefined): { el: NodeLike; speaker: Speaker; messageId?: string } | null {
   for (let n = node ?? null; n; n = n.parentNode ?? null) {
     if (n.tagName && BLOCKED_TAGS.has(n.tagName.toUpperCase())) return null;
     const role = n.getAttribute?.(BUBBLE_ATTR);
-    if (role === "user" || role === "assistant") return { el: n, speaker: role === "user" ? "user" : "agent" };
+    if (role === "user" || role === "assistant") {
+      const messageId = n.getAttribute?.(MESSAGE_ID_ATTR);
+      return { el: n, speaker: role === "user" ? "user" : "agent", ...(messageId ? { messageId } : {}) };
+    }
   }
   return null;
 }
 
 /** The quote for a selection range: uses the bubble where it starts and clamps the end to that bubble. */
-export function quoteFromRange(range: RangeLike | null | undefined): { speaker: Speaker; text: string } | null {
+export function quoteFromRange(range: RangeLike | null | undefined): { speaker: Speaker; text: string; messageId?: string } | null {
   if (!range) return null;
   const start = findBubble(range.startContainer);
   if (!start) return null;
@@ -66,5 +70,5 @@ export function quoteFromRange(range: RangeLike | null | undefined): { speaker: 
     r.setEnd(start.el, start.el.childNodes?.length ?? 0);
   }
   const text = normalizeQuote(r.toString());
-  return text ? { speaker: start.speaker, text } : null;
+  return text ? { speaker: start.speaker, text, ...(start.messageId ? { messageId: start.messageId } : {}) } : null;
 }
