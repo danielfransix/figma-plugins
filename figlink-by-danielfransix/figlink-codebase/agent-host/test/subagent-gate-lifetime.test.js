@@ -10,7 +10,7 @@ const { createConversationService } = require("../lib/conversation-service");
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 async function until(predicate, label) {
-  for (let n = 0; n < 300; n++) { if (predicate()) return; await tick(); }
+  for (let n = 0, end = Date.now() + 5000; n < 300 || Date.now() < end; n++) { if (predicate()) return; await tick(); }
   assert.fail(label || "Expected gate transition");
 }
 

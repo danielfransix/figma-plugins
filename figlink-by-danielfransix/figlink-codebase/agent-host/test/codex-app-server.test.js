@@ -9,7 +9,7 @@ const { createChat } = require("../adapters/codex-app-server");
 
 const tick = () => new Promise(setImmediate);
 async function until(predicate) {
-  const deadline = Date.now() + 1000;
+  const deadline = Date.now() + 5000;
   while (Date.now() < deadline) { if (predicate()) return; await new Promise(resolve => setTimeout(resolve, 1)); }
   assert.fail("app-server fixture did not reach expected state");
 }

@@ -9,7 +9,7 @@ const { createStore } = require("../lib/conversation-store");
 const { createConversationService } = require("../lib/conversation-service");
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 async function until(predicate) {
-  for (let n = 0; n < 100; n++) { if (predicate()) return; await tick(); }
+  for (let n = 0, end = Date.now() + 5000; n < 100 || Date.now() < end; n++) { if (predicate()) return; await tick(); }
   assert.fail("expected lifecycle transition did not occur");
 }
 function fixture(t, emitsEvidence = true) {

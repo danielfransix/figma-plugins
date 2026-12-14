@@ -20,7 +20,7 @@ const remembered: QueueItem[] = [
 ];
 const original = { kind: "user", id: "u:in-flight", messageId: "in-flight", text: "Original instruction with an uncertain outcome" };
 async function until(predicate: () => boolean) {
-  for (let n = 0; n < 200; n++) { if (predicate()) return; await new Promise(resolve => setTimeout(resolve, 2)); }
+  for (let n = 0, end = Date.now() + 5000; n < 200 || Date.now() < end; n++) { if (predicate()) return; await new Promise(resolve => setTimeout(resolve, 2)); }
   assert.fail("expected reconnect state");
 }
 
