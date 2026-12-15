@@ -177,10 +177,12 @@ export type ChatMessage = (
       status: "running" | "ok" | "error";
       result?: string;
     }
-  | { id: string; kind: "notice"; text: string }
+  | { id: string; kind: "notice"; text: string; action?: "resume" }
   | { id: string; kind: "error"; text: string }
   | ({ id: string; kind: "subagent" } & import("./protocol.ts").SubagentInfo)
 ) & import("./protocol.ts").AgentScope;
+
+export const RESUME_TASKS_PROMPT = "Check for unfinished or interrupted tasks and finish them up.";
 
 export type ActiveChat = {
   forkingMessageId?: string;
@@ -808,7 +810,7 @@ export function createChatStore(options?: StoreOptions) {
       if (chat.conversationId) await attachOnHost(chat.chatId, chat.conversationId);
       else await startOnHost(chat.chatId, chat.sessionId);
       setState({ lastError: null });
-      addMessage(chat.chatId, { id: nextId("n"), kind: "notice", text: "Reconnected to the agent host." });
+      addMessage(chat.chatId, { id: nextId("n"), kind: "notice", text: "Reconnected to the agent host.", action: "resume" });
       return true;
     } catch (err) {
       updateChat(chat.chatId, (c) => ({ ...c, starting: false, resumeError: "Could not restore this chat: " + (err as Error).message }));

@@ -4,6 +4,8 @@ import type { ReactElement } from "react";
 import { Badge } from "@ds/ui/badge";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ds/ui/collapsible";
 import { Spinner } from "@ds/ui/spinner";
+import { Button } from "@ds/ui/button";
+import { RESUME_TASKS_PROMPT } from "@/host/store.ts";
 import type { ChatMessage } from "@/host/store.ts";
 import { chatActions, useStore } from "@/host/useStore.ts";
 import { ImageChip } from "./ImageChip.tsx";
@@ -145,7 +147,7 @@ function ThinkingMessage({ m }: { m: Msg<"thinking"> }): ReactElement {
   );
 }
 
-function Banner({ kind, text }: { kind: "notice" | "error"; text: string }): ReactElement {
+function Banner({ kind, text, action }: { kind: "notice" | "error"; text: string; action?: ReactElement | null }): ReactElement {
   const error = kind === "error";
   return (
     <div
@@ -153,8 +155,26 @@ function Banner({ kind, text }: { kind: "notice" | "error"; text: string }): Rea
       className={`flex items-start gap-x-2 gap-y-[var(--ds-vspace-2)] rounded-lg px-3 py-[calc(10px*var(--ds-vertical-space-scale,1.25))] text-xs leading-relaxed ${error ? "bg-destructive/8 text-destructive-foreground dark:bg-destructive/16" : "bg-info/8 text-info-foreground dark:bg-info/16"}`}
     >
       {error ? <AlertCircleIcon className="mt-px size-3.5 shrink-0" /> : <InfoIcon className="mt-px size-3 shrink-0" />}
-      <span className="min-w-0 whitespace-pre-wrap break-words">{text}</span>
+      <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">{text}</span>
+      {action}
     </div>
+  );
+}
+
+/** Offered only on the newest reconnect notice, while the chat is idle. Sending
+ * adds a message after the notice, which removes the button again. */
+function ResumeTasksButton({ id }: { id: string }): ReactElement | null {
+  const offer = useStore(s => {
+    const chat = s.activeChat;
+    return !!chat && s.connection === "connected" && chat.state !== "busy" && !chat.starting && !chat.preparing && !chat.resumeError && !chat.recoveryRequired
+      && chat.messages[chat.messages.length - 1]?.id === id;
+  });
+  if (!offer) return null;
+  return (
+    <Button type="button" size="sm" variant="ghost" className="-my-1 -me-1.5 h-6 shrink-0 px-2 text-xs" title="Ask the agent to finish unfinished or interrupted tasks"
+      onClick={() => void chatActions().send(RESUME_TASKS_PROMPT)}>
+      Resume tasks
+    </Button>
   );
 }
 
@@ -193,7 +213,7 @@ export const MessageItem = memo(function MessageItem({
     case "tool":
       return <ToolMessage m={message} />;
     case "notice":
-      return <Banner kind="notice" text={message.text} />;
+      return <Banner kind="notice" text={message.text} action={message.action === "resume" ? <ResumeTasksButton id={message.id} /> : null} />;
     case "error":
       return <Banner kind="error" text={message.text} />;
   }
