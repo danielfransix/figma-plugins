@@ -59,6 +59,195 @@ function runIconBatch(fn, ...params) {
   return runFigmaCode('(' + fn.toString() + ')(...' + JSON.stringify(params) + ')', 120000);
 }
 
+async function makeOutlineCatalogBatch(sectionId, entries, mode) {
+  const section = await figma.getNodeByIdAsync(sectionId);
+  if (section?.type !== 'SECTION' || section.parent?.id !== figma.currentPage.id) {
+    throw new Error('Open the page containing the target Outline section.');
+  }
+  const shelves = section.children;
+  const byLetter = new Map(shelves.filter(node => /^[A-Z]$/.test(node.name)).map(node => [node.name, node]));
+  const template = shelves.flatMap(node => node.children ?? []).find(node =>
+    node.type === 'COMPONENT_SET' && node.children.map(child => child.name).join() === 'Weight=Regular,Weight=Bold');
+  if (!template) throw new Error('No Regular/Bold component set found to use as a layout reference.');
+
+  const initialLayout = shelves.map((node, i) => ({ node, y: node.y, height: node.height,
+    gap: i ? node.y - shelves[i - 1].y - shelves[i - 1].height : node.y }));
+  const bottomPadding = section.height - shelves.at(-1).y - shelves.at(-1).height;
+  const initialHeight = section.height;
+  const created = [];
+  const report = [];
+  let proof;
+
+  function inspect(set, name, shelf) {
+    const variants = set.children;
+    const weights = set.componentPropertyDefinitions.Weight;
+    if (set.type !== 'COMPONENT_SET' || variants.length !== 2 || weights?.defaultValue !== 'Regular' ||
+        weights.variantOptions.join() !== 'Regular,Bold' || set.width !== template.width || set.height !== template.height) {
+      throw new Error('Invalid component set: ' + name);
+    }
+    for (let i = 0; i < variants.length; i++) {
+      const variant = variants[i];
+      const art = variant.children[0];
+      if (variant.width !== 24 || variant.height !== 24 || variant.x !== template.children[i].x ||
+          variant.y !== template.children[i].y || variant.children.length !== 1 || art?.type !== 'VECTOR' ||
+          art.strokes.length || !art.fills.length || art.x < -0.01 || art.y < -0.01 ||
+          art.x + art.width > 24.01 || art.y + art.height > 24.01) {
+        throw new Error('Unexpected artwork or canvas for ' + name + ' ' + variant.name);
+      }
+    }
+    return { name, id: set.id, shelf: shelf.name, index: shelf.children.indexOf(set),
+      variants: variants.map(node => ({ id: node.id, name: node.name })) };
+  }
+
+  function draw(weight, width, pathData) {
+    const master = figma.createComponent();
+    created.push(master);
+    master.resize(24, 24);
+    master.name = 'Weight=' + weight;
+    master.fills = [];
+    master.clipsContent = true;
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">' +
+      '<path fill="none" stroke="#000" stroke-width="' + width + '" stroke-linecap="round" stroke-linejoin="round" d="' +
+      pathData + '"/></svg>';
+    const wrapper = figma.createNodeFromSvg(svg);
+    created.push(wrapper);
+    wrapper.x = 0;
+    wrapper.y = 0;
+    const line = wrapper.children[0];
+    const transform = line.absoluteTransform;
+    figma.currentPage.appendChild(line);
+    created.push(line);
+    line.relativeTransform = transform;
+    const vector = line.outlineStroke();
+    if (!vector) throw new Error('Unable to expand the ' + weight + ' outline.');
+    created.push(vector);
+    const expandedTransform = vector.absoluteTransform;
+    master.appendChild(vector);
+    vector.relativeTransform = expandedTransform;
+    vector.name = 'Vector';
+    line.remove();
+    wrapper.remove();
+    return master;
+  }
+
+  try {
+    if (mode === 'preview') {
+      proof = figma.createFrame();
+      created.push(proof);
+      proof.resize(640, Math.ceil(entries.length / 8) * 72);
+      proof.fills = [{ type: 'SOLID', color: { r: 1, g: 1, b: 1 } }];
+      await figma.loadFontAsync({ family: 'Inter', style: 'Regular' });
+    }
+    for (const [i, entry] of entries.entries()) {
+      const { name, pathData } = entry;
+      const shelf = byLetter.get(name[0].toUpperCase());
+      if (!shelf) throw new Error('No shelf for ' + name);
+      const existing = section.findOne(node => node.type === 'COMPONENT_SET' && node.name === name);
+      if (mode === 'verify' || (mode === 'build' && existing)) {
+        if (existing?.parent.id !== shelf.id || existing.getPluginData('outlineCatalogPath') !== pathData) {
+          throw new Error('Missing icon or conflicting existing name: ' + name);
+        }
+        const item = inspect(existing, name, shelf);
+        if (mode === 'verify') {
+          const instance = existing.defaultVariant.createInstance();
+          try {
+            for (let j = 0; j < 2; j++) {
+              instance.setProperties({ Weight: item.variants[j].name.split('=')[1] });
+              if ((await instance.getMainComponentAsync()).id !== item.variants[j].id) throw new Error('Invalid Weight switch: ' + name);
+            }
+          } finally { instance.remove(); }
+        }
+        report.push(item);
+        continue;
+      }
+      if (existing) throw new Error('Conflicting existing name: ' + name);
+      const regular = draw('Regular', 1.5, pathData);
+      const bold = draw('Bold', 2, pathData);
+      const index = shelf.children.findIndex(child => child.name.toLowerCase() > name);
+      const set = mode === 'build'
+        ? figma.combineAsVariants([regular, bold], shelf, index < 0 ? shelf.children.length : index)
+        : figma.combineAsVariants([regular, bold], proof);
+      created.push(set);
+      set.name = name;
+      set.fills = [];
+      set.strokes = [];
+      set.cornerRadius = template.cornerRadius;
+      set.clipsContent = template.clipsContent;
+      set.resizeWithoutConstraints(template.width, template.height);
+      for (const [j, node] of [regular, bold].entries()) {
+        node.x = template.children[j].x;
+        node.y = template.children[j].y;
+      }
+      set.setPluginData('outlineCatalogPath', pathData);
+      report.push(inspect(set, name, shelf));
+      if (proof) {
+        set.x = i % 8 * 80 + 8;
+        set.y = Math.floor(i / 8) * 72 + 8;
+        const label = figma.createText();
+        proof.appendChild(label);
+        label.fontName = { family: 'Inter', style: 'Regular' };
+        label.fontSize = 8;
+        label.characters = name.replace(/-/g, ' ');
+        label.textAutoResize = 'HEIGHT';
+        label.resize(76, 16);
+        label.textAlignHorizontal = 'CENTER';
+        label.x = set.x - 6;
+        label.y = set.y + 35;
+      }
+    }
+    if (mode === 'build') {
+      let y = 0;
+      for (const { node, gap } of initialLayout) {
+        y += gap;
+        node.y = y;
+        y += node.height;
+      }
+      section.resizeWithoutConstraints(section.width, y + bottomPadding);
+      figma.commitUndo();
+    }
+    const layout = shelves.map(node => ({ id: node.id, name: node.name, y: node.y, height: node.height,
+      count: node.children.length }));
+    const png = proof ? figma.base64Encode(await proof.exportAsync({ format: 'PNG', constraint: { type: 'SCALE', value: 2 } })) : undefined;
+    return { report, layout, sectionHeight: section.height, png };
+  } catch (error) {
+    for (const node of created.reverse()) if (!node.removed) node.remove();
+    if (mode === 'build') {
+      for (const { node, y } of initialLayout) node.y = y;
+      section.resizeWithoutConstraints(section.width, initialHeight);
+    }
+    throw error;
+  } finally {
+    if (proof && !proof.removed) proof.remove();
+  }
+}
+
+async function authorOutlineCatalogIcons(sectionId, manifestPath, mode = 'preview', outputPath) {
+  if (!targetFileKey || !sectionId || !manifestPath || !['preview', 'build', 'verify'].includes(mode)) {
+    throw new Error('Usage: --file <fileKey> author_outline_catalog_icons <sectionId> <manifest.json> <preview|build|verify> [output]');
+  }
+  const entries = JSON.parse(fs.readFileSync(manifestPath, 'utf8').replace(/^\uFEFF/, ''));
+  if (!Array.isArray(entries) || !entries.length || entries.some(entry =>
+    !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(entry.name) ||
+    !/^[mM][0-9a-zA-Z.,+\s-]+$/.test(entry.pathData)) ||
+    new Set(entries.map(entry => entry.name)).size !== entries.length) {
+    throw new Error('Manifest must have unique kebab-case names and SVG path data.');
+  }
+  const report = [];
+  let layout;
+  let sectionHeight;
+  const batchSize = mode === 'preview' ? entries.length : 12;
+  for (let start = 0; start < entries.length; start += batchSize) {
+    if (start) await new Promise(resolve => setTimeout(resolve, 1500));
+    const batch = await runIconBatch(makeOutlineCatalogBatch, sectionId, entries.slice(start, start + batchSize), mode);
+    report.push(...batch.report);
+    ({ layout, sectionHeight } = batch);
+    if (batch.png && outputPath) fs.writeFileSync(outputPath, Buffer.from(batch.png, 'base64'));
+  }
+  const result = JSON.stringify({ mode, count: report.length, report, layout, sectionHeight }, null, 2);
+  if (mode !== 'preview' && outputPath) fs.writeFileSync(outputPath, result);
+  console.log(outputPath ? `${mode}: ${report.length} icon sets` : result);
+}
+
 // ─── Sentence-case page code builder ─────────────────────────────────────────
 // Generates a self-contained Figma script that lints a single page by ID.
 // Uses String.raw so regex patterns and \n inside the generated code are literal.
@@ -3149,7 +3338,1696 @@ async function buildAttendanceDashboard(config) {
   }
 }
 
+async function stageLocalComponentFamilies(pageId, sourceIds, previous) {
+  const page = await figma.getNodeByIdAsync(pageId);
+  if (page?.type !== 'PAGE') throw new Error('Expected a library page');
+  await page.loadAsync();
+  const mappings = { ...previous.mappings };
+  const clones = [];
+  const families = [...sourceIds];
+  try {
+    for (const id of families) {
+      const source = id.startsWith('key:')
+        ? await figma.importComponentByKeyAsync(id.slice(4))
+        : await figma.getNodeByIdAsync(id);
+      if (mappings[source?.id]) continue;
+      if (source?.type !== 'COMPONENT' || !source.remote) continue;
+      const family = source.parent?.type === 'COMPONENT_SET' ? source.parent : source;
+      const copy = family.clone();
+      clones.push(copy);
+      page.appendChild(copy);
+      const originalVariants = family.type === 'COMPONENT_SET' ? family.children : [family];
+      const localVariants = copy.type === 'COMPONENT_SET' ? copy.children : [copy];
+      for (const [index, original] of originalVariants.entries()) {
+        const local = localVariants[index];
+        if (local?.type !== 'COMPONENT' || local.remote || original.name !== local.name) {
+          throw new Error('Component clone changed the variant structure of ' + family.name);
+        }
+        local.setPluginData('originalComponentKey', original.key);
+        mappings[original.id] = local.id;
+      }
+      const children = [...copy.children];
+      while (children.length) {
+        const child = children.pop();
+        if (child.type === 'INSTANCE') {
+          const master = await child.getMainComponentAsync();
+          if (master?.remote && !mappings[master.id]) families.push(master.id);
+        } else if ('children' in child) {
+          children.push(...child.children);
+        }
+      }
+    }
+    const remapAction = action => {
+      if (action?.type === 'NODE' && mappings[action.destinationId]) {
+        return { ...action, destinationId: mappings[action.destinationId] };
+      }
+      if (action?.type === 'CONDITIONAL') {
+        return { ...action, conditionalBlocks: action.conditionalBlocks.map(block => ({
+          ...block, actions: block.actions.map(remapAction)
+        })) };
+      }
+      return action;
+    };
+    for (const clone of clones) {
+      const stack = [clone];
+      while (stack.length) {
+        const node = stack.pop();
+        const reactions = node.reactions;
+        if (node.type === 'INSTANCE') {
+          const main = await node.getMainComponentAsync();
+          const target = mappings[main?.id];
+          if (target) node.swapComponent(await figma.getNodeByIdAsync(target));
+        } else if ('children' in node) {
+          stack.push(...node.children);
+        }
+        if (reactions?.length) {
+          await node.setReactionsAsync(reactions.map(({ action, actions, trigger }) => ({
+            trigger, actions: (actions || [action]).map(remapAction)
+          })));
+        }
+      }
+    }
+    if (!clones.length) return previous;
+    let section = previous.sectionId ? await figma.getNodeByIdAsync(previous.sectionId) : null;
+    if (section?.type !== 'SECTION') {
+      section = figma.createSection();
+      page.appendChild(section);
+      section.name = 'Local library components';
+      section.x = Math.max(0, ...page.children.filter(node => node !== section && !clones.includes(node)).map(node => node.x + node.width)) + 400;
+      section.y = 0;
+    }
+    let y = Math.max(0, ...section.children.map(node => node.y + node.height)) + 48;
+    for (const clone of clones) {
+      section.appendChild(clone);
+      clone.x = 48;
+      clone.y = y;
+      y += clone.height + 48;
+    }
+    section.resizeWithoutConstraints(Math.max(...section.children.map(node => node.width)) + 96, y);
+    const addedFamilies = clones.map(node => ({ id: node.id, name: node.name }));
+    const result = { sectionId: section.id, mappings, families: [...(previous.families || []), ...addedFamilies] };
+    section.setPluginData('localComponentMigration', JSON.stringify(result));
+    return result;
+  } catch (error) {
+    for (const clone of clones) if (!clone.removed) clone.remove();
+    throw error;
+  }
+}
+
+async function relinkLocalComponentInstances(rootIds, mappings, names, preview, verification, includeNested) {
+  const serialize = value => JSON.stringify(value, (_, item) =>
+    typeof item === 'number' ? Math.round(item * 10000) / 10000 : item
+  );
+  const readReactions = node => node.reactions?.map(({ action, actions, trigger }) => ({
+    trigger, actions: actions || [action]
+  }));
+  const remapAction = action => {
+    if (action?.type === 'NODE' && mappings[action.destinationId]) {
+      return { ...action, destinationId: mappings[action.destinationId] };
+    }
+    if (action?.type === 'CONDITIONAL') {
+      return { ...action, conditionalBlocks: action.conditionalBlocks.map(block => ({
+        ...block, actions: block.actions.map(remapAction)
+      })) };
+    }
+    return action;
+  };
+  const capture = async root => {
+    const result = [];
+    const visit = (node, path) => {
+      const item = {
+        path, type: node.type, name: node.name, width: node.width, height: node.height, visible: node.visible,
+        x: path.length ? node.x : 0, y: path.length ? node.y : 0,
+        characters: node.type === 'TEXT' ? node.characters : undefined,
+        reactions: readReactions(node)
+      };
+      if (node.type === 'INSTANCE') {
+        item.properties = Object.fromEntries(Object.entries(node.componentProperties).map(([key, prop]) => [key, prop.value]));
+      }
+      if (verification === 'appearance') {
+        item.appearance = [
+          'opacity', 'rotation', 'relativeTransform', 'fills', 'fillStyleId', 'strokes',
+          'strokeStyleId', 'strokeWeight', 'effects', 'effectStyleId', 'boundVariables',
+          'vectorPaths', 'vectorNetwork', 'blendMode', 'isMask'
+        ].map(field => typeof node[field] === 'symbol' ? null : node[field]);
+      }
+      result.push(item);
+      if ((node.visible || includeNested) && 'children' in node) {
+        node.children.forEach((child, index) => visit(child, [...path, index]));
+      }
+    };
+    visit(root, []);
+    const instances = result.filter(item => item.type === 'INSTANCE');
+    for (let index = 0; index < instances.length; index += 48) {
+      await Promise.all(instances.slice(index, index + 48).map(async item => {
+        const node = lookup(root, item.path);
+        item.masterId = (await node.getMainComponentAsync())?.id;
+      }));
+    }
+    return result;
+  };
+  const lookup = (root, path) => path.reduce((node, index) => node?.children?.[index], root);
+  const restore = async (root, snapshot, remap) => {
+    for (const baseline of snapshot) {
+      const node = lookup(root, baseline.path);
+      if (!node || node.type !== baseline.type) throw new Error('Layer structure changed at ' + baseline.path.join('.'));
+      if (baseline.properties && node.type === 'INSTANCE') {
+        const expectedId = remap && mappings[baseline.masterId] || baseline.masterId;
+        const currentMaster = await node.getMainComponentAsync();
+        if (expectedId && currentMaster?.id !== expectedId) {
+          node.swapComponent(await figma.getNodeByIdAsync(expectedId));
+        }
+        const current = node.componentProperties;
+        const differences = Object.entries(baseline.properties).filter(([key, value]) => {
+          return current[key] && current[key].value !== (remap && mappings[value] || value);
+        });
+        if (differences.length) {
+          node.setProperties(Object.fromEntries(differences.map(([key, value]) => [key, remap && mappings[value] || value])));
+        }
+      }
+      const expected = baseline.reactions?.map(({ actions, trigger }) => ({
+        trigger, actions: remap ? actions.map(remapAction) : actions
+      }));
+      if (expected && serialize(expected) !== serialize(readReactions(node))) {
+        await node.setReactionsAsync(expected);
+      }
+    }
+  };
+  const validate = (before, after) => {
+    if (before.length !== after.length) throw new Error('Visible layer count changed');
+    for (const [index, first] of before.entries()) {
+      const next = after[index];
+      if (first.type !== next.type || first.visible !== next.visible || first.characters !== next.characters) {
+        const changed = ['type', 'visible', 'characters'].filter(field => first[field] !== next[field]);
+        throw new Error('Layer ' + changed.join(', ') + ' changed at ' + first.path.join('.') + ' (' + first.name + ')');
+      }
+      if (['width', 'height', 'x', 'y'].some(field => Math.abs(first[field] - next[field]) > 0.1)) {
+        throw new Error('Layer geometry changed at ' + first.path.join('.'));
+      }
+      const expectedReactions = first.reactions?.map(({ actions, trigger }) => ({ trigger, actions: actions.map(remapAction) }));
+      if (serialize(expectedReactions) !== serialize(next.reactions)) {
+        throw new Error('Layer reactions changed at ' + first.path.join('.'));
+      }
+      if (first.masterId && (mappings[first.masterId] || first.masterId) !== next.masterId) {
+        throw new Error('Component source changed unexpectedly at ' + first.path.join('.'));
+      }
+      if (first.appearance && serialize(first.appearance) !== serialize(next.appearance)) {
+        throw new Error('Layer appearance changed at ' + first.path.join('.'));
+      }
+    }
+  };
+  const report = { changed: [], failed: [] };
+  for (const rootId of rootIds) {
+    const scope = await figma.getNodeByIdAsync(rootId);
+    if (scope?.type === 'PAGE') await scope.loadAsync();
+    const candidates = [];
+    const stack = scope ? [scope] : [];
+    while (stack.length) {
+      const node = stack.pop();
+      if (node.type === 'INSTANCE') candidates.push(node);
+      else if ('children' in node) stack.push(...node.children);
+    }
+    for (const original of candidates) {
+      if (original.removed || (names.length && !names.includes(original.name))) continue;
+      let parent = original.parent;
+      while (parent && parent.type !== 'INSTANCE') parent = parent.parent;
+      if (parent) continue;
+      const source = await original.getMainComponentAsync();
+      if (!mappings[source?.id] && !includeNested) continue;
+      const snapshot = await capture(original);
+      if (!snapshot.some(item => mappings[item.masterId])) continue;
+      const target = mappings[source?.id] ? await figma.getNodeByIdAsync(mappings[source.id]) : null;
+      const test = original.clone();
+      try {
+        if (target) test.swapComponent(target);
+        await restore(test, snapshot, true);
+        validate(snapshot, await capture(test));
+        if (verification === 'png') {
+          const format = { format: 'PNG', useAbsoluteBounds: true };
+          const before = await original.exportAsync(format);
+          const after = await test.exportAsync(format);
+          if (before.length !== after.length || before.some((byte, index) => byte !== after[index])) {
+            throw new Error('Rendered PNG changed');
+          }
+        }
+        if (!preview) {
+          try {
+            if (target) original.swapComponent(target);
+            await restore(original, snapshot, true);
+            validate(snapshot, await capture(original));
+          } catch (error) {
+            if (target) original.swapComponent(source);
+            await restore(original, snapshot, false);
+            throw error;
+          }
+        }
+        report.changed.push({ id: original.id, source: source?.id, target: target?.id || source?.id });
+      } catch (error) {
+        report.failed.push({ id: original.id, reason: error.message || JSON.stringify(error) || String(error) });
+      } finally {
+        test.remove();
+      }
+    }
+  }
+  return report;
+}
+
+async function relinkLocalSwapChoices(pageId, mappings, applyChanges, stagedSectionId) {
+  const page = await figma.getNodeByIdAsync(pageId);
+  await page.loadAsync();
+  const keyMappings = new Map();
+  for (const [sourceId, targetId] of Object.entries(mappings)) {
+    const [source, target] = await Promise.all([figma.getNodeByIdAsync(sourceId), figma.getNodeByIdAsync(targetId)]);
+    if (source?.type !== 'COMPONENT' || target?.type !== 'COMPONENT') continue;
+    keyMappings.set(source.key, target.key);
+    if (source.parent?.type === 'COMPONENT_SET' && target.parent?.type === 'COMPONENT_SET') {
+      keyMappings.set(source.parent.key, target.parent.key);
+    }
+  }
+  const definitions = page.findAllWithCriteria({ types: ['COMPONENT', 'COMPONENT_SET'] }).filter(node => !node.remote);
+  const localKeys = new Set(definitions.map(node => node.key));
+  for (const node of definitions) {
+    if (node.type !== 'COMPONENT') continue;
+    const originalKey = node.getPluginData('originalComponentKey');
+    if (!originalKey || keyMappings.has(originalKey)) continue;
+    const canonical = mappings[node.id] ? await figma.getNodeByIdAsync(mappings[node.id]) : node;
+    if (canonical?.type === 'COMPONENT' && !canonical.remote) keyMappings.set(originalKey, canonical.key);
+  }
+  for (const otherPage of figma.root.children) {
+    if (otherPage.id === pageId) continue;
+    await otherPage.loadAsync();
+    for (const node of otherPage.findAllWithCriteria({ types: ['COMPONENT', 'COMPONENT_SET'] })) {
+      if (!node.remote) localKeys.add(node.key);
+    }
+  }
+  const owners = definitions.filter(node => {
+    return !node.remote && (node.type === 'COMPONENT_SET' || node.parent?.type !== 'COMPONENT_SET');
+  });
+  const report = { updated: [], unresolved: [], failed: [], pruned: 0 };
+  for (const owner of owners) {
+    for (const [name, definition] of Object.entries(owner.componentPropertyDefinitions)) {
+      if (definition.type !== 'INSTANCE_SWAP') continue;
+      const patch = {};
+      if (mappings[definition.defaultValue]) patch.defaultValue = mappings[definition.defaultValue];
+      else if (definition.defaultValue) {
+        const oldDefault = await figma.getNodeByIdAsync(definition.defaultValue);
+        if (oldDefault?.remote) report.unresolved.push({ owner: owner.id, name, value: oldDefault.id });
+      }
+      let preferredValues = definition.preferredValues?.map(item => {
+        return keyMappings.has(item.key) ? { ...item, key: keyMappings.get(item.key) } : item;
+      });
+      if (preferredValues) {
+        const seen = new Set();
+        preferredValues = preferredValues.filter(item => {
+          if (seen.has(item.key)) return false;
+          seen.add(item.key);
+          return true;
+        });
+      }
+      if (owner.parent?.id === stagedSectionId && preferredValues) {
+        const retained = preferredValues.filter(item => localKeys.has(item.key));
+        report.pruned += preferredValues.length - retained.length;
+        preferredValues = retained;
+      }
+      for (const item of preferredValues || []) {
+        if (!localKeys.has(item.key)) report.unresolved.push({ owner: owner.id, name, preferred: item.key, type: item.type });
+      }
+      if (preferredValues && (preferredValues.length !== definition.preferredValues.length ||
+          preferredValues.some((item, index) => item.key !== definition.preferredValues[index].key))) {
+        patch.preferredValues = preferredValues;
+      }
+      if (!Object.keys(patch).length) continue;
+      try {
+        if (applyChanges) owner.editComponentProperty(name, patch);
+        report.updated.push({ owner: owner.id, name, default: !!patch.defaultValue, preferred: patch.preferredValues?.length });
+      } catch (error) {
+        report.failed.push({ owner: owner.id, name, reason: error.message || String(error) });
+      }
+    }
+  }
+  return report;
+}
+
+async function auditComponentOwnership(rootIds) {
+  figma.skipInvisibleInstanceChildren = false;
+  const report = [];
+  for (const id of rootIds) {
+    const root = await figma.getNodeByIdAsync(id);
+    if (!root) continue;
+    if (root.type === 'PAGE') await root.loadAsync();
+    const nodes = root.type === 'INSTANCE' ? [root] : root.findAllWithCriteria({ types: ['INSTANCE'] });
+    const remote = {};
+    const owners = new Set();
+    const unreadable = [];
+    for (let offset = 0; offset < nodes.length; offset += 96) {
+      await Promise.all(nodes.slice(offset, offset + 96).map(async node => {
+        try {
+          const master = await node.getMainComponentAsync();
+          if (!master) { unreadable.push(node.id); return; }
+          if (!master.remote) return;
+          const item = remote[master.id] ??= { count: 0, authored: 0, examples: [] };
+          item.count += 1;
+          if (!node.id.startsWith('I')) item.authored += 1;
+          owners.add(node.id.startsWith('I') ? node.id.slice(1).split(';')[0] : node.id);
+          if (item.examples.length < 3) item.examples.push(node.id);
+        } catch {
+          unreadable.push(node.id);
+        }
+      }));
+    }
+    const authored = nodes.filter(node => !node.id.startsWith('I')).length;
+    report.push({ id, name: root.name, total: nodes.length, authored, remote, owners: [...owners], unreadable });
+  }
+  return report;
+}
+
+async function checkDuplicateComponentReferences(ids, applyChanges) {
+  await figma.loadAllPagesAsync();
+  const sources = new Map();
+  const keyToId = new Map();
+  for (const id of ids) {
+    const source = await figma.getNodeByIdAsync(id);
+    if (source?.type !== 'COMPONENT' || source.remote || source.parent?.type === 'COMPONENT_SET') continue;
+    sources.set(id, { source, locations: new Set() });
+    keyToId.set(source.key, id);
+  }
+  const inspectAction = (node, action) => {
+    if (action?.type === 'NODE') sources.get(action.destinationId)?.locations.add(node.id);
+    if (action?.type === 'CONDITIONAL') {
+      for (const block of action.conditionalBlocks) for (const child of block.actions) inspectAction(node, child);
+    }
+  };
+  for (const page of figma.root.children) {
+    const cache = page.findAll(node => {
+      for (const reaction of node.reactions || []) {
+        for (const action of reaction.actions || [reaction.action]) inspectAction(node, action);
+      }
+      return !node.remote && (node.type === 'COMPONENT_SET' ||
+        (node.type === 'COMPONENT' && node.parent?.type !== 'COMPONENT_SET'));
+    });
+    for (const owner of cache) {
+      for (const definition of Object.values(owner.componentPropertyDefinitions)) {
+        if (definition.type !== 'INSTANCE_SWAP') continue;
+        sources.get(definition.defaultValue)?.locations.add(owner.id);
+        for (const choice of definition.preferredValues || []) {
+          sources.get(keyToId.get(choice.key))?.locations.add(owner.id);
+        }
+      }
+    }
+  }
+  const report = [];
+  for (const id of ids) {
+    const entry = sources.get(id);
+    if (!entry) {
+      report.push({ id, error: 'Expected a local standalone component' });
+      continue;
+    }
+    const { source, locations } = entry;
+    const instances = await source.getInstancesAsync();
+    const removable = !instances.length && !locations.size;
+    const name = source.name;
+    if (removable && applyChanges) source.remove();
+    report.push({ id, name, instances: instances.map(instance => instance.id), otherReferences: [...locations], removable });
+  }
+  return report;
+}
+
+async function findDuplicateGlyphMasters(pageId, stagedIds) {
+  const page = await figma.getNodeByIdAsync(pageId);
+  await page.loadAsync();
+  const staged = new Set(stagedIds);
+  const fields = [
+    'type', 'width', 'height', 'visible', 'opacity', 'rotation', 'fills', 'strokes', 'strokeWeight',
+    'strokeAlign', 'cornerRadius', 'vectorPaths', 'vectorNetwork', 'effects', 'constraints', 'layoutMode',
+    'layoutSizingHorizontal', 'layoutSizingVertical', 'layoutAlign', 'layoutGrow', 'clipsContent',
+    'fillStyleId', 'boundVariables', 'paddingLeft', 'paddingRight', 'paddingTop', 'paddingBottom',
+    'itemSpacing', 'componentPropertyReferences', 'isMask', 'blendMode'
+  ];
+  const fingerprint = node => {
+    const values = fields.map(field => typeof node[field] === 'symbol' ? null : node[field]);
+    return [values, node.children?.map(child => [child.name, child.x, child.y, fingerprint(child)])];
+  };
+  const shapeTypes = new Set(['FRAME', 'GROUP', 'BOOLEAN_OPERATION', 'VECTOR', 'RECTANGLE', 'ELLIPSE', 'LINE', 'POLYGON', 'STAR']);
+  const candidates = new Map();
+  for (const node of page.findAllWithCriteria({ types: ['COMPONENT'] })) {
+    if (node.remote || node.width > 48 || node.height > 48 || node.reactions?.length) continue;
+    if (node.parent?.type !== 'COMPONENT_SET' && Object.keys(node.componentPropertyDefinitions).length) continue;
+    const children = node.findAll();
+    if (!children.length || children.some(child => !shapeTypes.has(child.type) || child.reactions?.length)) continue;
+    const variant = node.parent?.type === 'COMPONENT_SET';
+    const name = variant ? node.parent.name : node.name;
+    const normalized = name.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const signature = JSON.stringify(fingerprint(node), (_, item) =>
+      typeof item === 'number' ? Math.round(item * 100000) / 100000 : item
+    );
+    const key = normalized + ':' + signature;
+    const group = candidates.get(key) || [];
+    group.push({ id: node.id, name, variant, staged: staged.has(node.id) });
+    candidates.set(key, group);
+  }
+  const results = [];
+  for (const group of candidates.values()) {
+    if (group.length < 2) continue;
+    group.sort((a, b) => Number(a.staged) - Number(b.staged) || Number(b.variant) - Number(a.variant));
+    const [canonical, ...others] = group;
+    for (const other of others) {
+      if (other.staged && !other.variant) results.push({ source: other, canonical });
+    }
+  }
+  return results;
+}
+
 const operations = {
+  async align_shared_table_data(setId, ids, outputPath = '') {
+    const edit = async (componentSetId, variantIds) => {
+      const set = await figma.getNodeByIdAsync(componentSetId);
+      if (set?.type !== 'COMPONENT_SET') throw new Error('Expected a table cell set');
+      const texts = node => node.findAllWithCriteria({ types: ['TEXT'] }).map(n => n.characters);
+      const body = node => node.children.find(n => n.name === 'Cell contents');
+      const fix = async node => {
+        const content = body(node);
+        if (!content || content.layoutMode !== 'HORIZONTAL') throw new Error('Missing horizontal cell contents');
+        const labels = content.children.filter(n => n.type === 'TEXT' && n.textAlignHorizontal !== 'LEFT');
+        for (const label of labels) {
+          const fonts = label.characters ? label.getRangeAllFontNames(0, label.characters.length) : [label.fontName];
+          await Promise.all(fonts.map(font => figma.loadFontAsync(font)));
+          label.textAlignHorizontal = 'LEFT';
+        }
+        content.primaryAxisAlignItems = 'MIN';
+      };
+      const report = { masters: [], swapped: [], scoped: [], failed: [] };
+      for (const id of variantIds) {
+        const variant = await figma.getNodeByIdAsync(id);
+        if (variant?.parent?.id !== set.id) throw new Error('Variant does not belong to the expected set: ' + id);
+        const current = variant.variantProperties;
+        if (current.Alignment === 'Left') continue;
+        const expected = { ...current, Alignment: 'Left' };
+        const left = set.children.find(n => n !== variant &&
+          Object.entries(expected).every(([key, value]) => n.variantProperties[key] === value));
+        if (!left) {
+          await fix(variant);
+          variant.name = variant.name.replace(/Alignment=Right/, 'Alignment=Left');
+          report.masters.push(variant.id);
+          continue;
+        }
+        const instances = [...await variant.getInstancesAsync()].sort((a, b) => a.id.split(';').length - b.id.split(';').length);
+        for (const instance of instances) {
+          try {
+            if (instance.removed || (await instance.getMainComponentAsync())?.id !== variant.id) continue;
+            const before = JSON.stringify(texts(instance));
+            const dimensions = [instance.width, instance.height];
+            const oldLayout = [instance.layoutSizingHorizontal, instance.layoutSizingVertical];
+            const actions = JSON.stringify(instance.reactions);
+            instance.setProperties({ Alignment: 'Left' });
+            if (JSON.stringify(texts(instance)) !== before || JSON.stringify(instance.reactions) !== actions) {
+              instance.setProperties({ Alignment: 'Right' });
+              await fix(instance);
+              report.scoped.push(instance.id);
+            } else {
+              if (dimensions.some((value, index) => Math.abs(value - [instance.width, instance.height][index]) > 0.05)) {
+                instance.resizeWithoutConstraints(...dimensions);
+                instance.layoutSizingHorizontal = oldLayout[0];
+                instance.layoutSizingVertical = oldLayout[1];
+              }
+              await fix(instance);
+              report.swapped.push(instance.id);
+            }
+          } catch (error) {
+            report.failed.push({ id: instance.id, reason: error.message });
+          }
+        }
+      }
+      figma.commitUndo();
+      return report;
+    };
+    const result = await runFigmaCode(
+      '(' + edit.toString() + ')(...' + JSON.stringify([setId, csv(ids)]) + ')', 120000
+    );
+    if (outputPath) fs.writeFileSync(outputPath, JSON.stringify(result, null, 2));
+    console.log(JSON.stringify({ masters: result.masters, swapped: result.swapped.length,
+      scoped: result.scoped.length, failed: result.failed }));
+  },
+  async align_authored_table_columns(columnIds) {
+    const edit = async ids => {
+      const report = [];
+      for (const id of ids) {
+        const column = await figma.getNodeByIdAsync(id);
+        if (column?.type !== 'FRAME' || !/\bcolumn$/i.test(column.name)) {
+          throw new Error('Expected an authored table column: ' + id);
+        }
+        const labels = column.findAllWithCriteria({ types: ['TEXT'] }).filter(node =>
+          !node.id.startsWith('I') && node.visible && node.characters.trim() && node.textAlignHorizontal !== 'LEFT');
+        const rows = column.children.filter(node => node.type === 'FRAME' && node.layoutMode === 'HORIZONTAL' &&
+          node.primaryAxisAlignItems === 'MAX' && node.findOne(child => child.type === 'TEXT' && child.visible));
+        for (const node of labels) {
+          await Promise.all(node.getRangeAllFontNames(0, node.characters.length).map(font => figma.loadFontAsync(font)));
+        }
+        for (const node of labels) node.textAlignHorizontal = 'LEFT';
+        for (const row of rows) row.primaryAxisAlignItems = 'MIN';
+        report.push({ id, name: column.name, labels: labels.length, rows: rows.length });
+      }
+      figma.commitUndo();
+      return report;
+    };
+    const result = await runFigmaCode('(' + edit.toString() + ')(' + JSON.stringify(csv(columnIds)) + ')', 60000);
+    console.log(JSON.stringify(result));
+  },
+  async explore_candidate_toolbar(id, outputPath = '') {
+    const build = async sourceId => {
+      const source = await figma.getNodeByIdAsync(sourceId);
+      if (source?.type !== 'FRAME' || source.layoutMode !== 'HORIZONTAL') throw Error('Select the Candidates toolbar');
+      const screen = source.parent.parent.parent.parent;
+      const destination = screen.parent;
+      if (destination?.type !== 'SECTION') throw Error('Expected the hiring template section');
+      const titleSource = source.children[0].children.find(node => node.type === 'TEXT');
+      const plain = await figma.getNodeByIdAsync('127:12730');
+      const menuMaster = await figma.getNodeByIdAsync('215:81619');
+      const semantic = await figma.variables.getVariableCollectionByIdAsync('VariableCollectionId:127:10538');
+      const pageColor = await figma.variables.getVariableByIdAsync('VariableID:127:10539');
+      const panelColor = await figma.variables.getVariableByIdAsync('VariableID:127:10540');
+      await figma.loadFontAsync(titleSource.fontName);
+      const remove = node => node.remove();
+      const box = (name, layout = 'VERTICAL') => {
+        const n = figma.createFrame();
+        n.name = name;
+        n.layoutMode = layout;
+        n.fills = [];
+        return n;
+      };
+      const paint = (node, color) => {
+        node.fills = [figma.variables.setBoundVariableForPaint({
+          type: 'SOLID', color: color.resolveForConsumer(node).value
+        }, 'color', color)];
+      };
+      const padding = (node, value) => {
+        node.paddingTop = node.paddingRight = node.paddingBottom = node.paddingLeft = value;
+      };
+      const addText = (frame, text) => {
+        const label = titleSource.clone();
+        frame.appendChild(label);
+        label.characters = text;
+        return label;
+      };
+      const review = box('Candidates toolbar explorations');
+      try {
+        destination.appendChild(review);
+        review.x = screen.x;
+        review.y = Math.max(...destination.children.filter(node => node !== review &&
+          node.x < screen.x + 1642 && node.x + node.width > screen.x).map(node => node.y + node.height)) + 96;
+        review.setExplicitVariableModeForCollection(semantic, semantic.modes.find(mode => mode.name === 'Light').modeId);
+        review.resize(source.width + 80, 100);
+        padding(review, 24);
+        review.itemSpacing = 16;
+        paint(review, pageColor);
+        const card = name => {
+          const n = box(name);
+          review.appendChild(n);
+          n.layoutSizingHorizontal = 'FILL';
+          n.layoutSizingVertical = 'HUG';
+          n.itemSpacing = 8;
+          n.cornerRadius = 8;
+          padding(n, 16);
+          paint(n, panelColor);
+          addText(n, name);
+          const row = source.clone();
+          n.appendChild(row);
+          row.layoutSizingHorizontal = 'FILL';
+          return [n, row];
+        };
+        const controls = row => Object.fromEntries(row.children.map(n => [n.name, n]));
+        const linkStyle = (button, label) => {
+          button.setProperties({ Appearance: 'Text link', State: 'Default', 'Label#128:65': label });
+          button.layoutSizingHorizontal = 'HUG';
+        };
+        const showMenu = (cardFrame, anchor, entries) => {
+          const holder = box(anchor.name + ' · Open');
+          cardFrame.appendChild(holder);
+          holder.layoutMode = 'NONE';
+          holder.layoutSizingHorizontal = 'FILL';
+          const menu = menuMaster.createInstance();
+          holder.appendChild(menu);
+          menu.setProperties({ 'Show title#215:243': false, 'Show footer note#215:246': false,
+            'Show actions#215:249': false, 'Show filters#215:252': false });
+          const groupLabel = menu.children[0].children.find(node => node.name === 'Group label');
+          if (groupLabel) groupLabel.visible = false;
+          for (const [i, option] of menu.children[0].children.filter(x => x.type === 'INSTANCE').entries()) {
+            const entry = entries[i];
+            option.visible = !!entry;
+            if (!entry) continue;
+            option.name = entry.label;
+            option.setProperties({
+              'Label#136:268': entry.label,
+              'Show shortcut#136:280': false,
+              'Show selection check#151:430': false,
+              State: 'Default',
+              'Show leading icon#136:262': !!entry.icon,
+              ...(entry.icon ? { 'Leading icon#151:422': entry.icon } : {})
+            });
+          }
+          menu.x = Math.max(0, Math.min(anchor.x, holder.width - menu.width));
+          menu.y = 0;
+          holder.resize(holder.width, menu.height + 2);
+          return menu;
+        };
+        const asIcon = (row, original, name, glyph) => {
+          const icon = plain.createInstance();
+          row.insertChild(row.children.indexOf(original), icon);
+          icon.name = name;
+          icon.setProperties({ 'Icon#129:1740': glyph });
+          original.remove();
+          return icon;
+        };
+        const result = [];
+        const [, baseline] = card('Current toolbar');
+        result.push({name:'Current toolbar',id:baseline.id});
+
+        const [, quiet] = card('Quiet direct controls');
+        const q = controls(quiet);
+        linkStyle(q.Filters, 'Filters');
+        linkStyle(q['Search with AI'], 'Search with AI');
+        remove(q['Metadata divider']);
+        result.push({name:'Quiet direct controls',id:quiet.id});
+
+        const [searchCard, search] = card('One search entry point');
+        const a = controls(search);
+        const launcher = a['Candidate count and actions'].children.find(n => n.name === 'Candidate actions').clone();
+        search.insertChild(search.children.indexOf(a['Search candidates']), launcher);
+        launcher.name = 'Search';
+        launcher.setProperties({ 'Label#128:65': 'Search' });
+        remove(a['Search candidates']);
+        remove(a['Search with AI']);
+        remove(a['Metadata divider']);
+        const searchMenu = showMenu(searchCard, launcher, [
+          {label:'Search candidates by name',icon:'282:107229'},
+          {label:'Search with AI',icon:'286:156309'}
+        ]);
+        result.push({name:'One search entry point',id:search.id,menu:searchMenu.id});
+
+        const [toolsCard, toolsRow] = card('Search first with a Tools menu');
+        const t = controls(toolsRow);
+        const menuTrigger = t['Candidate count and actions'].children.find(n => n.name === 'Candidate actions').clone();
+        toolsRow.insertChild(toolsRow.children.indexOf(t.Filters), menuTrigger);
+        menuTrigger.name = 'Tools';
+        menuTrigger.setProperties({ 'Label#128:65': 'Tools' });
+        remove(t.Filters);
+        remove(t['Search with AI']);
+        remove(t['Metadata divider']);
+        const toolsMenu = showMenu(toolsCard, menuTrigger, [
+          {label:'Filters',icon:'282:114275'},
+          {label:'Search with AI',icon:'286:156309'}
+        ]);
+        result.push({name:'Search first with a Tools menu',id:toolsRow.id,menu:toolsMenu.id});
+
+        const [, compact] = card('Compact icon actions');
+        const c = controls(compact);
+        remove(c['Metadata divider']);
+        const layout = box('Candidate tools', 'HORIZONTAL');
+        compact.insertChild(compact.children.indexOf(c.Filters), layout);
+        layout.counterAxisAlignItems = 'CENTER';
+        layout.itemSpacing = 4;
+        const filter = asIcon(compact, c.Filters, 'Filters', '282:114275');
+        const ai = asIcon(compact, c['Search with AI'], 'Search with AI', '286:156309');
+        layout.appendChild(filter);
+        layout.appendChild(ai);
+        layout.layoutSizingHorizontal = 'HUG';
+        layout.layoutSizingVertical = 'HUG';
+        compact.insertChild(1, c['Candidate view']);
+        result.push({name:'Compact icon actions',id:compact.id});
+
+        if (result.length !== 5 || review.children.length !== 5) throw Error('Expected the baseline and four alternatives');
+        const extent = review.y + review.height;
+        if (extent + 100 > destination.height) destination.resizeWithoutConstraints(destination.width, extent + 100);
+        figma.currentPage.selection = [review];
+        figma.viewport.scrollAndZoomIntoView([review]);
+        const png = figma.base64Encode(await review.exportAsync({format:'PNG',constraint:{type:'SCALE',value:0.85}}));
+        figma.commitUndo();
+        return {id:review.id,width:review.width,height:review.height,result,png};
+      } catch (error) {
+        if (!review.removed) review.remove();
+        throw error;
+      }
+    };
+    const result = await runFigmaCode('(' + build.toString() + ')(' + JSON.stringify(id) + ')', 60000);
+    if (outputPath) fs.writeFileSync(outputPath, Buffer.from(result.png, 'base64'));
+    delete result.png;
+    console.log(JSON.stringify(result));
+  },
+  async place_breadcrumb_trail(variantId, placeholderIds, ...labels) {
+    const place = async (masterId, ids, trail) => {
+      const master = await figma.getNodeByIdAsync(masterId);
+      if (master?.type !== 'COMPONENT' || master.remote || master.parent?.name !== 'Molecules/Breadcrumbs') {
+        throw new Error('Expected a local Breadcrumbs variant');
+      }
+      const placeholders = await Promise.all(ids.map(id => figma.getNodeByIdAsync(id)));
+      if (placeholders.some(node => node?.type !== 'TEXT' || node.parent?.layoutMode !== 'VERTICAL')) {
+        throw new Error('Expected a standalone text placeholder in each header');
+      }
+      const configured = [];
+      try {
+        for (const old of placeholders) {
+          const parent = old.parent;
+          const trailInstance = master.createInstance();
+          configured.push({ old, trailInstance });
+          parent.insertChild(parent.children.indexOf(old), trailInstance);
+          trailInstance.name = 'Breadcrumbs';
+          trailInstance.layoutSizingHorizontal = 'HUG';
+          trailInstance.layoutSizingVertical = 'HUG';
+          const propertyKey = (node, name) => Object.keys(node.componentProperties)
+            .find(key => key.startsWith(name + '#') && node.componentProperties[key].type === 'TEXT');
+          const links = trailInstance.children.filter(node => node.type === 'INSTANCE' && propertyKey(node, 'Label'));
+          const current = propertyKey(trailInstance, 'Current page');
+          if (!current || links.length !== trail.length - 1) throw new Error('Breadcrumb depth differs from the variant');
+          for (const [i, link] of links.entries()) link.setProperties({ [propertyKey(link, 'Label')]: trail[i] });
+          trailInstance.setProperties({ [current]: trail.at(-1) });
+          const rendered = trailInstance.children.flatMap(node => {
+            if (node.type === 'TEXT') return [node.characters];
+            if (links.includes(node)) {
+              return [node.findOne(child => child.type === 'TEXT' && child.visible)?.characters];
+            }
+            return [];
+          });
+          if (JSON.stringify(rendered) !== JSON.stringify(trail) ||
+            (await trailInstance.getMainComponentAsync())?.id !== master.id) {
+            throw new Error('The rendered trail or source did not match');
+          }
+        }
+      } catch (error) {
+        for (const { trailInstance } of configured) trailInstance.remove();
+        throw error;
+      }
+      for (const { old } of configured) old.remove();
+      figma.commitUndo();
+      return configured.map(({ trailInstance }) => ({
+        id: trailInstance.id, parent: trailInstance.parent.id,
+        x: trailInstance.x, y: trailInstance.y, width: trailInstance.width, height: trailInstance.height, trail
+      }));
+    };
+    const result = await runFigmaCode(
+      '(' + place.toString() + ')(...' + JSON.stringify([variantId, csv(placeholderIds), labels]) + ')', 30000
+    );
+    console.log(JSON.stringify(result));
+  },
+  async integrate_navigation_rail_utilities(railSetId, utilityId, outputPath, action = 'preview', baselinePath = '') {
+    const baseline = baselinePath ? JSON.parse(fs.readFileSync(baselinePath, 'utf8')).snapshots : null;
+    const integrate = async (setId, sourceId, apply, previous) => {
+      const [set, source] = await Promise.all([figma.getNodeByIdAsync(setId), figma.getNodeByIdAsync(sourceId)]);
+      if (set?.type !== 'COMPONENT_SET' || source?.type !== 'COMPONENT') {
+        throw new Error('Expected the Navigation rail set and its utility component');
+      }
+      const toggle = Object.keys(set.componentPropertyDefinitions).find(key => key.startsWith('Show utility navigation#'));
+      if (!toggle && !previous) throw new Error('The legacy utility visibility property is missing');
+      const vertical = set.children.filter(node => node.variantProperties.Orientation === 'Vertical');
+      const horizontal = set.children.filter(node => node.variantProperties.Orientation === 'Horizontal');
+      const groupIn = rail => rail.children.find(node => node.name === 'Navigation utilities' ||
+        (toggle && node.componentPropertyReferences?.visible === toggle));
+      const values = node => Object.fromEntries(Object.entries(node.componentProperties)
+        .filter(([key]) => key !== toggle).map(([key, property]) => [key, property.value]));
+      const reactions = node => node.reactions.map(({ trigger, actions, action }) => ({ trigger, actions: actions || [action] }));
+      const utilityButtons = group => group.children.filter(node => node.type === 'INSTANCE');
+      const describe = async group => await Promise.all(utilityButtons(group).map(async button => ({
+        name: button.name,
+        master: (await button.getMainComponentAsync())?.id,
+        width: button.width,
+        height: button.height,
+        values: values(button),
+        reactions: reactions(button)
+      })));
+      const json = value => JSON.stringify(value);
+      const snapshots = previous || [];
+      for (const master of previous ? [] : set.children) {
+        const placed = await master.getInstancesAsync();
+        for (const rail of placed) {
+          const group = groupIn(rail);
+          snapshots.push({
+            id: rail.id,
+            orientation: master.variantProperties.Orientation,
+            master: master.id,
+            properties: values(rail),
+            rootReactions: reactions(rail),
+            controls: group ? await describe(group) : null
+          });
+        }
+      }
+      const uses = await source.getInstancesAsync();
+      const legacy = [];
+      for (const master of vertical) {
+        const group = groupIn(master);
+        if (group?.type === 'FRAME' && previous) continue;
+        if (group?.type !== 'INSTANCE' || (await group.getMainComponentAsync())?.id !== sourceId) {
+          throw new Error('The vertical main component has a different utility source: ' + master.name);
+        }
+        legacy.push({ master, group });
+      }
+      const sourceStatus = await source.getPublishStatusAsync();
+      if (horizontal.some(groupIn) || uses.some(node => !node.id.startsWith('I') && !legacy.some(item => item.group.id === node.id))) {
+        throw new Error('The utility component has a use outside the vertical rail');
+      }
+      if (!apply) {
+        const testInstance = source.createInstance();
+        const detached = testInstance.detachInstance();
+        try {
+          if (json(await describe(detached)) !== json(await describe(source))) {
+            throw new Error('A frame would change the linked utility controls');
+          }
+        } finally {
+          detached.remove();
+        }
+        return { vertical: vertical.length, horizontal: horizontal.length, snapshots, sourceStatus };
+      }
+
+      for (const { master, group } of legacy) {
+        const frame = group.detachInstance();
+        frame.name = 'Navigation utilities';
+        frame.componentPropertyReferences = {};
+        frame.visible = true;
+        frame.layoutSizingHorizontal = 'HUG';
+        frame.layoutSizingVertical = 'HUG';
+      }
+      for (const master of vertical) {
+        master.maxHeight = null;
+        master.itemSpacing = 12;
+        master.minHeight = master.children[0].height + groupIn(master).height + master.itemSpacing;
+      }
+      if (toggle) set.deleteComponentProperty(toggle);
+      const inside = (parent, child) => child.x >= 0 && child.y >= 0 &&
+        child.x + child.width <= parent.width + 0.1 && child.y + child.height <= parent.height + 0.1;
+
+      const workspaceRails = [];
+      for (const saved of snapshots) {
+        const rail = await figma.getNodeByIdAsync(saved.id);
+        if (!rail || saved.orientation !== 'Vertical' || rail.id.startsWith('I')) continue;
+        const parent = rail.parent;
+        const hasContentBesideRail = parent?.layoutMode === 'HORIZONTAL' &&
+          parent.children.some(child => child !== rail && child.visible && child.height > rail.height + 50);
+        if (hasContentBesideRail) {
+          rail.maxHeight = null;
+          rail.layoutSizingVertical = 'FILL';
+          workspaceRails.push(rail.id);
+        }
+      }
+
+      const maxBottom = Math.max(...set.children.map(node => node.y + node.height)) + 20;
+      if (maxBottom > set.height) set.resizeWithoutConstraints(set.width, maxBottom);
+      const audit = [];
+      for (const saved of snapshots) {
+        const rail = await figma.getNodeByIdAsync(saved.id);
+        if (!rail) throw new Error('Missing placed rail ' + saved.id);
+        const group = groupIn(rail);
+        if (saved.orientation === 'Vertical' && group) {
+          if (!group.visible) group.visible = true;
+          const buttons = utilityButtons(group);
+          for (const [index, old] of saved.controls.entries()) {
+            const button = buttons[index];
+            if (!button) throw new Error('Utility button missing in ' + rail.id);
+            const props = values(button);
+            const overrides = Object.fromEntries(Object.entries(old.values).filter(([key, value]) =>
+              key in props && props[key] !== value));
+            if (Object.keys(overrides).length) button.setProperties(overrides);
+            if (json(reactions(button)) !== json(old.reactions)) await button.setReactionsAsync(old.reactions);
+          }
+        }
+        const linked = (await rail.getMainComponentAsync())?.id === saved.master;
+        const unchanged = json(values(rail)) === json(saved.properties) &&
+          json(reactions(rail)) === json(saved.rootReactions);
+        const expected = saved.orientation === 'Vertical'
+          ? group?.type === 'FRAME' && group.visible && inside(rail, group) &&
+            Math.abs(rail.height - group.y - group.height) < 0.1 &&
+            group.y >= rail.children[0].height + 11.9 &&
+            json(await describe(group)) === json(saved.controls)
+          : !group;
+        audit.push({ id: rail.id, orientation: saved.orientation, linked, unchanged, expected: !!expected });
+      }
+      const remaining = (await source.getInstancesAsync()).map(node => node.id);
+      return { vertical: vertical.length, horizontal: horizontal.length, workspaceRails, audit, remaining, sourceStatus };
+    };
+    const result = await runFigmaCode(
+      '(' + integrate.toString() + ')(...' + JSON.stringify([railSetId, utilityId, action === 'apply', baseline]) + ')', 60000
+    );
+    if (outputPath) fs.writeFileSync(outputPath, JSON.stringify(result, null, 2));
+    console.log(JSON.stringify({
+      vertical: result.vertical, horizontal: result.horizontal, sourceStatus: result.sourceStatus,
+      samples: result.snapshots?.length, workspaceRails: result.workspaceRails,
+      verified: result.audit?.filter(row => row.linked && row.unchanged && row.expected).length,
+      failures: result.audit?.filter(row => !row.linked || !row.unchanged || !row.expected),
+      remaining: result.remaining
+    }));
+  },
+  async space_candidate_pipeline(boardId, desktopWidth = '1680', scoresPath = '') {
+    const savedScores = scoresPath ? JSON.parse(fs.readFileSync(scoresPath, 'utf8').replace(/^\uFEFF/, '')) : {};
+    const update = async (id, width, recoveredScores) => {
+      const board = await figma.getNodeByIdAsync(id);
+      const screen = board?.parent?.parent?.parent?.parent;
+      if (board?.type !== 'FRAME' || screen?.type !== 'FRAME' || screen.parent?.type !== 'SECTION') {
+        throw new Error('Expected a candidate pipeline in a desktop mockup');
+      }
+      const lanes = board.children.filter(node => node.type === 'FRAME');
+      const rows = lanes.flatMap(lane => lane.children.filter(node => node.type === 'INSTANCE' &&
+        !node.name.endsWith('divider')));
+      const master = await rows[0]?.getMainComponentAsync();
+      if (master?.type !== 'COMPONENT' || !rows.length) throw new Error('Candidate row master is missing');
+      const uses = await master.getInstancesAsync();
+      if (uses.some(node => !rows.some(row => row.id === node.id))) {
+        throw new Error('The candidate row master is shared with another board');
+      }
+      const named = (parent, name) => parent.findOne(node => node.name === name);
+      const score = node => named(node, 'Role match');
+      const time = node => named(node, 'Time in stage');
+      const note = node => named(node, 'Status note');
+      const move = node => named(node, 'Move to next stage');
+      const scoreLabel = node => Object.keys(node.componentProperties).find(key => key.startsWith('Label#'));
+      const values = node => ({
+        properties: Object.fromEntries(Object.entries(node.componentProperties).map(([key, value]) => [key, value.value])),
+        score: score(node).componentProperties[scoreLabel(score(node))].value,
+        notePaint: note(node).fills,
+        actions: [node.reactions, move(node).reactions]
+      });
+      const baseline = new Map(rows.map(row => {
+        const value = values(row);
+        return [row.id, { ...value, score: recoveredScores[row.id] ?? value.score }];
+      }));
+      const roleMatch = score(master);
+      const stageTime = time(master);
+      const status = note(master);
+      const title = named(master, 'Candidate and role match') || named(master, 'Candidate name row');
+      const metadata = stageTime.parent;
+      const badge = (await roleMatch.getMainComponentAsync()).parent;
+      const plainBadge = badge.children.find(node => node.variantProperties?.Tone === 'Neutral' &&
+        node.variantProperties?.Treatment === 'Text only');
+      const colors = await figma.variables.getLocalVariablesAsync('COLOR');
+      const panel = colors.find(variable => variable.name === 'surface/panel');
+      const raised = colors.find(variable => variable.name === 'surface/raised');
+      const radii = await figma.variables.getLocalVariablesAsync('FLOAT');
+      const radius = value => radii.find(variable => /radius/i.test(variable.name) &&
+        Object.values(variable.valuesByMode).every(modeValue => modeValue === value));
+      const cardRadius = radius(8);
+      const laneRadius = radius(12);
+      if (!plainBadge || !panel || !raised) throw new Error('Expected the neutral text-only Badge and semantic surfaces');
+      await Promise.all(status.getRangeAllFontNames(0, status.characters.length).map(font => figma.loadFontAsync(font)));
+      const fill = (node, variable) => {
+        const color = variable.resolveForConsumer(node).value;
+        node.fills = [figma.variables.setBoundVariableForPaint({ type: 'SOLID', color }, 'color', variable)];
+      };
+      const rounded = (node, size, variable) => {
+        node.cornerRadius = size;
+        if (!variable) return;
+        for (const corner of ['topLeftRadius', 'topRightRadius', 'bottomLeftRadius', 'bottomRightRadius']) {
+          node.setBoundVariable(corner, variable);
+        }
+      };
+      const inset = (node, size) => {
+        node.paddingTop = node.paddingRight = node.paddingBottom = node.paddingLeft = size;
+      };
+      const canvasNeighbors = screen.parent.children.filter(node => node.id !== screen.id &&
+        node.x >= screen.x + screen.width && node.y < screen.y + screen.height && node.y + node.height > screen.y);
+      const extra = width - screen.width;
+      if (extra > 0) {
+        for (const node of canvasNeighbors) node.x += extra;
+        screen.resize(width, screen.height);
+      }
+
+      master.itemSpacing = 4;
+      inset(master, 12);
+      rounded(master, 8, cardRadius);
+      fill(master, panel);
+      title.name = 'Candidate name row';
+      title.minHeight = 20;
+      metadata.itemSpacing = 8;
+      if (roleMatch.parent.id !== metadata.id) metadata.insertChild(1, roleMatch);
+      if ((await roleMatch.getMainComponentAsync()).id !== plainBadge.id) roleMatch.swapComponent(plainBadge);
+      roleMatch.isExposedInstance = true;
+      status.textTruncation = 'ENDING';
+      status.maxLines = 1;
+      status.layoutSizingHorizontal = 'FILL';
+      master.primaryAxisSizingMode = 'AUTO';
+      for (const row of rows) {
+        row.layoutSizingVertical = 'HUG';
+        const instance = score(row);
+        const saved = baseline.get(row.id);
+        if (instance.componentProperties.Treatment.value !== 'Text only') instance.swapComponent(plainBadge);
+        const label = scoreLabel(instance);
+        if (instance.componentProperties[label].value !== saved.score) instance.setProperties({ [label]: saved.score });
+        if (JSON.stringify(saved.notePaint) !== JSON.stringify(note(row).fills)) note(row).fills = saved.notePaint;
+      }
+
+      board.itemSpacing = 16;
+      board.clipsContent = true;
+      board.overflowDirection = 'HORIZONTAL';
+      const dividers = [...board.children.filter(node => node.name === 'Stage separator')];
+      for (const lane of lanes) {
+        inset(lane, 12);
+        lane.itemSpacing = 8;
+        lane.minWidth = 296;
+        rounded(lane, 12, laneRadius);
+        fill(lane, raised);
+        dividers.push(...lane.children.filter(node => node.name.endsWith('divider')));
+      }
+      for (const divider of dividers) divider.visible = false;
+      for (const row of rows) {
+        const before = baseline.get(row.id);
+        const instance = score(row);
+        if (JSON.stringify(before) !== JSON.stringify(values(row)) ||
+          instance.parent.id !== time(row).parent.id ||
+          instance.parent.children.indexOf(instance) !== instance.parent.children.indexOf(time(row)) + 1 ||
+          instance.fills.length || instance.strokes.length || instance.effects.length || row.height < 68) {
+          throw new Error('Candidate row verification failed for ' + row.name);
+        }
+      }
+      for (const divider of dividers) divider.remove();
+      figma.commitUndo();
+      return {
+        board: [board.width, board.height], workspace: [screen.width, screen.height],
+        stageWidths: lanes.map(lane => lane.width), rows: rows.length,
+        rowHeights: [...new Set(rows.map(row => row.height))],
+        removedDividers: dividers.length, movedNeighbors: extra > 0 ? canvasNeighbors.map(node => node.name) : []
+      };
+    };
+    const result = await runFigmaCode(
+      '(' + update.toString() + ')(...' + JSON.stringify([boardId, Number(desktopWidth), savedScores]) + ')', 45000
+    );
+    console.log(JSON.stringify(result));
+  },
+  async find_duplicate_glyph_masters(pageId, mappingPath) {
+    const { mappings } = JSON.parse(fs.readFileSync(mappingPath, 'utf8').replace(/^\uFEFF/, ''));
+    const response = await runFigmaCode(
+      '(' + findDuplicateGlyphMasters.toString() + ')(...' + JSON.stringify([pageId, Object.values(mappings)]) + ')',
+      60000
+    );
+    console.log(JSON.stringify(response));
+  },
+  async check_duplicate_component_references(ids, action = 'preview') {
+    const response = await runFigmaCode(
+      '(' + checkDuplicateComponentReferences.toString() + ')(...' + JSON.stringify([csv(ids), action === 'apply']) + ')',
+      90000
+    );
+    console.log(JSON.stringify(response));
+  },
+  async audit_component_ownership(rootIds) {
+    const response = await runFigmaCode(
+      '(' + auditComponentOwnership.toString() + ')(' + JSON.stringify(csv(rootIds)) + ')',
+      90000
+    );
+    console.log(JSON.stringify(response));
+  },
+  async relink_local_swap_choices(pageId, mappingPath, action = 'preview', scope = '') {
+    const { mappings, sectionId } = JSON.parse(fs.readFileSync(mappingPath, 'utf8').replace(/^\uFEFF/, ''));
+    const response = await runFigmaCode(
+      '(' + relinkLocalSwapChoices.toString() + ')(...' + JSON.stringify([
+        pageId, mappings, action === 'apply', scope === 'prune_staged' ? sectionId : null
+      ]) + ')',
+      120000
+    );
+    console.log(JSON.stringify(response));
+  },
+  async relink_local_component_instances(mappingPath, rootIds, names = '', action = 'preview', verification = '') {
+    const { mappings } = JSON.parse(fs.readFileSync(mappingPath, 'utf8').replace(/^\uFEFF/, ''));
+    const response = await runFigmaCode(
+      '(' + relinkLocalComponentInstances.toString() + ')(...' + JSON.stringify([
+        csv(rootIds), mappings, csv(names), !action.startsWith('apply'), verification, action.endsWith('_nested')
+      ]) + ')',
+      120000
+    );
+    console.log(JSON.stringify(response));
+  },
+  async stage_local_component_families(pageId, ids, previousPath) {
+    const previous = previousPath ? JSON.parse(fs.readFileSync(previousPath, 'utf8').replace(/^\uFEFF/, '')) : {};
+    const response = await runFigmaCode(
+      '(' + stageLocalComponentFamilies.toString() + ')(...' + JSON.stringify([pageId, csv(ids), previous]) + ')',
+      90000
+    );
+    console.log(JSON.stringify(response));
+  },
+  author_outline_catalog_icons: authorOutlineCatalogIcons,
+  async prefer_bold_control_icons(propertiesPath, catalogPath) {
+    const properties = JSON.parse(fs.readFileSync(propertiesPath, 'utf8'));
+    const catalog = JSON.parse(fs.readFileSync(catalogPath, 'utf8'));
+    const byKey = new Map(catalog.map(row => [row.key,row]));
+    const boldBySet = new Map(catalog.filter(row => row.name==='Weight=Bold').map(row=>[row.set,row.key]));
+    const jobs = properties.flatMap(({owner,property,preferred}) => {
+      const values = (preferred??[]).map(value => {
+        const original = byKey.get(value.key);
+        const key = original?.set ? boldBySet.get(original.set) : undefined;
+        return key && value.type==='COMPONENT' ? {...value,key} : value;
+      });
+      const unique = [...new Map(values.map(value => [value.type+'|'+value.key,value])).values()];
+      return JSON.stringify(unique)===JSON.stringify(preferred??[]) ? [] : [{owner,property,preferred,values:unique}];
+    });
+    async function update(jobs) {
+      const changes = [];
+      for (const job of jobs) {
+        const owner = await figma.getNodeByIdAsync(job.owner);
+        const current = owner?.componentPropertyDefinitions?.[job.property];
+        if (current?.type!=='INSTANCE_SWAP' || JSON.stringify(current.preferredValues)!==JSON.stringify(job.preferred)) {
+          throw new Error('The icon choices changed since inventory for ' + job.owner);
+        }
+        owner.editComponentProperty(job.property,{preferredValues:job.values});
+        changes.push([job.owner,job.property,owner.componentPropertyDefinitions[job.property].preferredValues.length]);
+      }
+      if (changes.length) figma.commitUndo();
+      return changes;
+    }
+    console.log(JSON.stringify(await runFigmaCode('('+update.toString()+')('+JSON.stringify(jobs)+')',30000)));
+  },
+
+  async relink_raw_control_icons(manifestPath) {
+    const jobs = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    async function relink(jobs) {
+      const applied = [];
+      for (const {id, parentId, key} of jobs) {
+        const old = await figma.getNodeByIdAsync(id);
+        const parent = await figma.getNodeByIdAsync(parentId);
+        if (parent?.type !== 'FRAME') throw new Error('Missing icon container ' + parentId);
+        if (!old && parent.children.length===1 && parent.children[0].type==='INSTANCE' &&
+            (await parent.children[0].getMainComponentAsync())?.key===key) continue;
+        if (old?.type !== 'VECTOR' || old.parent !== parent || old.reactions?.length ||
+            old.strokes?.length!==1 || old.strokes[0].type!=='SOLID') throw new Error('Unexpected raw icon ' + id);
+        const master = await figma.importComponentByKeyAsync(key);
+        if (!master.remote || master.key!==key || master.name!=='Weight=Bold') throw new Error('Invalid linked icon ' + id);
+        const paint = old.strokes[0];
+        const instance = master.createInstance();
+        try {
+          parent.insertChild(parent.children.indexOf(old),instance);
+          instance.resize(parent.width,parent.height);
+          instance.x = 0;
+          instance.y = 0;
+          const vectors = instance.findAll(node=>node.type==='VECTOR' && Array.isArray(node.fills) && node.fills.length);
+          if (!vectors.length) throw new Error('Linked glyph has no editable foreground');
+          for (const vector of vectors) vector.fills = vector.fills.map(fill=>
+            fill.type==='SOLID' ? {...fill,color:paint.color,boundVariables:paint.boundVariables} : fill);
+          old.remove();
+          applied.push({old:id,icon:instance.id,master:master.key,size:[instance.width,instance.height]});
+        } catch (error) {
+          if (!instance.removed) instance.remove();
+          throw error;
+        }
+      }
+      figma.commitUndo();
+      return applied;
+    }
+    console.log(JSON.stringify(await runFigmaCode('('+relink.toString()+')('+JSON.stringify(jobs)+')',30000)));
+  },
+
+  async apply_interactive_icon_lint(manifestPath, phase, start = '0', limit = '24') {
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    const jobs = manifest[phase];
+    if (!Array.isArray(jobs)) throw new Error('Expected a direct or inherited icon lint batch.');
+
+    async function apply(jobs) {
+      const ready = new Map();
+      const errors = new Map();
+      for (const key of [...new Set(jobs.map(job => job.target))]) {
+        try {
+          const icon = await Promise.race([
+            figma.importComponentByKeyAsync(key),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('Library import timed out')), 7000))
+          ]);
+          if (!icon.remote || icon.key !== key || icon.name !== 'Weight=Bold') throw new Error('Unexpected imported master');
+          ready.set(key,icon);
+        } catch (error) {
+          errors.set(key,error.message);
+        }
+      }
+      const inMask = node => {
+        for (let parent=node.parent;parent && parent.type!=='INSTANCE' && parent.type!=='COMPONENT';parent=parent.parent) {
+          if (parent.isMask || /glyph mask/i.test(parent.name)) return true;
+        }
+        return false;
+      };
+      const paintFields = ['fills', 'strokes'];
+      const vectorLayers = node => node.findAll(child => ['VECTOR','ELLIPSE','RECTANGLE','LINE','BOOLEAN_OPERATION','POLYGON'].includes(child.type));
+      const solidPaints = node => vectorLayers(node).flatMap(child =>
+        paintFields.flatMap(field => Array.isArray(child[field]) ?
+          child[field].filter(paint => paint.type==='SOLID' && paint.visible!==false && (paint.opacity??1)>0) : []));
+      const paintSignature = paint => JSON.stringify([paint.boundVariables?.color?.id ?? paint.color,paint.opacity??1]);
+      const updatePaint = (glyph, oldPaint) => {
+        for (const child of vectorLayers(glyph)) {
+          for (const field of paintFields) {
+            if (!Array.isArray(child[field]) || !child[field].some(paint => paint.type==='SOLID' && paint.visible!==false)) continue;
+            child[field] = child[field].map(paint => paint.type==='SOLID' && paint.visible!==false ?
+              {...paint,color:oldPaint.color,opacity:oldPaint.opacity??1,boundVariables:oldPaint.boundVariables} : paint);
+          }
+        }
+      };
+      const getBinding = async node => {
+        if (node.componentPropertyReferences?.mainComponent) return node.componentPropertyReferences.mainComponent;
+        if (!node.id.includes(';')) return undefined;
+        const source = await figma.getNodeByIdAsync(node.id.split(';').at(-1));
+        return source?.componentPropertyReferences?.mainComponent;
+      };
+      const changes = [], passed = [], issues = [];
+      for (const job of jobs) {
+        try {
+          const glyph = await figma.getNodeByIdAsync(job.id);
+          if (glyph?.type !== 'INSTANCE') throw new Error('Instance unavailable');
+          const old = await glyph.getMainComponentAsync();
+          if (old?.key === job.target) {
+            if (job.paint && solidPaints(glyph).some(paint=>paintSignature(paint)!==paintSignature(job.paint))) {
+              updatePaint(glyph,job.paint);
+              changes.push(job.id);
+            } else passed.push(job.id);
+            continue;
+          }
+          if (old?.key !== job.originalKey) throw new Error('Source changed since inventory');
+          const target = ready.get(job.target);
+          if (!target) throw new Error(errors.get(job.target) || 'Published variant unavailable');
+          const pos = [glyph.width,glyph.height,glyph.x,glyph.y];
+          const masked = inMask(glyph);
+          const colors = masked ? [] : job.paint ? [job.paint] : solidPaints(glyph);
+          const unique = new Set(colors.map(paintSignature));
+          if (job.mixed || unique.size>1) throw new Error('Multiple artwork paints require review');
+          const bindings = glyph.componentPropertyReferences;
+          const property = await getBinding(glyph);
+          let owner = glyph.parent;
+          while (owner && owner.type!=='COMPONENT' && owner.type!=='INSTANCE') owner=owner.parent;
+          if (property && owner?.type==='INSTANCE' && owner.componentProperties[property]?.value===old.id) {
+            owner.setProperties({[property]:target.id});
+          } else if (property && owner?.type==='COMPONENT') {
+            const definitionOwner = owner.parent?.type==='COMPONENT_SET' ? owner.parent : owner;
+            const definition = definitionOwner.componentPropertyDefinitions[property];
+            if (definition?.type==='INSTANCE_SWAP' && definition.defaultValue===old.id) {
+              definitionOwner.editComponentProperty(property,{defaultValue:target.id});
+            }
+            if ((await glyph.getMainComponentAsync())?.key!==target.key) glyph.swapComponent(target);
+            if (bindings?.mainComponent && !glyph.componentPropertyReferences?.mainComponent) glyph.componentPropertyReferences=bindings;
+          } else {
+            glyph.swapComponent(target);
+          }
+          const live = await figma.getNodeByIdAsync(job.id);
+          if (!live || (await live.getMainComponentAsync())?.key!==job.target) throw new Error('Bold source did not persist');
+          if (live.width!==pos[0] || live.height!==pos[1]) live.resize(pos[0],pos[1]);
+          if (live.x!==pos[2] && (live.parent?.layoutMode==='NONE'||live.layoutPositioning==='ABSOLUTE')) live.x=pos[2];
+          if (live.y!==pos[3] && (live.parent?.layoutMode==='NONE'||live.layoutPositioning==='ABSOLUTE')) live.y=pos[3];
+          if (colors.length && solidPaints(live).some(paint=>paintSignature(paint)!==paintSignature(colors[0]))) updatePaint(live,colors[0]);
+          if (colors.length && !solidPaints(live).some(paint=>paintSignature(paint)===paintSignature(colors[0]))) {
+            throw new Error('Unmasked icon foreground needs verification');
+          }
+          changes.push(job.id);
+        } catch (error) {
+          issues.push({id:job.id,glyph:job.glyph,role:job.role,error:error.message});
+        }
+      }
+      if (changes.length || issues.length) figma.commitUndo();
+      return {changes,passed,issues};
+    }
+
+    const slice = jobs.slice(Number(start),Number(start)+Number(limit));
+    const result = await runFigmaCode('('+apply.toString()+')('+JSON.stringify(slice)+')',120000);
+    console.log(JSON.stringify({offset:Number(start),requested:slice.length,...result}));
+  },
+
+  lint_interactive_icons: async (mode, inventoryPath, catalogPath, outputPath) => {
+    const read = filename => JSON.parse(fs.readFileSync(filename, 'utf8').replace(/^\uFEFF/, ''));
+    const rows = read(inventoryPath);
+    const catalog = read(catalogPath);
+    const boldBySet = new Map(catalog.filter(row => row.name === 'Weight=Bold').map(row => [row.set, row]));
+    const boldByName = new Map([...boldBySet.values()].map(row => [row.group.toLowerCase(), row]));
+    const byKey = new Map(catalog.map(row => [row.key, row]));
+    const masterNames = new Map(read(path.join(__dirname, '..', 'temp', 'reicon-lint-pages.json')).flatMap(page => page.masters));
+
+    const controlFamily = /(?:^|\/)(?:secondary button|icon button|button(?: group)?|field(?: layout)?|toggle(?: group)?|switch|checkbox(?: group)?|radio group|(?:segment|navigation|page) tabs?|segmented control|filter dropdown|navigation item|company switcher|autocomplete|collapsible|combobox|menu|menubar|context menu|command menu|number field|dropdown(?: trigger| panel| option)?|select(?: \(legacy\))?|toolbar|pagination|breadcrumbs|tree view|calendar(?: day)?|(?:date|time|color) picker|tag input|rating|accordion|drawer|dialog|navigation menu|suggested prompt|conversation selector|message composer|assistant header|navigation rail|navigation utilities|bottom navigation dock|assistant launcher|file upload|attachment|message actions|model picker)$/i;
+    const interactiveLayer = /^(?:button(?:\b|\/)|icon button|action(?: icon)? button|navigation item|nav item|menu item|dropdown (?:trigger|option)|filter dropdown|combobox|select trigger|checkbox|collapse(?: button)?|expand(?: button)?|(?:chevron|caret|disclosure)(?:[- ](?:up|down|right|left))?|selection indicator|disclosure trigger|show close|clear(?: button)?|close(?: button)?|copy(?: button)?|remove(?: button)?|search(?: icon)?|(?:previous|next) (?:button|page|month)|more actions|reject|approve|scroll (?:left|right)|toolbar action|back button|forward button)$/i;
+    const nonInteractive = /^(?:status icon|status indicator|spinner|loader|illustration|brand mark|company logo|logo|avatar|currency amount|threshold indicator|chart mark|legend item|chart swatch)$/i;
+    const sourceGlyphs = new Map();
+    const actionNames = new Map();
+    const concerns = [];
+    const clean = value => String(value??'').toLowerCase().trim();
+    const keyFallback = {'hourglassmedium - phosphor':'hourglass','caretdown - phosphor':'chevron-down'};
+    const symbol = row => {
+      const listed = byKey.get(row[5]);
+      if (listed?.name === 'Weight=Bold') return listed;
+      if (listed?.set && boldBySet.has(listed.set)) return boldBySet.get(listed.set);
+      const names = [keyFallback[clean(row[4])], keyFallback[clean(row[2])], listed?.name, row[11], row[4], row[2]];
+      for (const name of names) if (boldByName.has(clean(name))) return boldByName.get(clean(name));
+      return null;
+    };
+    const localRole = row => {
+      if (!row[6]) return null;
+      const published = byKey.get(row[5]);
+      const base = clean(published?.group ?? published?.name ?? row[11] ?? row[4]);
+      if (/^(?:currency[- ]|loader$|spinner$|brand[- ]|logo[- ])/.test(base)) return null;
+      const names = row[12].map(part => part[1]);
+      const owner = row[12].find(part => masterNames.has(part[0]));
+      if (names.some(name => nonInteractive.test(name))) return null;
+      if (owner && /^Table cell$/.test(masterNames.get(owner[0])) && base === 'circle-info') return 'Table cell info';
+      if (owner && /^Atoms\/Button$/.test(masterNames.get(owner[0])) && /hourglass/i.test(row[2]+' '+row[4])) return 'Atoms/Button';
+      if (owner && controlFamily.test(masterNames.get(owner[0]))) return masterNames.get(owner[0]);
+      if (interactiveLayer.test(row[2]) || names.some(name => interactiveLayer.test(name))) {
+        if (owner && /badge|list item|card|table cell|trace|toast|plan step|handoff|checkpoint|ledger|artifact|permission|test results|workflow/i.test(masterNames.get(owner[0])) &&
+            ![row[2],...names].some(name => /chevron|copy|close|button|clear|selection indicator|disclosure trigger/i.test(name))) return null;
+        return owner ? masterNames.get(owner[0]) : 'Placed control';
+      }
+      return null;
+    };
+    for (const row of rows) {
+      if (row[1].includes(';')) continue;
+      const role = localRole(row);
+      if (!role) continue;
+      const target = symbol(row);
+      if (!target) {
+        if (row[7] || row[10]) concerns.push({id:row[1],from:row[4],layer:row[2],role,path:row[12].slice(0,4).map(part=>part[1])});
+        continue;
+      }
+      sourceGlyphs.set(row[1], target);
+      actionNames.set(row[1],role);
+    }
+
+    const jobs = [], passed = [], mapped = new Set();
+    for (const row of rows) {
+      const [page,id,layer,main,from,originalKey,remote,visible,w,h,property,,parents] = row;
+      const base = sourceGlyphs.get(id.split(';').at(-1));
+      const role = actionNames.get(id.split(';').at(-1)) ?? localRole(row);
+      if (!role || !remote) continue;
+      const target = symbol(row) ?? (originalKey===base?.key ? base : null);
+      if (!target) {
+        if (id.includes(';') && visible && !parents.some(part=>part[3]===false)) {
+          const k = originalKey+'|'+role;
+          if (!mapped.has(k)) concerns.push({id,from,layer,role,path:parents.slice(0,4).map(part=>part[1])});
+          mapped.add(k);
+        }
+        continue;
+      }
+      if (target.key===originalKey) {passed.push(id);continue;}
+      if (id.includes(';') && (!visible || parents.some(part=>part[3]===false))) continue;
+      const owner = parents.find(part=>part[2]==='COMPONENT');
+      jobs.push({page,id,layer,from,originalKey,target:target.key,glyph:target.group,property,role,
+        owner:owner?.[0],w,h,ancestor:parents.find(part=>part[2]==='INSTANCE')?.[0]});
+    }
+    const direct = jobs.filter(job=>!job.id.includes(';')), inherited = jobs.filter(job=>job.id.includes(';'));
+    const report={direct,inherited,passed:passed.length,concerns};
+    if (mode!=='plan') throw Error('Use plan mode to produce the icon lint inventory.');
+    fs.writeFileSync(outputPath,JSON.stringify(report,null,2));
+    console.log(JSON.stringify({direct:direct.length,inherited:inherited.length,passed:passed.length,
+      families:[...new Set(direct.map(job=>job.role))],concerns:concerns.slice(0,38)},null,2));
+  },
+
+  async restyle_initials_avatars() {
+    async function restyle() {
+      const collection = await figma.variables.getVariableCollectionByIdAsync('VariableCollectionId:127:10538');
+      const light = collection.modes.find(mode => mode.name === 'Light');
+      const dark = collection.modes.find(mode => mode.name === 'Dark');
+      const variable = id => figma.variables.getVariableByIdAsync('VariableID:' + id);
+      const alias = (role, mode, target) => role.setValueForMode(mode.modeId, {type:'VARIABLE_ALIAS',id:target.id});
+      const [surface,ink,lightGray,darkModeGray,charcoal] = await Promise.all(
+        ['127:10541','127:10542','8:396','8:397','8:403'].map(variable)
+      );
+      const masters = await Promise.all(['128:10690','128:10699'].map(id => figma.getNodeByIdAsync(id)));
+      const clients = (await Promise.all(masters.map(node => node.getInstancesAsync()))).flat();
+      const disk = node => node.findOne(child => child.type === 'FRAME' && child.name === 'Fallback');
+      const colorId = node => node.fills[0]?.boundVariables?.color?.id;
+      const retired = (await figma.variables.getLocalVariablesAsync('COLOR')).filter(variable =>
+        variable.variableCollectionId === collection.id &&
+        ['surface/avatar/teal','surface/avatar/violet'].includes(variable.name)
+      );
+      const alternate = new Set(['VariableID:8:219','VariableID:8:289',...retired.map(role => role.id)]);
+      const custom = clients.filter(node => !node.id.includes(';')).map(disk)
+        .filter(node => node && alternate.has(colorId(node)));
+      if (masters.some(node => !disk(node) || disk(node).children[0]?.type !== 'TEXT')) throw new Error('Unexpected initials avatar structure');
+      const bind = (node, role) => {
+        node.fills = [figma.variables.setBoundVariableForPaint(node.fills[0],'color',role)];
+      };
+      alias(surface,light,lightGray);
+      alias(surface,dark,darkModeGray);
+      alias(ink,light,charcoal);
+      alias(ink,dark,charcoal);
+      for (const master of masters) {
+        const bg = disk(master);
+        bind(bg,surface);
+        bind(bg.children[0],ink);
+      }
+      for (const node of custom) bind(node,surface);
+      figma.commitUndo();
+      const mismatches = clients.filter(instance => {
+        const bg = disk(instance);
+        return !bg || colorId(bg) !== surface.id || colorId(bg.children[0]) !== ink.id;
+      }).map(instance => instance.id);
+      return {masters:masters.map(node => node.name),instances:clients.length,customSources:custom.length,mismatches};
+    }
+    console.log(JSON.stringify(await runFigmaCode('(' + restyle.toString() + ')()',60000),null,2));
+  },
+  async set_hug_icon_button(setId, defaultId, hoverId, screenId, mode = 'inspect') {
+    async function update(setId, defaultId, hoverId, screenId, mode) {
+      const [set, paddedDefault, paddedHover, screen] = await Promise.all(
+        [setId, defaultId, hoverId, screenId].map(id => figma.getNodeByIdAsync(id))
+      );
+      if (set?.type !== 'COMPONENT_SET' || paddedDefault?.parent !== set ||
+          paddedHover?.parent !== set || screen?.type !== 'FRAME') {
+        throw new Error('Expected an icon button set, its default and hover variants, and the target screen.');
+      }
+
+      const rows = screen.findAll(node => node.type === 'FRAME' && node.name === 'Approval state and actions');
+      const triggers = rows.flatMap(row => row.children.filter(node =>
+        node.type === 'INSTANCE' && ['More', 'More actions'].includes(node.name)));
+      const variants = () => set.children.filter(node => node.name.includes('Fit=Hug'));
+      const iconKey = Object.keys(set.componentPropertyDefinitions).find(key => key.startsWith('Icon#'));
+      const badgeKey = Object.keys(set.componentPropertyDefinitions).find(key => key.startsWith('Show badge#'));
+      const dimensions = node => [node.width, node.height];
+      const check = async () => ({
+        setId: set.id,
+        fit: set.componentPropertyDefinitions.Fit,
+        screen: dimensions(screen),
+        variants: variants().map(node => ({
+          id: node.id, name: node.name, size: dimensions(node), layout: [node.layoutSizingHorizontal, node.layoutSizingVertical],
+          padding: [node.paddingTop, node.paddingRight, node.paddingBottom, node.paddingLeft],
+          hover: node.reactions[0]?.actions?.[0]?.destinationId
+        })),
+        rows: await Promise.all(triggers.map(async node => {
+          const status = node.parent.children[0];
+          const icon = node.findOne(child => child.type === 'INSTANCE' && child.name === 'Reicon glyph');
+          return {
+            id: node.id, name: node.name, status: status.name, size: dimensions(node),
+            row: dimensions(node.parent), gap: node.x - status.x - status.width,
+            centerDelta: (node.y + node.height / 2) - (status.y + status.height / 2),
+            main: (await node.getMainComponentAsync())?.id,
+            icon: (await icon?.getMainComponentAsync())?.name
+          };
+        })),
+        visibleMoreLabels: screen.findAll(node => node.type === 'TEXT' && node.characters === 'More').length,
+        bulkActions: screen.findAll(node => node.type === 'INSTANCE' && node.name === 'Actions').map(node => node.id)
+      });
+      if (mode === 'inspect') return check();
+
+      const pending = triggers.filter(node => node.name === 'More');
+      if (!pending.length) return check();
+      if (pending.some(node => node.reactions.length || node.findOne(child => child.reactions?.length))) {
+        throw new Error('The existing triggers have prototype interactions. Inspect them before replacing.');
+      }
+      const glyph = pending[0].findOne(node => node.type === 'INSTANCE' && node.name === 'chevron-down');
+      const chevron = await glyph?.getMainComponentAsync();
+      if (!chevron || !iconKey || !badgeKey) throw new Error('Missing shared chevron or Icon button properties.');
+
+      let defaultHug = variants().find(node => node.variantProperties.State === 'Default');
+      let hoverHug = variants().find(node => node.variantProperties.State === 'Hover');
+      if (!defaultHug && !hoverHug) {
+        const padded = set.children.slice();
+        if (padded.some(node => node.variantProperties.Fit && node.variantProperties.Fit !== 'Padded')) throw new Error('The set already uses Fit for another layout.');
+        for (const node of padded.filter(node => !node.variantProperties.Fit)) node.name += ', Fit=Padded';
+        const makeHug = (source, x) => {
+          const node = source.clone();
+          set.appendChild(node);
+          node.name = source.name.replace('Fit=Padded', 'Fit=Hug');
+          const icon = node.findOne(child => child.type === 'INSTANCE' && child.name === 'Reicon glyph');
+          const badge = node.findOne(child => child.name === 'Badge');
+          icon.componentPropertyReferences = { mainComponent: iconKey };
+          badge.componentPropertyReferences = { visible: badgeKey };
+          for (const edge of ['Top', 'Right', 'Bottom', 'Left']) {
+            const field = 'padding' + edge;
+            node.setBoundVariable(field, null);
+            node[field] = 0;
+          }
+          node.minWidth = null;
+          node.minHeight = null;
+          node.layoutSizingHorizontal = 'HUG';
+          node.layoutSizingVertical = 'HUG';
+          node.description = 'An inline icon button sized to its glyph. Its containing layout provides any additional hit area.';
+          node.x = x;
+          node.y = paddedHover.y + (paddedHover.height - node.height) / 2;
+          return node;
+        };
+        const x = Math.max(...padded.filter(node => node.y === paddedHover.y).map(node => node.x + node.width)) + 24;
+        defaultHug = makeHug(paddedDefault, x);
+        hoverHug = makeHug(paddedHover, x + defaultHug.width + 24);
+        const hoverReaction = paddedDefault.reactions.find(reaction => reaction.trigger.type === 'ON_HOVER');
+        await defaultHug.setReactionsAsync([{
+          trigger: hoverReaction.trigger,
+          actions: hoverReaction.actions.map(action => ({ ...action, destinationId: hoverHug.id }))
+        }]);
+      }
+      if (!defaultHug || !hoverHug) throw new Error('The Hug state pair is incomplete.');
+      if (mode === 'variants') {
+        figma.commitUndo();
+        return check();
+      }
+      if (mode !== 'apply') throw new Error('Use inspect, variants, or apply.');
+
+      const configure = button => {
+        button.setProperties({ [iconKey]: chevron.id });
+        button.layoutSizingHorizontal = 'HUG';
+        button.layoutSizingVertical = 'HUG';
+      };
+      const sample = defaultHug.createInstance();
+      try {
+        configure(sample);
+        const swapped = sample.findOne(node => node.type === 'INSTANCE' && node.name === 'Reicon glyph');
+        if ((await swapped?.getMainComponentAsync())?.id !== chevron.id ||
+            sample.width !== glyph.width || sample.height !== glyph.height) {
+          throw new Error('The configured icon does not match the original chevron dimensions.');
+        }
+      } finally {
+        sample.remove();
+      }
+
+      for (const node of pending) {
+        node.swapComponent(defaultHug);
+        node.resetOverrides();
+        configure(node);
+        node.name = 'More actions';
+        node.parent.itemSpacing = 4;
+      }
+      figma.commitUndo();
+      return check();
+    }
+
+    const args = JSON.stringify([setId, defaultId, hoverId, screenId, mode]);
+    console.log(JSON.stringify(await runFigmaCode('(' + update.toString() + ')(...' + args + ')', 60000), null, 2));
+  },
+
+  async use_icon_buttons_for_named_actions(screenId, masterId, iconsJson) {
+    async function replace(screenId, masterId, icons) {
+      const [screen, master, ...glyphs] = await Promise.all(
+        [screenId, masterId, ...Object.values(icons)].map(id => figma.getNodeByIdAsync(id))
+      );
+      if (screen?.type !== 'FRAME' || master?.type !== 'COMPONENT' ||
+          glyphs.some(glyph => glyph?.type !== 'COMPONENT')) {
+        throw new Error('Expected the target screen, Icon button variant, and linked glyph components.');
+      }
+      const glyphByAction = new Map(Object.keys(icons).map((name, index) => [name, glyphs[index]]));
+      const iconKey = Object.keys(master.parent.componentPropertyDefinitions).find(key => key.startsWith('Icon#'));
+      if (!iconKey) throw new Error('The Icon button has no glyph swap property.');
+      const groups = screen.findAll(node => node.type === 'FRAME' && node.name === 'Approval state and actions')
+        .filter(group => group.children.every(node => node.type === 'INSTANCE' && glyphByAction.has(node.name)) &&
+          group.children.length === glyphByAction.size);
+      if (!groups.length) throw new Error('No matching action groups.');
+      const pending = [];
+      for (const node of groups.flatMap(group => group.children)) {
+        if ((await node.getMainComponentAsync())?.id === master.id) continue;
+        if (node.reactions.length || node.findOne(child => child.reactions?.length)) {
+          throw new Error('Inspect existing interactions before swapping ' + node.id);
+        }
+        pending.push({ node, name: node.name });
+      }
+      for (const { node, name } of pending) {
+        node.swapComponent(master);
+        node.resetOverrides();
+        node.setProperties({ [iconKey]: glyphByAction.get(name).id });
+        node.name = name;
+      }
+      for (const group of groups) group.itemSpacing = 4;
+      figma.commitUndo();
+
+      return Promise.all(groups.map(async group => ({
+        id: group.id,
+        size: [group.width, group.height],
+        gap: group.itemSpacing,
+        buttons: await Promise.all(group.children.map(async node => {
+          const glyph = node.findOne(child => child.type === 'INSTANCE' && child.name === 'Reicon glyph');
+          return {
+            id: node.id, name: node.name, main: (await node.getMainComponentAsync())?.id,
+            glyph: (await glyph?.getMainComponentAsync())?.id, size: [node.width, node.height],
+            hover: node.reactions.some(reaction => reaction.trigger.type === 'ON_HOVER')
+          };
+        }))
+      })));
+    }
+    const args = JSON.stringify([screenId, masterId, JSON.parse(iconsJson)]);
+    console.log(JSON.stringify(await runFigmaCode('(' + replace.toString() + ')(...' + args + ')', 60000), null, 2));
+  },
+
+  async match_icon_buttons_to_status(screenId, defaultId, hoverId) {
+    async function match(screenId, defaultId, hoverId) {
+      const [screen, rest, hover] = await Promise.all(
+        [screenId, defaultId, hoverId].map(id => figma.getNodeByIdAsync(id))
+      );
+      if (screen?.type !== 'FRAME' || rest?.type !== 'COMPONENT' ||
+          hover?.parent !== rest.parent || rest.parent.type !== 'COMPONENT_SET') {
+        throw new Error('Expected a screen and linked Default and Hover variants.');
+      }
+      const set = rest.parent;
+      const tint = node => node.findOne(child => child.name === 'Icon tint');
+      const glyph = node => node.findOne(child => child.type === 'INSTANCE' && child.parent.name === 'Glyph mask');
+      const iconKey = Object.keys(set.componentPropertyDefinitions).find(key => key.startsWith('Icon#'));
+      const badgeKey = Object.keys(set.componentPropertyDefinitions).find(key => key.startsWith('Show badge#'));
+      const buttons = screen.findAllWithCriteria({types:['INSTANCE']}).filter(node =>
+        node.name === 'More actions' && node.parent.name === 'Approval state and actions');
+      if (!buttons.length || !iconKey || !badgeKey) throw new Error('The linked status triggers were not found.');
+      const statuses = new Map();
+      const rows = [];
+      for (const button of buttons) {
+        const badge = button.parent.children[0];
+        const tone = badge.variantProperties?.Tone;
+        const roleId = badge.findOne(node => node.type === 'TEXT')?.boundVariables?.fills?.[0]?.id;
+        const icon = await glyph(button)?.getMainComponentAsync();
+        if (!tone || !roleId || !icon || (await button.getMainComponentAsync())?.parent !== set) {
+          throw new Error('Cannot read the status or glyph at ' + button.id);
+        }
+        if (!statuses.has(tone)) statuses.set(tone, await figma.variables.getVariableByIdAsync(roleId));
+        if (statuses.get(tone)?.id !== roleId) throw new Error('Conflicting text roles for ' + tone);
+        rows.push({button, tone, icon});
+      }
+
+      const themed = new Map();
+      const gap = 24;
+      let x = Math.max(...set.children.filter(node => node.y > 70).map(node => node.x + node.width)) + gap;
+      const getVariant = (source, tone, role) => {
+        const name = source.name.replace('Treatment=Plain', 'Treatment=' + tone);
+        const existing = set.children.find(node => node.name === name);
+        if (existing) return existing;
+        const node = source.clone();
+        set.appendChild(node);
+        node.name = name;
+        glyph(node).componentPropertyReferences = {mainComponent:iconKey};
+        node.findOne(child => child.name === 'Badge').componentPropertyReferences = {visible:badgeKey};
+        const paint = tint(node);
+        paint.fills = [figma.variables.setBoundVariableForPaint(paint.fills[0], 'color', role)];
+        node.x = x;
+        node.y = source.y;
+        x += node.width + gap;
+        return node;
+      };
+      for (const [tone,role] of statuses) {
+        const normal = getVariant(rest, tone, role);
+        const over = getVariant(hover, tone, role);
+        const reaction = rest.reactions.find(item => item.trigger.type === 'ON_HOVER');
+        await normal.setReactionsAsync([{
+          trigger: reaction.trigger,
+          actions: reaction.actions.map(action => ({...action, destinationId:over.id}))
+        }]);
+        themed.set(tone, {normal, over, role});
+      }
+      for (const {button,tone,icon} of rows) {
+        const target = themed.get(tone).normal;
+        if ((await button.getMainComponentAsync())?.id !== target.id) {
+          button.swapComponent(target);
+          button.resetOverrides();
+          button.setProperties({[iconKey]:icon.id});
+          button.name = 'More actions';
+        }
+      }
+      figma.commitUndo();
+      return {
+        rows: await Promise.all(rows.map(async ({button,tone}) => ({
+          id:button.id, tone, size:[button.width,button.height],
+          glyph:(await glyph(button).getMainComponentAsync()).name,
+          labelRole:themed.get(tone).role.id, iconRole:tint(button).boundVariables.fills[0].id
+        }))),
+        states:[...themed].map(([tone,{normal,over}]) => ({
+          tone, normal:normal.id, hover:over.id,
+          normalRole:tint(normal).boundVariables.fills[0].id, hoverRole:tint(over).boundVariables.fills[0].id
+        }))
+      };
+    }
+    const args = JSON.stringify([screenId, defaultId, hoverId]);
+    console.log(JSON.stringify(await runFigmaCode('(' + match.toString() + ')(...' + args + ')', 60000), null, 2));
+  },
+
   async refine_attendance_dashboard(screenId) {
     async function refine(screenId) {
       const get = id => figma.getNodeByIdAsync(id);
@@ -6036,6 +7914,576 @@ const operations = {
     console.log(`\nTotal applied : ${grandApplied}`);
     console.log(`Total failed  : ${grandFailed}`);
   },
+  /**
+   * Add a Hug contents sizing option to an existing dropdown trigger set.
+   * Usage: bulk-operations.js --file <file> add_dropdown_hug_sizing <instanceId>
+   */
+  async add_dropdown_hug_sizing(instanceId) {
+    if (!instanceId || !targetFileKey) throw new Error('Expected a file and dropdown trigger instance ID.');
+    const result = await runFigmaCode(`
+      (async () => {
+        const instance = await figma.getNodeByIdAsync(${JSON.stringify(instanceId)});
+        if (instance?.type !== 'INSTANCE') throw new Error('Target must be a dropdown trigger instance.');
+        const master = await instance.getMainComponentAsync();
+        const set = master?.parent;
+        if (set?.type !== 'COMPONENT_SET' || !set.name.endsWith('/Dropdown trigger') || master.remote) {
+          throw new Error('Target must use a local Dropdown trigger component set.');
+        }
+        const previous = instance.componentProperties;
+        if (previous.Width?.value === 'Hug contents') return { alreadyApplied: true, width: instance.width };
+        if (previous.Appearance?.value !== 'Standard') throw new Error('Target must use the Standard appearance.');
+        const labelKey = Object.keys(previous).find(key => key.startsWith('Value or placeholder#'));
+        if (!labelKey) throw new Error('Expected an exposed label property.');
+        const textProps = Object.fromEntries(Object.entries(previous)
+          .filter(([, prop]) => prop.type === 'TEXT').map(([key, prop]) => [key, prop.value]));
+        const sources = set.children.filter(node => node.variantProperties?.Appearance === 'Standard'
+          && node.variantProperties.Width !== 'Hug contents');
+        const originalNames = new Map(set.children.map(node => [node, node.name]));
+        const originalWidth = set.width;
+        const originalHeight = set.height;
+        const copies = [];
+        const getInput = node => node.children[0]?.children.find(child => child.name === 'Input');
+        const isHugging = node => {
+          const input = getInput(node);
+          const label = input?.children.find(child => child.type === 'TEXT');
+          const glyph = input?.children.find(child => child.type === 'INSTANCE');
+          return label?.characters === textProps[labelKey]
+            && label.layoutSizingHorizontal === 'HUG' && glyph
+            && Math.abs(glyph.x - label.x - label.width - input.itemSpacing) < 0.05
+            && input.height === 44;
+        };
+        const targets = new Map(set.children.filter(node => node.variantProperties?.Appearance === 'Standard'
+          && node.variantProperties.Width === 'Hug contents').map(node => [node.variantProperties.State, node]));
+        const states = sources.map(source => ({ source, state: source.variantProperties.State }));
+        let switched = false;
+        try {
+          for (const { source, state } of states) {
+
+            if (targets.has(state)) continue;
+            const copy = source.clone();
+            copies.push(copy);
+            set.appendChild(copy);
+            copy.name = 'State=' + state + ', Appearance=Standard, Width=Hug contents';
+            copy.x = source.x;
+            copy.y = originalHeight + source.y - 64;
+            const input = getInput(copy);
+            const label = input?.children.find(child => child.type === 'TEXT');
+            if (!label) throw new Error('A dropdown input is missing its value label.');
+            await Promise.all(label.getRangeAllFontNames(0, label.characters.length).map(font => figma.loadFontAsync(font)));
+            label.textAutoResize = 'WIDTH_AND_HEIGHT';
+            label.layoutSizingHorizontal = 'HUG';
+            input.primaryAxisAlignItems = 'MIN';
+            input.layoutSizingHorizontal = 'HUG';
+            copy.children[0].layoutSizingHorizontal = 'HUG';
+            const originalText = source.findAll(child => child.type === 'TEXT'
+              && Object.hasOwn(textProps, child.componentPropertyReferences?.characters));
+            const clonedText = copy.findAll(child => child.type === 'TEXT');
+            for (const original of originalText) {
+              const labelCopy = clonedText.find(child => child.name === original.name);
+              labelCopy.componentPropertyReferences = { ...labelCopy.componentPropertyReferences,
+                characters: original.componentPropertyReferences.characters };
+            }
+            targets.set(state, copy);
+          }
+          for (const [node, name] of originalNames) {
+            if (name.includes(', Width=')) continue;
+            node.name = name + ', Width=' + (name.includes('Appearance=Borderless') ? 'Hug contents' : 'Stretch');
+          }
+          if (copies.length) set.resizeWithoutConstraints(originalWidth,
+            Math.max(originalHeight, ...copies.map(copy => copy.y + copy.height + 60)));
+          const selected = targets.get(previous.State?.value);
+          if (!selected) throw new Error('Missing Hug contents variant for the target state.');
+          const sample = selected.createInstance();
+          try {
+            sample.setProperties(textProps);
+            if (!isHugging(sample)) throw new Error('The new variant failed the label or spacing check.');
+          } finally {
+            sample.remove();
+          }
+          const name = instance.name;
+          instance.swapComponent(selected);
+          switched = true;
+          instance.setProperties(textProps);
+          if (!isHugging(instance)) {
+            instance.resetOverrides();
+            instance.setProperties(textProps);
+            instance.layoutSizingHorizontal = 'HUG';
+          }
+          instance.name = name;
+          if (!isHugging(instance)) throw new Error('The placed dropdown failed the label or spacing check.');
+          figma.commitUndo();
+          return { setId: set.id, variantId: selected.id, instanceId: ${JSON.stringify(instanceId)}, width: instance.width,
+            height: getInput(instance).height, gap: getInput(instance).itemSpacing, created: copies.length };
+        } catch (error) {
+          if (switched) {
+            instance.swapComponent(master);
+            instance.setProperties(textProps);
+          }
+          for (const copy of copies) copy.remove();
+          for (const [node, name] of originalNames) node.name = name;
+          set.resizeWithoutConstraints(originalWidth, originalHeight);
+          throw error;
+        }
+      })()`, 30000);
+    console.log(JSON.stringify(result));
+  },
+
+  /**
+   * Compact flag badges inside column-built tables while preserving the table width.
+   * Usage: bulk-operations.js --file <file> compact_flag_columns <columnIdsCsv>
+   */
+  async compact_flag_columns(columnIds) {
+    const ids = csv(columnIds);
+    if (!targetFileKey || !ids.length) throw new Error('Expected a file and Flags column IDs.');
+    const result = await runFigmaCode(`
+      (async () => {
+        const ids = ${JSON.stringify(ids)};
+        const columns = await Promise.all(ids.map(id => figma.getNodeByIdAsync(id)));
+        const gap = 6;
+        const label = chip => Object.keys(chip.componentProperties).find(key => key.startsWith('Label#'));
+        const groups = [];
+        const layouts = columns.map(column => {
+          if (column?.type !== 'FRAME' || column.name !== 'Flags column') throw Error('Invalid Flags column');
+          const table = column.parent;
+          const actions = table.children.find(node => node.name === 'Actions column');
+          if (!actions || table.layoutMode !== 'HORIZONTAL') throw Error('Expected a column-built table');
+          for (const cell of column.children.filter(node => node.name === 'Attendance flags')) {
+            const group = cell.children.find(node => node.type === 'FRAME' && node.name === 'Flags');
+            if (!group) continue;
+            const chips = group.children.filter(node => node.type === 'INSTANCE' && node.visible);
+            if (!chips.length && group.children.some(node => node.type === 'TEXT')) continue;
+            if (!chips.length || chips.some(chip => !label(chip))) throw Error('Expected linked flag badges');
+            const remaining = chips.slice(1).reduce((total, chip) => {
+              const value = chip.componentProperties[label(chip)].value;
+              const count = value.match(/^\\+([0-9]+)(?: Flags?)?$/i);
+              return total + (count ? Number(count[1]) : 1);
+            }, 0);
+            groups.push({ cell, group, chips, remaining });
+          }
+          return { column, actions, tableWidth: table.width };
+        });
+        const first = groups[0]?.chips[0];
+        if (!first) throw Error('No flags found.');
+        const sample = first.clone();
+        let minimum;
+        try {
+          const values = [...Array.from({ length: 10 }, (_, digit) => '+' + digit), '+99',
+            ...groups.filter(entry => entry.remaining).map(entry => '+' + entry.remaining)];
+          const countWidth = Math.max(...values.map(value => {
+            sample.setProperties({ [label(sample)]: value });
+            return sample.width;
+          }));
+          minimum = Math.max(...groups.map(({ cell, chips }) =>
+            cell.paddingLeft + chips[0].width + gap + countWidth + cell.paddingRight));
+        } finally {
+          sample.remove();
+        }
+        const width = Math.ceil(minimum / 4) * 4;
+        for (const { column, actions } of layouts) {
+          const delta = width - column.width;
+          const actionMin = Math.max(...actions.children.map(cell => cell.paddingLeft + cell.paddingRight
+            + cell.children.filter(child => child.visible && child.layoutSizingHorizontal !== 'FILL').reduce((sum, child) => sum + child.width, 0)
+            + Math.max(0, cell.children.filter(child => child.visible).length - 1) * cell.itemSpacing));
+          if (actions.width - delta < actionMin) throw Error('Insufficient space in Actions column');
+        }
+        const resize = (column, width) => {
+          column.resize(width, column.height);
+          for (const cell of column.children) {
+            if (cell.layoutSizingHorizontal === 'FILL') continue;
+            cell.resize(width, cell.height);
+          }
+        };
+        for (const { column, actions } of layouts) {
+          const newActionsWidth = actions.width - (width - column.width);
+          resize(column, width);
+          resize(actions, newActionsWidth);
+        }
+        for (const { group, chips, remaining } of groups) {
+          group.layoutMode = 'HORIZONTAL';
+          group.layoutWrap = 'NO_WRAP';
+          group.itemSpacing = gap;
+          group.counterAxisAlignItems = 'CENTER';
+          group.layoutSizingVertical = 'HUG';
+          if (remaining) {
+            chips[1].setProperties({ [label(chips[1])]: '+' + remaining });
+            chips[1].name = '+' + remaining;
+          }
+          for (const extra of chips.slice(2)) extra.remove();
+        }
+        const rows = groups.map(({ cell, group }) => {
+          const chips = group.children.filter(node => node.visible);
+          if (chips.length > 2 || chips.some(chip => chip.y !== chips[0].y)
+            || chips.at(-1).x + chips.at(-1).width > group.width || cell.height !== 64) {
+            throw Error('Flag badges did not fit on one line.');
+          }
+          return { id: cell.id, badges: chips.map(chip => chip.componentProperties[label(chip)].value) };
+        });
+        if (layouts.some(({ column, tableWidth }) => column.parent.width !== tableWidth)) {
+          throw Error('Table width changed.');
+        }
+        figma.commitUndo();
+        return { width, rows, columns: layouts.map(({ column, actions }) => [column.id, column.width, actions.width]) };
+      })()
+    `, 30000);
+    console.log(JSON.stringify(result));
+  },
+
+  /**
+   * Turn reusable avatar/name and action compositions into variants of Table cell.
+   * Usage: bulk-operations.js --file <file> link_table_identity_and_actions <screenId> <tableCellSetId>
+   */
+  async link_table_identity_and_actions(screenId, setId) {
+    if (!targetFileKey || !screenId || !setId) throw Error('Expected a file, screen and Table cell set.');
+    const result = await runFigmaCode(`
+      (async () => {
+        const screen = await figma.getNodeByIdAsync(${JSON.stringify(screenId)});
+        const set = await figma.getNodeByIdAsync(${JSON.stringify(setId)});
+        if (screen?.type !== 'FRAME' || set?.type !== 'COMPONENT_SET') throw Error('Invalid screen or Table cell set.');
+        figma.skipInvisibleInstanceChildren = true;
+        const rowTables = screen.findAllWithCriteria({ types: ['FRAME'] }).filter(n =>
+          n.children.some(c => c.name === 'Name column') && n.children.some(c => c.name === 'Actions column')
+          && n.children[0]?.children.some(c => c.type === 'FRAME' && c.children?.some(x => x.name.endsWith(' avatar'))));
+        const cells = rowTables.flatMap(table => table.children.filter(c => ['Name column', 'Actions column'].includes(c.name))
+          .flatMap(column => column.children.filter(c => c.type === 'FRAME').flatMap(cell => {
+            const parts = cell.children;
+            const type = column.name === 'Name column' ? 'Avatar and name'
+              : parts.length === 2 && parts.every(part => part.type === 'INSTANCE')
+                ? (parts[0].name === 'Approve' ? 'Icon actions' : 'Status and action') : null;
+            const tone = cell.fills.length ? 'Banded' : 'Plain';
+            return type ? [{ cell, parts, type, tone }] : [];
+          })));
+        if (!cells.length) throw Error('No matching authored table cells.');
+        const textKey = Object.keys(set.componentPropertyDefinitions).find(key => key.startsWith('Cell text#'));
+        const valueProps = node => Object.fromEntries(Object.entries(node.componentProperties)
+          .filter(([, property]) => property.type !== 'VARIANT' || property.value !== undefined)
+          .map(([key, property]) => [key, property.value]));
+        const archetypes = [...new Map(cells.map(entry => [entry.type, entry])).values()];
+        const table = array => new Map(array.map(node => [node.name, node]));
+        const masters = table(set.children);
+        const specs = archetypes.flatMap(entry => ['Plain','Banded'].map((tone,index) => {
+          const left = entry.type === 'Avatar and name';
+          const name = 'Tone=' + tone + ', Alignment=' + (left ? 'Left' : 'Right')
+            + ', Edge=' + (left ? 'Start' : 'End') + ', Content=' + entry.type;
+          const base = masters.get('Tone=' + tone + ', Alignment=' + (left ? 'Left' : 'Right')
+            + ', Edge=' + (left ? 'Start' : 'End') + ', Content=Text');
+          if (!base) throw Error('Missing base Table cell variant: ' + name);
+          return { ...entry, tone, name, base, x: 20 + index * 204, row: archetypes.indexOf(entry) };
+        }));
+        const originals = { width: set.width, height: set.height };
+        const newMasters = [];
+        const replacements = [];
+        const copyContent = instance => instance.children.find(child => child.name === 'Cell contents');
+        const fonts = new Map();
+        for (const entry of archetypes) for (const part of entry.parts.filter(p => p.type === 'TEXT')) {
+          for (const font of part.getRangeAllFontNames(0, part.characters.length)) fonts.set(JSON.stringify(font), font);
+        }
+        await Promise.all([...fonts.values()].map(font => figma.loadFontAsync(font)));
+        try {
+          for (const spec of specs) {
+            if (masters.has(spec.name)) continue;
+            const master = spec.base.clone();
+            newMasters.push(master);
+            set.appendChild(master);
+            master.name = spec.name;
+            master.resize(spec.cell.width, 64);
+            master.x = spec.x;
+            master.y = originals.height + 8 + spec.row * 88;
+            const content = copyContent(master);
+            for (const child of [...content.children]) child.remove();
+            content.primaryAxisAlignItems = spec.type === 'Avatar and name' ? 'MIN' : 'MAX';
+            content.itemSpacing = spec.cell.itemSpacing;
+            for (const [index, part] of spec.parts.entries()) {
+              const child = part.clone();
+              content.appendChild(child);
+              if (child.type === 'TEXT') {
+                child.name = 'Name';
+                child.componentPropertyReferences = { characters: textKey };
+              } else {
+                const names = spec.type === 'Avatar and name' ? ['Checkbox','Avatar']
+                  : spec.type === 'Status and action' ? ['Status','Action'] : ['First action','Second action'];
+                child.name = names[index];
+                child.isExposedInstance = true;
+                if (part.reactions.length) await child.setReactionsAsync(part.reactions);
+              }
+            }
+            masters.set(spec.name, master);
+          }
+          if (newMasters.length) set.resize(originals.width,
+            Math.max(originals.height, ...newMasters.map(n => n.y + n.height + 20)));
+          for (const { cell, parts, type, tone } of cells) {
+            const spec = specs.find(entry => entry.type === type && entry.tone === tone);
+            const master = masters.get(spec.name);
+            const instance = master.createInstance();
+            replacements.push({ cell, instance });
+            const name = parts.find(p => p.type === 'TEXT');
+            if (name) instance.setProperties({ [textKey]: name.characters });
+            const content = copyContent(instance);
+            for (const [index, original] of parts.entries()) {
+              const part = content.children[index];
+              if (original.type === 'INSTANCE') {
+                part.setProperties(valueProps(original));
+                if (JSON.stringify(part.reactions) !== JSON.stringify(original.reactions)) {
+                  await part.setReactionsAsync(original.reactions);
+                }
+              }
+              if (JSON.stringify(part.reactions) !== JSON.stringify(original.reactions)
+                || part.width !== original.width || part.height !== original.height
+                || Math.abs(content.x + part.x - original.x) > 0.05
+                || Math.abs(content.y + part.y - original.y) > 0.05
+                || (name === original && part.characters !== name.characters)) {
+                throw Error('Variant failed geometry, content or prototype check for ' + cell.id + '/' + original.name);
+              }
+            }
+            if (instance.width !== cell.width || instance.height !== cell.height) throw Error('Table cell size changed.');
+            instance.name = cell.name;
+          }
+          const linked = [];
+          for (const { cell, instance } of replacements) {
+            const column = cell.parent;
+            const index = column.children.indexOf(cell);
+            const originalId = cell.id;
+            column.insertChild(index, instance);
+            instance.layoutSizingHorizontal = 'FILL';
+            cell.remove();
+            linked.push([originalId, instance.id]);
+          }
+          figma.commitUndo();
+          return { linked, masters: newMasters.map(n => [n.id,n.name]) };
+        } catch (error) {
+          for (const { cell, instance } of replacements) if (!cell.removed) instance.remove();
+          if (!replacements.some(({ cell }) => cell.removed)) {
+            for (const master of newMasters) master.remove();
+            set.resize(originals.width, originals.height);
+          }
+          throw error;
+        }
+      })()
+    `, 55000);
+    console.log(JSON.stringify(result));
+  },
+
+  /**
+   * Create linked Board and Table shells for an existing role prototype.
+   * Usage: bulk-operations.js --file <file> build_hiring_role_shells <avatarPng>
+   */
+  async build_hiring_role_shells(avatarPath) {
+    if (!targetFileKey || !avatarPath) throw Error('Expected a file and a role creator image.');
+    const creatorImage = fs.readFileSync(avatarPath).toString('base64');
+    const result = await runFigmaCode(`
+      (async () => {
+        const node = id => figma.getNodeByIdAsync(id);
+        const section = await node('130:15534');
+        const template = await node('254:154578');
+        const navSet = await node('127:13376');
+        const names = ['Product Designer · Board', 'Product Designer · Table'];
+        if (section.children.some(child => names.includes(child.name))) throw Error('Hiring shells are already present.');
+        const ids = {
+          press: '128:10646', icon: '127:12730', success: '136:19528', neutral: '136:19524',
+          segment: '127:12073', field: '127:11896', separator: '210:106100', compactSeparator: '210:106102',
+          photo: '128:10686', briefcase: '274:157806', copy: '274:157713', filter: '274:157680',
+          sparkles: '274:157695', info: '210:99425', search: '274:157575'
+        };
+        const deps = Object.fromEntries(await Promise.all(Object.entries(ids).map(async ([key,id]) => [key,await node(id)])));
+        const [eyebrow, heading, sectionTitle, body, small] = await Promise.all(
+          ['254:154722','254:154723','254:154763','254:154727','127:11604'].map(node));
+        await Promise.all(['Regular','Medium'].map(style => figma.loadFontAsync({ family:'Atyp Display', style })));
+        const variables = Object.fromEntries(await Promise.all(Object.entries({
+          primary:'127:10543', secondary:'127:10554', muted:'127:10555', neutral:'127:10547',
+          link:'145:31973', positive:'127:10564', error:'139:42438'
+        }).map(async ([key,id]) => [key,await figma.variables.getVariableByIdAsync('VariableID:'+id)])));
+        const fill = role => [figma.variables.setBoundVariableForPaint(
+          { type:'SOLID', color:{ r:0,g:0,b:0 } }, 'color', variables[role])];
+        const make = (p, name, axis, gap, padding = [0,0,0,0]) => {
+          const f = figma.createFrame();
+          f.name = name;
+          f.fills = [];
+          f.layoutMode = axis;
+          f.counterAxisAlignItems = 'CENTER';
+          f.itemSpacing = gap;
+          [f.paddingTop, f.paddingRight, f.paddingBottom, f.paddingLeft] = padding;
+          p.appendChild(f);
+          f.layoutSizingHorizontal = 'HUG';
+          f.layoutSizingVertical = 'HUG';
+          return f;
+        };
+        const makeText = async (p, source, value, role) => {
+          const tx = figma.createText();
+          p.appendChild(tx);
+          await tx.setTextStyleIdAsync(source.textStyleId);
+          tx.characters = value;
+          tx.name = value;
+          tx.fills = role ? fill(role) : source.fills;
+          tx.textAutoResize = 'WIDTH_AND_HEIGHT';
+          return tx;
+        };
+        const addInstance = (p, master, name, props = {}) => {
+          if (!master || master.type !== 'COMPONENT') throw Error('Missing component for ' + name);
+          const i = master.createInstance();
+          p.appendChild(i);
+          i.name = name;
+          i.setProperties(props);
+          return i;
+        };
+        const badge = (p, name, master=deps.neutral) => addInstance(p, master, name, { 'Label#136:232':name });
+        const button = (p, name, icon) => addInstance(p, deps.press, name,
+          { 'Label#128:65':name,'Show icon#128:56':!!icon,...(icon?{'Icon#128:1387':icon.id}:{}) });
+        const iconButton = (p, name, icon, fit='Hug') => addInstance(p, deps.icon, name,
+          { 'Icon#129:1740':icon.id, Fit:fit, 'Show badge#127:92':false });
+        const vertices = async (p) => {
+          const separator = addInstance(p, deps.separator, 'Section divider');
+          separator.layoutSizingHorizontal = 'FILL';
+          return separator;
+        };
+        const cap = parent => {
+          const sep = addInstance(parent,deps.compactSeparator,'Metadata divider');
+          sep.layoutSizingHorizontal = 'FIXED';
+          return sep;
+        };
+        const created = [];
+        let nav;
+        let createdNav = false;
+        const navHeight = navSet.height;
+        try {
+          nav = navSet.children.find(n => n.name==='Selected item=Hiring, Orientation=Vertical');
+          if (!nav) {
+            const raw = await node('127:13375');
+            nav = raw.clone();
+            navSet.appendChild(nav);
+            createdNav = true;
+            nav.name = 'Selected item=Hiring, Orientation=Vertical';
+            const menu = nav.children.find(n=>n.name==='Navigation - Main navigation');
+            for (const button of menu.children.filter(n=>n.type==='INSTANCE')) button.setProperties({State:'Default'});
+            const hiring = addInstance(menu, await node('232:179230'), 'Button - Hiring', { 'Icon#128:1722':deps.briefcase.id });
+            menu.insertChild(4,hiring);
+            nav.x = 20;
+            nav.y = navHeight + 16;
+            navSet.resizeWithoutConstraints(navSet.width, nav.y + nav.height + 20);
+          }
+          const render = async (view) => {
+            const screen = template.clone();
+            created.push(screen);
+            section.appendChild(screen);
+            screen.name = 'Product Designer · ' + view;
+            const workspace = screen.children.find(n=>n.name==='Workspace');
+            const rail = workspace.children.find(n=>n.name==='Navigation rail');
+            rail.swapComponent(nav);
+            rail.setProperties({ 'Show utility navigation#232:299':true });
+            for (const item of rail.children[0].children.filter(node => node.type === 'INSTANCE')) {
+              item.setProperties({ State: item.name === 'Button - Hiring' ? 'Selected' : 'Default' });
+            }
+            const hiringRail = rail.findOne(n=>n.type==='INSTANCE' && n.name==='Button - Hiring');
+            if (hiringRail?.componentProperties.State.value!=='Selected') throw Error('Expected selected Hiring navigation.');
+            const main = workspace.children.find(n=>n.name==='Time & Attendance workspace');
+            main.name = 'Hiring role workspace';
+            const surface = main.children.find(n=>n.name==='Workspace panel surface');
+            for (const old of [...main.children]) if (old !== surface) old.remove();
+
+            const intro = make(main,'Role overview','VERTICAL',12,[16,20,16,20]);
+            intro.layoutSizingHorizontal = 'FILL';
+            intro.counterAxisAlignItems = 'MIN';
+            await makeText(intro,eyebrow,'Hiring');
+            const headingRow = make(intro,'Role title and settings','HORIZONTAL',12);
+            headingRow.layoutSizingHorizontal = 'FILL';
+            headingRow.primaryAxisAlignItems = 'SPACE_BETWEEN';
+            const title = make(headingRow,'Role title and status','HORIZONTAL',10);
+            await makeText(title,heading,'Product Designer');
+            badge(title,'Active',deps.success);
+            iconButton(title,'Help for Product Designer',deps.info);
+            button(headingRow,'Settings');
+
+            const meta = make(intro,'Role details and application link','HORIZONTAL',14);
+            const creator = make(meta,'Role creator','HORIZONTAL',8);
+            const photo = addInstance(creator,deps.photo,'John Mark');
+            photo.rescale(32/44);
+            const image = figma.createImage(figma.base64Decode(${JSON.stringify(creatorImage)}));
+            const avatarImage = photo.findOne(n=>n.type==='INSTANCE' && n.name==='Avatar image');
+            if (!avatarImage) throw Error('Missing linked avatar image.');
+            const imageLayer = avatarImage.children.find(node => node.name === 'Image');
+            imageLayer.fills = [{ type:'IMAGE', scaleMode:'FILL', imageHash:image.hash }];
+            avatarImage.cornerRadius = 16;
+            await makeText(creator,small,'Role creator','secondary');
+            await makeText(creator,eyebrow,'John Mark','primary');
+            cap(meta);
+            const target = make(meta,'Hiring target','HORIZONTAL',8);
+            await makeText(target,small,'Hiring target','secondary');
+            await makeText(target,eyebrow,'2 of 4 filled','primary');
+            cap(meta);
+            const posting = make(meta,'Application status and link','HORIZONTAL',8);
+            const dot = figma.createEllipse();
+            posting.appendChild(dot);
+            dot.resize(6,6);
+            dot.name = 'Accepting applications';
+            dot.fills = fill('positive');
+            await makeText(posting,body,'Accepting applications','primary');
+            const url = await makeText(posting,eyebrow,'careers.paidhr.com/product-designer','link');
+            url.setRangeHyperlink(0,url.characters.length,{type:'URL',value:'https://careers.paidhr.com/product-designer'});
+            iconButton(posting,'Copy application link',deps.copy);
+
+            const alert = make(intro,'Email connection notice','HORIZONTAL',12,[4,12,4,12]);
+            alert.layoutSizingHorizontal = 'FILL';
+            alert.cornerRadius = 8;
+            alert.fills = fill('neutral');
+            const alertIcon = addInstance(alert,deps.info,'Email connection warning');
+            alertIcon.resize(16,16);
+            for (const shape of alertIcon.findAll(n=>n.type==='VECTOR')) {
+              if (shape.fills.length) shape.fills = fill('error');
+            }
+            const message = await makeText(alert,body,'careers@example.com is disconnected, so no emails can be sent for this role.','primary');
+            message.textAutoResize = 'TRUNCATE';
+            message.layoutSizingHorizontal = 'FILL';
+            message.textTruncation = 'ENDING';
+            message.maxLines = 1;
+            const linkMaster = (await node('128:10656')).children.find(n=>n.name==='State=Default, Appearance=Text link');
+            addInstance(alert,linkMaster,'Open email connection',{'Label#128:65':'Open email connection','Show icon#128:56':false});
+
+            await vertices(main);
+            const candidates = make(main,'Candidates','VERTICAL',14,[14,20,20,20]);
+            candidates.layoutSizingHorizontal = 'FILL';
+            candidates.counterAxisAlignItems = 'MIN';
+            const toolbar = make(candidates,'Candidates heading and controls','HORIZONTAL',16);
+            toolbar.layoutSizingHorizontal = 'FILL';
+            const identity = make(toolbar,'Candidate count and actions','HORIZONTAL',8);
+            await makeText(identity,sectionTitle,'Candidates');
+            badge(identity,'23');
+            const menuButton = addInstance(identity,linkMaster,'Candidate actions',{'Label#128:65':'Actions','Show icon#128:56':true});
+            menuButton.setProperties({'Icon#128:1387':'274:157551'});
+            const flexible = make(toolbar,'Toolbar spacing','HORIZONTAL',0);
+            flexible.layoutSizingHorizontal='FILL';
+            flexible.resize(1,1);
+            flexible.layoutSizingVertical = 'FIXED';
+            const search = addInstance(toolbar,deps.field,'Search candidates',
+              {'Placeholder#150:10':'Search candidates by name','Show leading icon#128:189':true,'Leading icon#128:1402':deps.search.id});
+            search.resize(240,44);
+            button(toolbar,'Filters',deps.filter);
+            button(toolbar,'Search with AI',deps.sparkles);
+            cap(toolbar);
+            const segment = addInstance(toolbar,deps.segment,'Candidate view');
+            for (const [index, child] of segment.children.entries()) {
+              const label = ['Board','Table'][index];
+              child.setProperties({'Label#127:3':label,State:view===label?'Selected':'Default'});
+              child.name = label;
+            }
+
+            return {id:screen.id, candidateArea:candidates.id, segment:segment.id, workspace:main.id,
+              toolbar:[toolbar.width,toolbar.height], header:[intro.width,intro.height], roleLink:url.id};
+          };
+          const board = await render('Board');
+          const table = await render('Table');
+          figma.commitUndo();
+          return {board,table,nav:nav.id,section:section.id};
+        } catch (error) {
+          for (const screen of created) if (!screen.removed) screen.remove();
+          if (createdNav && !nav.removed) {
+            nav.remove();
+            navSet.resizeWithoutConstraints(navSet.width,navHeight);
+          }
+          throw error;
+        }
+      })()
+    `, 55000);
+    console.log(JSON.stringify(result));
+  },
+
 };
 
 // ─── CLI Entry ────────────────────────────────────────────────────────────────
@@ -6064,7 +8512,7 @@ ready.then(() => {
     console.error('Error:', e.message);
     process.exit(1);
   });
-}).catch(() => {
-  console.error('Figlink not reachable — is the server running and plugin open?');
+}).catch(error => {
+  console.error('Figlink ping failed:', error.message);
   process.exit(1);
 });
