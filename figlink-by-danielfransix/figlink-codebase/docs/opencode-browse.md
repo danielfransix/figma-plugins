@@ -73,6 +73,8 @@ browse screenshot --tab <returned-tab-id> --output reference.png
 
 Check installed options with `browse <tool> --help`. For longer flows, `browse execute --file task.js --tab <returned-tab-id>` runs Browse's JavaScript API. Its familiar `page` locator syntax controls the connected browser through Browse; do not import Playwright or create separate browser sessions.
 
+On Browse 0.4.0, a long desktop page saved through `browse.screenshot({ fullPage: true, path: files.path('capture.jpg'), format: 'jpeg' })` inside Execute retained up to 16,384 pixels on its long edge. The CLI `--output` path in the same test received a version capped at 8,000 pixels. Check the image dimensions and the last visible section to distinguish scaling from missing content. For a page taller than that limit, viewport captures can retain the original resolution. Record the actual scroll offset and crop overlap from the final viewport before stacking the images. For a scroll-pinned section, capture the viewport while the section is visible. A full-page capture taken from the top may show its reserved scroll area without the pinned content.
+
 For login, 2FA or another user-only step, explain the action and use Browse's handoff. Resume after completion. Keep browser credentials, cookies and private account content out of prompts and reference galleries.
 
 ### Batch public route reads
@@ -82,6 +84,15 @@ On 14 December 2026, Browse 0.4.0 read public routes through a single connected 
 Static HTML can omit hydrated forms and SPA content. For those routes, check the rendered page with Browse and read the visible controls or sections directly. A control can trigger a state change as soon as it is clicked. Read the control and nearby help before interacting.
 
 ## Troubleshooting and limits
+
+On Windows, if a public page renders in Chromium but Browse screenshots repeatedly return `Detached while handling command`, try Browse's dedicated Firefox backend if Firefox is already installed. On 15 December 2026, Browse 0.4.0 found the Microsoft Store build when passed its executable explicitly:
+
+```powershell
+$browseFirefox = Join-Path (Get-AppxPackage 'Mozilla.Firefox').InstallLocation 'VFS/ProgramFiles/Firefox Package Root/firefox.exe'
+browse firefox --app $browseFirefox --dedicated --headless
+```
+
+Navigate in that Browse connection with `--browser firefox`. A desktop page that detached during Chromium screenshots produced a verified 1440 × 8041 capture in Firefox. Close the dedicated connection with `browse disconnect firefox` once all agents using it have finished.
 
 - **Command missing:** reopen the terminal after installation and check PATH, then rerun `browse status`.
 - **Extension disconnected:** open the configured browser profile and follow `browse install` or the extension setup flow.

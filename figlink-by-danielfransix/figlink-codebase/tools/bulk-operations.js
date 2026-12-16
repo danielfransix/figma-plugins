@@ -3798,6 +3798,570 @@ async function findDuplicateGlyphMasters(pageId, stagedIds) {
 }
 
 const operations = {
+  async configure_paired_run_dropdowns(rowId, setId, configJson) {
+    const configure = async (rowId, setId, config) => {
+      const get = id => figma.getNodeByIdAsync(id);
+      const [row, set, schedule, scheduleDivider, ...runs] = await Promise.all([
+        get(rowId), get(setId), get(config.scheduleId), get(config.scheduleDividerId),
+        ...config.runIds.map(get),
+      ]);
+      if (row?.type !== 'FRAME' || set?.type !== 'COMPONENT_SET' ||
+          schedule?.parent?.id !== rowId || scheduleDivider?.parent?.id !== rowId) {
+        throw new Error('Expected the authored comparison row and its schedule');
+      }
+      const existing = row.children.filter(node => node.name.endsWith(' run dropdown'));
+      if (existing.length === 2) return { row: row.id, triggers: existing.map(node => node.id), alreadyConfigured: true };
+      if (existing.length || runs.some(run => run?.parent?.id !== rowId || run.children.length !== 2)) {
+        throw new Error('Unexpected comparison row contents');
+      }
+      const variants = ['Selected', 'Open'].map(state => set.children.find(node => {
+        const properties = node.variantProperties;
+        return properties.State === state && properties.Appearance === 'Borderless' && properties.Width === 'Hug contents';
+      }));
+      const inputs = variants.map(variant => variant?.findOne(node => node.name === 'Input'));
+      if (inputs.some(input => input?.layoutMode !== 'HORIZONTAL' || input.children.length !== 2)) {
+        throw new Error('Expected an existing date label and chevron in both trigger states');
+      }
+      const oldChildren = row.children.filter(child => child !== schedule && child !== scheduleDivider);
+      const samples = await Promise.all(runs.map(async run => {
+        const [date, badge] = run.children;
+        return { name: run.name, date: date.characters, badge: await badge.getMainComponentAsync(),
+          badgeProperties: Object.fromEntries(Object.entries(badge.componentProperties)
+            .filter(([, property]) => ['TEXT', 'VARIANT'].includes(property.type))
+            .map(([key, property]) => [key, property.value])) };
+      }));
+      const cueSource = schedule.children[0];
+      await figma.loadFontAsync(cueSource.fontName);
+      const masterWidths = variants.map(variant => variant.width);
+      const previousBadgeKey = Object.keys(set.componentPropertyDefinitions).find(key => key.startsWith('Show badge#'));
+      const showBadge = previousBadgeKey || set.addComponentProperty('Show badge', 'BOOLEAN', false);
+      const value = Object.keys(set.componentPropertyDefinitions).find(key => key.startsWith('Value or placeholder#'));
+      const added = [];
+      try {
+        for (const input of inputs) {
+          const badge = samples[0].badge.createInstance();
+          added.push(badge);
+          badge.name = 'Badge';
+          input.insertChild(1, badge);
+          badge.isExposedInstance = true;
+          badge.componentPropertyReferences = { ...badge.componentPropertyReferences, visible: showBadge };
+          badge.visible = false;
+        }
+        if (variants.some((variant, index) => variant.width !== masterWidths[index])) {
+          throw new Error('Default trigger width changed with the badge disabled');
+        }
+        const triggers = samples.map(sample => {
+          const trigger = variants[0].createInstance();
+          added.push(trigger);
+          trigger.name = sample.name + ' dropdown';
+          row.insertChild(row.children.indexOf(scheduleDivider), trigger);
+          trigger.layoutSizingHorizontal = 'HUG';
+          trigger.setProperties({ [value]: sample.date, [showBadge]: true });
+          const badge = trigger.findOne(node => node.type === 'INSTANCE' && node.name === 'Badge');
+          badge.setProperties(sample.badgeProperties);
+          if (!badge.visible || trigger.height !== 44) throw new Error('Expected a visible badge and 44 px trigger');
+          return { id: trigger.id, date: sample.date, badge: badge.id, width: trigger.width };
+        });
+        const cue = cueSource.clone();
+        added.push(cue);
+        row.insertChild(row.children.findIndex(child => child.id === triggers[1].id), cue);
+        cue.name = 'Comparison cue';
+        cue.characters = 'compared to';
+        cue.textAutoResize = 'WIDTH_AND_HEIGHT';
+        for (const child of oldChildren) child.remove();
+        figma.commitUndo();
+        return { row: row.id, triggers, showBadge, open: variants[1].id, schedule: schedule.id };
+      } catch (error) {
+        for (const node of added.reverse()) if (!node.removed) node.remove();
+        if (!previousBadgeKey) set.deleteComponentProperty(showBadge);
+        throw error;
+      }
+    };
+    const params = [rowId, setId, JSON.parse(configJson)];
+    const result = await runFigmaCode('(' + configure.toString() + ')(...' + JSON.stringify(params) + ')', 40000);
+    console.log(JSON.stringify(result));
+  },
+
+  async show_paired_run_menus(rowId, destinationId, panelId, optionsJson) {
+    const build = async (rowId, destinationId, panelId, options) => {
+      const [row, destination, panelMaster] = await Promise.all(
+        [rowId, destinationId, panelId].map(id => figma.getNodeByIdAsync(id))
+      );
+      if (row?.type !== 'FRAME' || destination?.layoutMode !== 'VERTICAL' || panelMaster?.type !== 'COMPONENT') {
+        throw new Error('Expected a comparison row, template shelf and shared panel master');
+      }
+      const name = 'Payroll comparison · Run dropdown open states';
+      const existing = destination.children.find(node => node.name === name);
+      if (existing) return { id: existing.id, alreadyCreated: true };
+      const authoredTriggers = row.children.filter(node => node.name.endsWith(' run dropdown'));
+      if (authoredTriggers.length !== 2) throw new Error('Expected two dated run dropdowns');
+      const sheet = figma.createFrame();
+      try {
+        sheet.name = name;
+        sheet.layoutMode = 'VERTICAL';
+        sheet.primaryAxisSizingMode = 'AUTO';
+        sheet.itemSpacing = 16;
+        sheet.paddingTop = sheet.paddingBottom = sheet.paddingLeft = sheet.paddingRight = 24;
+        sheet.cornerRadius = 16;
+        const surface = panelMaster.findOne(node => node.name === 'Panel surface');
+        sheet.fills = surface.fills;
+        destination.appendChild(sheet);
+        sheet.layoutSizingHorizontal = 'HUG';
+        const parentTitle = row.parent.findOne(node => node.type === 'TEXT' && node.characters === 'Payroll Variance');
+        await figma.loadFontAsync(parentTitle.fontName);
+        const heading = parentTitle.clone();
+        sheet.appendChild(heading);
+        heading.characters = 'Payroll run dropdowns';
+        heading.textAutoResize = 'WIDTH_AND_HEIGHT';
+        const previews = [];
+        for (let active = 0; active < authoredTriggers.length; active++) {
+          const preview = row.clone();
+          sheet.appendChild(preview);
+          preview.name = authoredTriggers[active].name + ' · open';
+          preview.layoutSizingHorizontal = 'HUG';
+          const trigger = preview.children.filter(node => node.name.endsWith(' run dropdown'))[active];
+          const closedBadge = trigger.exposedInstances.find(node => node.name === 'Badge');
+          const badgeProperties = Object.fromEntries(Object.entries(closedBadge.componentProperties)
+            .filter(([, property]) => ['TEXT', 'VARIANT'].includes(property.type))
+            .map(([key, property]) => [key, property.value]));
+          trigger.setProperties({ State: 'Open' });
+          trigger.exposedInstances.find(node => node.name === 'Badge').setProperties(badgeProperties);
+          const menuRow = figma.createFrame();
+          menuRow.name = 'Run choices';
+          menuRow.layoutMode = 'HORIZONTAL';
+          menuRow.fills = [];
+          menuRow.paddingLeft = trigger.x;
+          sheet.appendChild(menuRow);
+          menuRow.layoutSizingHorizontal = menuRow.layoutSizingVertical = 'HUG';
+          const menu = panelMaster.createInstance();
+          menuRow.appendChild(menu);
+          menu.resize(340, menu.height);
+          menu.name = 'Payroll run options';
+          const header = menu.findOne(node => node.name === 'Group label' && node.type === 'TEXT');
+          await figma.loadFontAsync(header.fontName);
+          header.characters = 'Select payroll run';
+          const selected = Object.entries(trigger.componentProperties)
+            .find(([key]) => key.startsWith('Value or placeholder#'))[1].value;
+          const entries = menu.findAll(node => node.type === 'INSTANCE' && /^Option [0-9]+$/.test(node.name));
+          if (entries.length !== options.length) throw new Error('Unexpected number of dropdown options');
+          for (const [index, entry] of entries.entries()) {
+            const [date, status] = options[index];
+            entry.setProperties({
+              'Label#136:268': date,
+              'Supporting text#213:6375': status,
+              'Show supporting text#213:6383': true,
+              'Show selection check#151:430': date === selected,
+              State: date === selected ? 'Checked' : 'Default',
+            });
+          }
+          previews.push({ row: preview.id, trigger: trigger.id, menu: menu.id, selected, entries: entries.map(e => e.id) });
+        }
+        figma.commitUndo();
+        return { id: sheet.id, previews };
+      } catch (error) {
+        sheet.remove();
+        throw error;
+      }
+    };
+    const params = [rowId, destinationId, panelId, JSON.parse(optionsJson)];
+    const result = await runFigmaCode('(' + build.toString() + ')(...' + JSON.stringify(params) + ')', 40000);
+    console.log(JSON.stringify(result));
+  },
+
+  async move_dropdown_status_to_options(configJson) {
+    const edit = async ({ rowId, specimenId, menuIds, badgeIds }) => {
+      const get = id => figma.getNodeByIdAsync(id);
+      const [row, specimen, ...menus] = await Promise.all([rowId, specimenId, ...menuIds].map(get));
+      if (row?.type !== 'FRAME' || specimen?.type !== 'FRAME' || menus.some(menu => menu?.type !== 'INSTANCE')) {
+        throw new Error('Expected the paired run row and both open menus');
+      }
+      const optionRows = menu => menu.findAll(node => node.type === 'INSTANCE' && /^Option [0-9]+$/.test(node.name));
+      const options = menus.flatMap(optionRows);
+      const statuses = options.map(option => {
+        const status = option.componentProperties['Supporting text#213:6375'].value;
+        return status;
+      });
+      const masters = [...new Set(await Promise.all(options.map(option => option.getMainComponentAsync())))];
+      const set = masters[0]?.parent;
+      const badgeMasters = Object.fromEntries(await Promise.all(
+        Object.entries(badgeIds).map(async ([status, id]) => [status, await get(id)])
+      ));
+      const content = masters.map(master => master.children.find(child => child.name === 'Label and inline icon'));
+      if (set?.type !== 'COMPONENT_SET' || masters.some(master => master.parent !== set) ||
+          content.some(item => item?.layoutMode !== 'HORIZONTAL') ||
+          Object.values(badgeMasters).some(master => master?.type !== 'COMPONENT')) {
+        throw new Error('Expected native dropdown option and badge masters');
+      }
+      const triggers = [row, ...specimen.children.filter(child => child.name.endsWith('dropdown · open'))].flatMap(
+        container => container.children.filter(child => child.name.endsWith(' run dropdown'))
+      );
+      const showOnTrigger = Object.keys(triggers[0].componentProperties).find(key => key.startsWith('Show badge#'));
+      let showOnOption = Object.keys(set.componentPropertyDefinitions).find(key => key.startsWith('Show badge#'));
+      const newProperty = !showOnOption;
+      if (newProperty) showOnOption = set.addComponentProperty('Show badge', 'BOOLEAN', false);
+      const added = [];
+      try {
+        for (const group of content) {
+          if (group.children.some(child => child.name === 'Status badge')) continue;
+          const badge = badgeMasters.Submitted.createInstance();
+          added.push(badge);
+          badge.name = 'Status badge';
+          group.appendChild(badge);
+          badge.isExposedInstance = true;
+          badge.componentPropertyReferences = { ...badge.componentPropertyReferences, visible: showOnOption };
+          badge.visible = false;
+        }
+        for (const [index, option] of options.entries()) {
+          const status = statuses[index];
+          option.setProperties({ [showOnOption]: true, 'Show supporting text#213:6383': false });
+          const badge = option.exposedInstances.find(node => node.name === 'Status badge');
+          badge.setProperties({
+            'Label#136:232': status,
+            Tone: badgeMasters[status].variantProperties.Tone,
+            Treatment: 'Outlined',
+          });
+          if (!badge.visible || option.height !== 40) throw new Error('Expected a visible badge in a 40 px option');
+        }
+        for (const trigger of triggers) trigger.setProperties({ [showOnTrigger]: false });
+        for (const menu of menus) {
+          const surface = menu.children[0];
+          menu.resize(320, menu.height);
+          surface.layoutSizingHorizontal = 'FILL';
+          const wrapper = menu.parent;
+          const active = wrapper.parent.children[wrapper.parent.children.indexOf(wrapper) - 1].children.find(
+            child => child.type === 'INSTANCE' && child.componentProperties.State?.value === 'Open'
+          );
+          wrapper.paddingLeft = active.x;
+        }
+        figma.commitUndo();
+        return { triggers: triggers.map(node => node.id), options: options.map(node => node.id), set: set.id, showOnOption };
+      } catch (error) {
+        for (const badge of added) if (!badge.removed) badge.remove();
+        if (newProperty) set.deleteComponentProperty(showOnOption);
+        throw error;
+      }
+    };
+    const result = await runFigmaCode('(' + edit.toString() + ')(' + JSON.stringify(JSON.parse(configJson)) + ')', 40000);
+    console.log(JSON.stringify(result));
+  },
+
+
+  async apply_paired_run_dropdowns_mobile(configJson) {
+    const edit = async ({ headerId, runGroupId, desktopRowId, specimenId, menuIds }) => {
+      const get = id => figma.getNodeByIdAsync(id);
+      const [header, oldGroup, desktopRow, specimen, ...menus] = await Promise.all(
+        [headerId, runGroupId, desktopRowId, specimenId, ...menuIds].map(get)
+      );
+      if (header?.type !== 'FRAME' || oldGroup?.parent?.id !== headerId ||
+          desktopRow?.type !== 'FRAME' || specimen?.type !== 'FRAME' ||
+          menus.some(menu => menu?.type !== 'INSTANCE')) throw new Error('Expected mobile heading and paired desktop source');
+      const oldSelector = header.children.find(child => child.name === 'Payroll run selector');
+      const schedule = oldGroup.children.find(child => child.name === 'Payroll schedule');
+      const source = desktopRow.children.filter(child =>
+        child.name.endsWith(' run dropdown') || child.name === 'Comparison cue'
+      );
+      if (!oldSelector || !schedule || source.length !== 3) throw new Error('Unexpected payroll heading contents');
+      const headingLabel = header.children.find(child => child.type === 'TEXT');
+      const oldRuns = oldGroup.children.filter(child => child !== schedule);
+      const added = [];
+      const stack = (parent, name, direction, gap) => {
+        const frame = figma.createFrame();
+        added.push(frame);
+        frame.name = name;
+        frame.fills = [];
+        frame.layoutMode = direction;
+        frame.itemSpacing = gap;
+        parent.appendChild(frame);
+        frame.layoutSizingHorizontal = 'FILL';
+        frame.layoutSizingVertical = 'HUG';
+        return frame;
+      };
+      try {
+        const controls = stack(oldGroup, 'Compared payroll runs', 'VERTICAL', 0);
+        oldGroup.insertChild(0, controls);
+        for (const item of source) {
+          const copy = item.clone();
+          added.push(copy);
+          controls.appendChild(copy);
+        }
+        const mobile = stack(specimen, 'Mobile · Run dropdown open states', 'HORIZONTAL', 16);
+        const mobileSamples = [];
+        for (let active = 0; active < menus.length; active++) {
+          const example = stack(mobile, ['Previous run · mobile open', 'Current run · mobile open'][active], 'VERTICAL', 8);
+          example.layoutSizingHorizontal = 'FIXED';
+          example.resize(header.width, example.height);
+          const title = headingLabel.clone();
+          example.appendChild(title);
+          const sampleControls = controls.clone();
+          example.appendChild(sampleControls);
+          sampleControls.layoutSizingHorizontal = 'FILL';
+          const selector = sampleControls.children.filter(child => child.type === 'INSTANCE')[active];
+          selector.setProperties({ State: 'Open' });
+          const menu = menus[active].clone();
+          sampleControls.insertChild(sampleControls.children.indexOf(selector) + 1, menu);
+          const scheduleCopy = schedule.clone();
+          example.appendChild(scheduleCopy);
+          scheduleCopy.layoutSizingHorizontal = 'FILL';
+          mobileSamples.push({ id: example.id, menu: menu.id });
+        }
+        for (const run of oldRuns) run.remove();
+        oldSelector.remove();
+        oldGroup.name = 'Payroll runs and schedule';
+        header.itemSpacing = 8;
+        figma.commitUndo();
+        return { header: header.id, controls: controls.id, mobileSamples };
+      } catch (error) {
+        for (const item of added.reverse()) if (!item.removed) item.remove();
+        throw error;
+      }
+    };
+    const result = await runFigmaCode('(' + edit.toString() + ')(' + JSON.stringify(JSON.parse(configJson)) + ')', 40000);
+    console.log(JSON.stringify(result));
+  },
+
+
+  async wire_paired_run_menu_overlays(configJson) {
+    const wire = async ({ screens, referenceSection }) => {
+      const get = id => figma.getNodeByIdAsync(id);
+      const reference = await get(referenceSection);
+      const page = figma.currentPage;
+      const shelfName = 'Payroll comparison · Prototype overlays';
+      const existing = page.children.find(node => node.name === shelfName);
+      if (existing) throw new Error('Prototype overlay section already exists. Verify saved links before making changes.');
+
+      const targets = [];
+      for (const screenConfig of screens) {
+        const screen = await get(screenConfig.id);
+        if (!screen?.absoluteBoundingBox) throw new Error('Missing source viewport ' + screenConfig.id);
+        for (const [index, ids] of screenConfig.pairs.entries()) {
+          const [trigger, sourceMenu] = await Promise.all(ids.map(get));
+          if (trigger?.type !== 'INSTANCE' || sourceMenu?.type !== 'INSTANCE' || trigger.reactions.length) {
+            throw new Error('Expected an unwired run trigger and a linked menu for ' + screenConfig.id);
+          }
+          targets.push({ screen, trigger, sourceMenu, index, name: screenConfig.name });
+        }
+      }
+
+      const shelf = figma.createSection();
+      shelf.name = shelfName;
+      const referenceBox = reference.absoluteBoundingBox;
+      shelf.x = referenceBox.x + referenceBox.width + 300;
+      shelf.y = referenceBox.y;
+      const maxWidth = Math.max(...targets.map(item => item.screen.width));
+      const saved = [];
+      const rigged = [];
+      const click = action => [{ trigger: { type: 'ON_CLICK' }, actions: [action] }];
+      try {
+        let offsetY = 100;
+        for (const item of targets) {
+          const { screen, trigger, sourceMenu, index, name } = item;
+          const overlay = figma.createFrame();
+          shelf.appendChild(overlay);
+          overlay.name = name + (index ? ' · Current run' : ' · Previous run');
+          overlay.resize(screen.width, screen.height);
+          overlay.x = 100 + index * (maxWidth + 100);
+          overlay.y = offsetY;
+          if (index) offsetY += screen.height + 100;
+          overlay.fills = [];
+          overlay.clipsContent = true;
+          for (const [id, mode] of Object.entries(screen.resolvedVariableModes)) {
+            const collection = await figma.variables.getVariableCollectionByIdAsync(id);
+            if (collection && mode !== overlay.resolvedVariableModes[id]) {
+              overlay.setExplicitVariableModeForCollection(collection, mode);
+            }
+          }
+
+          const backdrop = figma.createRectangle();
+          overlay.appendChild(backdrop);
+          backdrop.name = 'Click outside to dismiss';
+          backdrop.resize(screen.width, screen.height);
+          backdrop.x = backdrop.y = 0;
+          backdrop.fills = [{ type: 'SOLID', color: { r: 0, g: 0, b: 0 }, opacity: 0 }];
+          await backdrop.setReactionsAsync(click({ type: 'CLOSE' }));
+
+          const triggerBounds = trigger.absoluteBoundingBox;
+          const screenBounds = screen.absoluteBoundingBox;
+          const menu = sourceMenu.clone();
+          overlay.appendChild(menu);
+          menu.name = 'Payroll run options';
+          menu.x = Math.max(0, Math.min(triggerBounds.x - screenBounds.x, overlay.width - menu.width));
+          menu.y = triggerBounds.y - screenBounds.y + trigger.height + 4;
+          const selected = menu.findOne(node => node.type === 'INSTANCE' &&
+            /^Option [0-9]+$/.test(node.name) &&
+            node.componentProperties['Show selection check#151:430']?.value === true);
+          if (!selected || menu.y + menu.height > overlay.height) throw new Error('Invalid anchored run menu');
+          await selected.setReactionsAsync(click({ type: 'CLOSE' }));
+          await trigger.setReactionsAsync(click({
+            type: 'NODE', destinationId: overlay.id, navigation: 'OVERLAY',
+            transition: null, preserveScrollPosition: false,
+          }));
+          rigged.push(trigger);
+          const actual = trigger.reactions[0]?.actions?.[0];
+          if (actual?.navigation !== 'OVERLAY' || actual.destinationId !== overlay.id ||
+              selected.reactions[0]?.actions?.[0]?.type !== 'CLOSE') {
+            throw new Error('Prototype reaction did not read back: ' + trigger.id);
+          }
+          saved.push({ trigger: trigger.id, overlay: overlay.id, menu: menu.id, selected: selected.id, backdrop: backdrop.id });
+        }
+        shelf.resizeWithoutConstraints(maxWidth * 2 + 300, offsetY);
+        figma.commitUndo();
+        return { section: shelf.id, saved };
+      } catch (error) {
+        for (const trigger of rigged.reverse()) await trigger.setReactionsAsync([]);
+        shelf.remove();
+        throw error;
+      }
+    };
+    const result = await runFigmaCode('(' + wire.toString() + ')(' + JSON.stringify(JSON.parse(configJson)) + ')', 80000);
+    console.log(JSON.stringify(result));
+  },
+
+
+  async inline_numeric_heading_badges(rootId, editsJson) {
+    const edit = async (rootId, edits) => {
+      const get = id => figma.getNodeByIdAsync(id);
+      const changes = [];
+      for (const { parentId, textId, badgeId } of edits) {
+        const [heading, label, badge] = await Promise.all([parentId, textId, badgeId].map(get));
+        let ancestor = heading;
+        while (ancestor && ancestor.id !== rootId) ancestor = ancestor.parent;
+        if (!ancestor || label?.type !== 'TEXT' || label.parent?.id !== parentId ||
+            badge?.type !== 'INSTANCE' || badge.parent?.id !== parentId ||
+            heading.children.indexOf(label) + 1 !== heading.children.indexOf(badge) ||
+            badge.reactions.length) throw new Error('Unexpected heading structure: ' + parentId);
+        const count = Object.entries(badge.componentProperties).find(
+          ([key, property]) => key.startsWith('Label#') && property.type === 'TEXT'
+        )?.[1].value;
+        if (!/^\d+$/.test(count)) throw new Error('Expected a numeric badge: ' + badgeId);
+        const fonts = label.getRangeAllFontNames(0, label.characters.length);
+        await Promise.all(fonts.map(font => figma.loadFontAsync(font)));
+        changes.push({ label, badge, suffix: ' (' + count + ')' });
+      }
+      for (const { label, suffix } of changes) label.insertCharacters(label.characters.length, suffix, 'BEFORE');
+      for (const { badge } of changes) badge.remove();
+      figma.commitUndo();
+      return changes.map(({ label }) => [label.id, label.characters]);
+    };
+    const args = [rootId, JSON.parse(editsJson)];
+    const result = await runFigmaCode('(' + edit.toString() + ')(...' + JSON.stringify(args) + ')', 30000);
+    console.log(JSON.stringify(result));
+  },
+
+
+  async add_candidate_metadata_warning(configJson, reiconPath) {
+    const source = fs.readFileSync(reiconPath, 'utf8');
+    const outline = source.match(/^  O: `([^`]+)`/m)?.[1];
+    if (!outline) throw new Error('Missing exact Reicon Outline artwork');
+    const edit = async ({ rowId, groupId, catalogId, iconColorId, errorColorId }, outline) => {
+      const get = id => figma.getNodeByIdAsync(id);
+      const [row, metadata, catalog, iconColor, errorColor] = await Promise.all([
+        get(rowId), get(groupId), get(catalogId),
+        figma.variables.getVariableByIdAsync(iconColorId), figma.variables.getVariableByIdAsync(errorColorId),
+      ]);
+      if (row?.type !== 'COMPONENT' || !row.findOne(node => node.id === groupId) ||
+          metadata?.layoutMode !== 'HORIZONTAL' || catalog?.type !== 'SECTION' || !iconColor || !errorColor) {
+        throw new Error('Expected candidate row, metadata, local icon catalog and semantic roles');
+      }
+      const [stage, percentage, note] = metadata.children;
+      if (metadata.children.length !== 3 || stage?.type !== 'TEXT' ||
+          percentage?.type !== 'INSTANCE' || note?.type !== 'TEXT') throw new Error('Unexpected metadata structure');
+      const textKey = note.componentPropertyReferences.characters;
+      const showNote = note.componentPropertyReferences.visible;
+      const instances = (await row.getInstancesAsync()).filter(node => !node.id.includes(';'));
+      const withNotes = instances.filter(node => node.componentProperties[showNote]?.value).map(node => ({
+        node, note: node.componentProperties[textKey].value.replace(/^\s*·\s*/, ''),
+      }));
+      if (!withNotes.some(item => item.note === 'Email bounced')) throw new Error('Expected the authored error sample');
+      const fill = (variable, consumer) => figma.variables.setBoundVariableForPaint(
+        { type: 'SOLID', color: variable.resolveForConsumer(consumer).value }, 'color', variable
+      );
+      const makeDot = () => {
+        const dot = figma.createEllipse();
+        dot.name = 'Metadata dot';
+        dot.resize(3, 3);
+        dot.fills = stage.fills;
+        return dot;
+      };
+      const flags = [];
+      const old = new Map(withNotes.map(({ node }) => [node, {
+        [textKey]: node.componentProperties[textKey].value, [showNote]: true,
+      }]));
+      const added = [];
+      const add = node => { added.push(node); return node; };
+      let showWarning;
+      try {
+        let glyph = catalog.children.find(node => node.type === 'COMPONENT' && node.name === 'alert-triangle');
+        if (!glyph) {
+          glyph = add(figma.createComponent());
+          glyph.name = 'alert-triangle';
+          glyph.description = 'Reicon Outline · AlertTriangle';
+          glyph.fills = [];
+          catalog.appendChild(glyph);
+          const neighbors = catalog.children.filter(node => node !== glyph);
+          glyph.x = Math.min(...neighbors.map(node => node.x));
+          glyph.y = Math.max(...neighbors.map(node => node.y + node.height)) + 24;
+          glyph.resize(24, 24);
+          const artwork = figma.createNodeFromSvg(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">' +
+            outline.replace(/currentColor/g, '#000000') + '</svg>'
+          );
+          glyph.appendChild(artwork);
+          artwork.name = 'Reicon Outline';
+          for (const vector of artwork.findAllWithCriteria({ types: ['VECTOR'] })) {
+            vector.fills = [fill(iconColor, vector)];
+          }
+        }
+        showWarning = row.addComponentProperty('Show warning', 'BOOLEAN', false);
+        const warning = add(figma.createFrame());
+        metadata.appendChild(warning);
+        warning.name = 'Warning';
+        warning.fills = [];
+        warning.layoutMode = 'HORIZONTAL';
+        warning.primaryAxisSizingMode = warning.counterAxisSizingMode = 'AUTO';
+        warning.counterAxisAlignItems = 'CENTER';
+        warning.itemSpacing = metadata.itemSpacing;
+        warning.componentPropertyReferences = { visible: showWarning };
+        warning.visible = false;
+        warning.appendChild(makeDot());
+        const icon = glyph.createInstance();
+        warning.appendChild(icon);
+        icon.rescale(16 / 24);
+        icon.name = 'Warning indicator';
+        for (const vector of icon.findAllWithCriteria({ types: ['VECTOR'] })) {
+          vector.fills = [fill(errorColor, vector)];
+        }
+        const percentDot = add(makeDot());
+        metadata.insertChild(1, percentDot);
+        const noteDot = add(makeDot());
+        metadata.insertChild(metadata.children.indexOf(note), noteDot);
+        noteDot.componentPropertyReferences = { visible: showNote };
+        noteDot.visible = false;
+        for (const item of withNotes) {
+          if (item.note === 'Email bounced') {
+            item.node.setProperties({ [showNote]: false, [showWarning]: true });
+            flags.push(item.node.id);
+          } else {
+            item.node.setProperties({ [textKey]: item.note });
+          }
+        }
+        if (flags.some(id => !instances.find(node => node.id === id).findOne(node => node.name === 'Warning')?.visible)) {
+          throw new Error('Warning indicator did not become visible');
+        }
+        figma.commitUndo();
+        return { rows: instances.length, warningRows: flags, glyph: glyph.id };
+      } catch (error) {
+        for (const [node, values] of old) node.setProperties(values);
+        for (const node of added.reverse()) if (!node.removed) node.remove();
+        if (showWarning) row.deleteComponentProperty(showWarning);
+        throw error;
+      }
+    };
+    const args = [JSON.parse(configJson), outline];
+    const result = await runFigmaCode('(' + edit.toString() + ')(...' + JSON.stringify(args) + ')', 45000);
+    console.log(JSON.stringify(result));
+  },
+
+
   async align_shared_table_data(setId, ids, outputPath = '') {
     const edit = async (componentSetId, variantIds) => {
       const set = await figma.getNodeByIdAsync(componentSetId);
@@ -3892,6 +4456,1363 @@ const operations = {
     const result = await runFigmaCode('(' + edit.toString() + ')(' + JSON.stringify(csv(columnIds)) + ')', 60000);
     console.log(JSON.stringify(result));
   },
+  async add_empty_stage_illustration_options(emptyId, sectionId, neighborId) {
+    const edit = async (emptyId, sectionId, neighborId) => {
+      const get = id => figma.getNodeByIdAsync(id);
+      const [empty, section, neighbor, surface, detail] = await Promise.all([
+        get(emptyId), get(sectionId), get(neighborId),
+        figma.variables.getVariableByIdAsync('VariableID:127:10540'),
+        figma.variables.getVariableByIdAsync('VariableID:127:10590'),
+      ]);
+      if (empty?.type !== 'FRAME' || section?.type !== 'SECTION' || neighbor?.parent?.id !== sectionId ||
+          !surface || !detail || empty.children.some(n => n.name === 'Candidate card illustration')) {
+        throw new Error('Expected the unillustrated Hiring empty state and its template shelf');
+      }
+      const titleSource = empty.children.find(n => n.type === 'TEXT' && n.name === 'Empty title');
+      await figma.loadFontAsync(titleSource.fontName);
+      const paint = (entry, variable) => figma.variables.setBoundVariableForPaint(entry, 'color', variable);
+      const body = {
+        Stroke: '<g fill="none" stroke="#000000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' +
+          '<rect x="2" y="5" width="44" height="28" rx="5"/><circle cx="14" cy="14.5" r="3"/>' +
+          '<path d="M8.5 24.5C9.1 21.5 11 20 14 20C17 20 18.9 21.5 19.5 24.5"/>' +
+          '<path d="M25 15.5H38M25 22H34"/></g>',
+        Fill: '<rect x="2" y="5" width="44" height="28" rx="5" fill="#ffffff"/>' +
+          '<circle cx="14" cy="14.5" r="3.4" fill="#000000"/>' +
+          '<path d="M8.5 24.6C9 21.3 11.1 19.7 14 19.7C16.9 19.7 19 21.3 19.5 24.6Z" fill="#000000"/>' +
+          '<rect x="24.25" y="14.5" width="14.5" height="2" rx="1" fill="#000000"/>' +
+          '<rect x="24.25" y="21" width="10.5" height="2" rx="1" fill="#000000"/>',
+      };
+      const illustration = (state, style) => {
+        const wrapper = figma.createFrame();
+        wrapper.name = 'Candidate card illustration';
+        wrapper.fills = [];
+        wrapper.resize(48, 44);
+        state.insertChild(0, wrapper);
+        const glyph = figma.createNodeFromSvg(
+          '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="36" viewBox="0 0 48 36">' + body[style] + '</svg>'
+        );
+        wrapper.appendChild(glyph);
+        glyph.name = style + ' artwork';
+        for (const shape of glyph.findAll(node => ['VECTOR', 'RECTANGLE', 'ELLIPSE'].includes(node.type))) {
+          shape.fills = style === 'Stroke' ? [] : shape.fills.map(p => paint(p, p.color.r > 0.8 ? surface : detail));
+          shape.strokes = style === 'Fill' ? [] : shape.strokes.map(p => paint(p, detail));
+        }
+        return wrapper;
+      };
+      const make = (parent, name, direction, spacing) => {
+        const frame = figma.createFrame();
+        frame.name = name;
+        frame.fills = [];
+        frame.layoutMode = direction;
+        frame.primaryAxisSizingMode = frame.counterAxisSizingMode = 'AUTO';
+        frame.itemSpacing = spacing;
+        parent.appendChild(frame);
+        frame.layoutSizingHorizontal = frame.layoutSizingVertical = 'HUG';
+        return frame;
+      };
+      const label = (parent, value) => {
+        const n = titleSource.clone();
+        parent.appendChild(n);
+        n.name = value;
+        n.characters = value;
+        return n;
+      };
+      const review = make(section, 'Hiring · Interview empty-state illustrations', 'VERTICAL', 16);
+      try {
+        review.x = neighbor.x + neighbor.width + 100;
+        review.y = neighbor.y;
+        review.cornerRadius = 12;
+        review.paddingTop = review.paddingRight = review.paddingBottom = review.paddingLeft = 20;
+        review.fills = [paint({ type: 'SOLID', color: surface.resolveForConsumer(review).value }, surface)];
+        label(review, 'Interview empty-state illustrations');
+        const pair = make(review, 'Illustration options', 'HORIZONTAL', 16);
+        const cards = [];
+        for (const style of ['Stroke', 'Fill']) {
+          const group = make(pair, style, 'VERTICAL', 8);
+          label(group, style);
+          const card = make(group, 'Interview empty state', 'VERTICAL', 0);
+          card.cornerRadius = empty.parent.cornerRadius;
+          card.fills = empty.parent.fills;
+          card.paddingTop = card.paddingRight = card.paddingLeft = card.paddingBottom = 12;
+          const state = empty.clone();
+          card.appendChild(state);
+          state.layoutSizingHorizontal = 'FIXED';
+          state.resize(empty.width, state.height);
+          state.layoutSizingVertical = 'HUG';
+          const glyph = illustration(state, style);
+          cards.push({ style, state: state.id, glyph: glyph.id });
+        }
+        const live = illustration(empty, 'Stroke');
+        figma.commitUndo();
+        return { review: review.id, cards, live: live.id, empty: empty.id };
+      } catch (error) {
+        review.remove();
+        throw error;
+      }
+    };
+    const args = [emptyId, sectionId, neighborId];
+    console.log(JSON.stringify(await runFigmaCode('(' + edit.toString() + ')(...' + JSON.stringify(args) + ')', 40000)));
+  },
+
+
+  async update_hiring_avatar_and_settings(configJson) {
+    const edit = async ({ avatarSet, avatarIds, menuIds, settingsIds, gearKey }) => {
+      const get = id => figma.getNodeByIdAsync(id);
+      const [set, gear, neutral] = await Promise.all([
+        get(avatarSet), figma.importComponentByKeyAsync(gearKey),
+        figma.variables.getVariableByIdAsync('VariableID:127:10544'),
+      ]);
+      const [avatars, menus, settings] = await Promise.all(
+        [avatarIds, menuIds, settingsIds].map(ids => Promise.all(ids.map(get)))
+      );
+      if (set?.type !== 'COMPONENT_SET' || !gear.remote || gear.key !== gearKey ||
+          avatars.some(n => n?.type !== 'INSTANCE') || menus.some(n => n?.type !== 'FRAME') ||
+          settings.some(n => n?.type !== 'INSTANCE' || n.name !== 'Settings')) {
+        throw new Error('Expected the Hiring avatars, More menus and published Reicon gear');
+      }
+      const reveal = menu => {
+        const heading = menu.children.find(node => node.name === 'Danger zone heading');
+        const divider = menu.children[menu.children.indexOf(heading) - 1];
+        const sample = menu.children.find(node => node.name === 'Notify people');
+        return { heading, divider, sample };
+      };
+      const details = menus.map(reveal);
+      if (details.some(({heading, divider, sample}) => heading?.children[0]?.type !== 'TEXT' ||
+          divider?.type !== 'RECTANGLE' || sample?.type !== 'INSTANCE')) {
+        throw new Error('Expected the approved grouped Hiring dropdown structure');
+      }
+      await figma.loadFontAsync(details[0].heading.children[0].fontName);
+      const imageNodes = avatar => avatar.findAll(node => typeof node.fills !== 'symbol' &&
+        Array.isArray(node.fills) && node.fills.some(p => p.type === 'IMAGE'));
+      const originals = await Promise.all(avatars.map(async node => ({
+        node, master: await node.getMainComponentAsync(), size: node.width, name: node.name,
+        images: imageNodes(node).map(child => ({ name: child.name, fills: child.fills, radius: child.cornerRadius })),
+      })));
+      if (originals.some(item => item.master.parent.id !== set.id || item.images.length !== 2)) {
+        throw new Error('Expected the image avatar and both portrait overrides');
+      }
+      const states = set.children.map(n => ({ n, name: n.name, state: n.variantProperties.State, size: n.variantProperties.Size }));
+      const compact = new Map(states.filter(item => item.size === '24').map(item => [item.state, item.n]));
+      const added = [];
+      const switched = [];
+      const dims = [set.width, set.height];
+      const restorePhoto = (avatar, images) => {
+        for (const original of images) {
+          const child = avatar.findOne(node => node.name === original.name && 'fills' in node);
+          if (!child) throw new Error('Avatar image descendant did not survive the variant change');
+          child.fills = original.fills;
+          if (typeof original.radius === 'number' && original.radius > 0) child.cornerRadius = avatar.width / 2;
+        }
+      };
+      const actions = n => n.reactions.map(({trigger, action, actions}) => ({trigger, actions: actions ?? [action]}));
+      try {
+        const y = Math.max(...states.filter(item => item.size !== '24').map(item => item.n.y + item.n.height)) + 24;
+        let x = Math.min(...states.map(item => item.n.x));
+        for (const item of states.filter(item => !item.size || item.size === '44')) {
+          if (compact.has(item.state)) continue;
+          const clone = item.n.clone();
+          added.push(clone);
+          clone.name = 'State=' + item.state + ', Size=24';
+
+          compact.set(item.state, clone);
+        }
+        for (const item of states.filter(item => !item.size)) item.n.name = 'State=' + item.state + ', Size=44';
+        for (const [state, clone] of compact) {
+          if (clone.parent === set) continue;
+          set.appendChild(clone);
+          const content = clone.children[0];
+          const face = content.children[0];
+          face.rescale(24 / face.width);
+          content.resize(24, 24);
+          clone.resize(24, 24);
+          clone.x = x;
+          clone.y = y;
+          x += 48;
+          if (state === 'Fallback' || state === 'Error') {
+            const text = clone.findOne(n => n.type === 'TEXT' && n.name === 'Initials');
+            await figma.loadFontAsync(text.fontName);
+            text.fontSize = 10;
+            text.componentPropertyReferences = { ...text.componentPropertyReferences, characters: 'Initials#128:79' };
+          }
+          if (Math.abs(clone.width - 24) > 0.01 || Math.abs(clone.height - 24) > 0.01) throw new Error('Avatar geometry ' + state + ' ' + clone.width + ' × ' + clone.height + ' / ' + clone.layoutSizingHorizontal + ' ' + clone.layoutSizingVertical);
+        }
+        if (x > Math.min(...states.map(item => item.n.x))) set.resizeWithoutConstraints(Math.max(set.width, x + 24), Math.max(set.height, y + 48));
+
+        for (const item of originals) {
+          const { node, master, name, images } = item;
+          const target = compact.get(master.variantProperties.State);
+          if (!target) throw new Error('Missing avatar size/state pair');
+          switched.push(item);
+          node.swapComponent(target);
+          if (Math.abs(node.width - 24) > 0.001) node.rescale(24 / node.width);
+          node.name = name;
+          restorePhoto(node, images);
+          const hashes = imageNodes(node).flatMap(x => x.fills.filter(p => p.type === 'IMAGE').map(p => p.imageHash));
+          if (Math.abs(node.width - 24) > 0.01 || Math.abs(node.height - 24) > 0.01 ||
+              !images.every(img => img.fills.filter(p => p.type === 'IMAGE').every(p => hashes.includes(p.imageHash)))) {
+            throw new Error('Placed avatar did not preserve size or photo');
+          }
+        }
+
+        for (const [index, menu] of menus.entries()) {
+          const { heading, divider, sample } = details[index];
+          const at = menu.children.indexOf(divider);
+          const line = divider.clone();
+          const section = heading.clone();
+          const entry = sample.clone();
+          added.push(line, section, entry);
+          menu.insertChild(at, line);
+          menu.insertChild(at + 1, section);
+          menu.insertChild(at + 2, entry);
+          section.name = 'Role heading';
+          section.children[0].name = section.children[0].characters = 'Role';
+          entry.name = 'Settings';
+          entry.setProperties({ 'Label#136:268': 'Settings', 'Show leading icon#136:262': true, 'Leading icon#151:422': gear.id });
+          const icon = entry.findOne(node => node.type === 'INSTANCE' && node.componentPropertyReferences?.mainComponent === 'Leading icon#151:422');
+          if ((await icon.getMainComponentAsync()).key !== gearKey || !icon.visible) throw new Error('Settings gear failed to link');
+          for (const paintNode of icon.findAllWithCriteria({ types: ['VECTOR'] })) {
+            for (const property of ['fills', 'strokes']) {
+              paintNode[property] = paintNode[property].map(p => p.type === 'SOLID' ?
+                figma.variables.setBoundVariableForPaint(p, 'color', neutral) : p);
+            }
+          }
+          const existingActions = index ? actions(settings[index - 1]) : [];
+          if (JSON.stringify(actions(entry)) !== JSON.stringify(existingActions)) await entry.setReactionsAsync(existingActions);
+          if (index === 0) {
+            const holder = menu.parent;
+            holder.resize(holder.width, menu.height);
+            menu.x = holder.width - menu.width;
+          }
+        }
+        for (const button of settings) button.remove();
+        figma.commitUndo();
+        return { sizes: [...compact].map(([state, n]) => [state, n.id, n.width, n.height]),
+          avatars: avatars.map(n => [n.id, n.width, n.height]),
+          menus: menus.map(n => [n.id, n.height, n.children.find(child => child.name === 'Settings').id]) };
+      } catch (error) {
+        for (const item of switched.reverse()) {
+          item.node.swapComponent(item.master);
+          if (Math.abs(item.node.width - item.size) > 0.001) item.node.rescale(item.size / item.node.width);
+          restorePhoto(item.node, item.images);
+        }
+        for (const node of added.reverse()) if (!node.removed) node.remove();
+        for (const item of states) item.n.name = item.name;
+        set.resizeWithoutConstraints(...dims);
+        throw error;
+      }
+    };
+    console.log(JSON.stringify(await runFigmaCode('(' + edit.toString() + ')(' + JSON.stringify(JSON.parse(configJson)) + ')', 50000)));
+  },
+
+
+  async apply_approved_hiring_toolbar(approvedId, approvedMenuId, destinationsJson) {
+    const edit = async (approvedId, approvedMenuId, destinations) => {
+      const get = id => figma.getNodeByIdAsync(id);
+      const [approved, approvedMenu] = await Promise.all([get(approvedId), get(approvedMenuId)]);
+      const toolbar = approved?.children?.find(node => node.name === 'Candidates heading and controls');
+      const group = toolbar?.children?.find(node => node.name === 'Toolbar controls');
+      if (group?.type !== 'FRAME' || approvedMenu?.type !== 'FRAME') {
+        throw new Error('Expected the approved Hiring toolbar and open menu');
+      }
+      const order = group.children.filter(node => node.visible).map(node => node.name);
+      const spacing = group.itemSpacing;
+      const leading = 'Leading icon#151:422';
+      const visible = 'Show leading icon#136:262';
+      const icon = option => option.findOne(node => node.type === 'INSTANCE' &&
+        node.componentPropertyReferences?.mainComponent === leading);
+      const vectors = node => node.findAllWithCriteria({ types: ['VECTOR'] });
+      const reactions = node => JSON.stringify(node.reactions ?? []);
+      const box = node => [node.x, node.y, node.width, node.height];
+      const equal = (left, right) => JSON.stringify(left) === JSON.stringify(right);
+      const structurals = menu => menu.children.map(node => [node.name, node.type, node.visible, ...box(node)]);
+      const approvedRows = approvedMenu.children.filter(node => node.type === 'INSTANCE');
+      const sourceRows = new Map();
+      for (const row of approvedRows) {
+        const glyph = icon(row);
+        const main = glyph && await glyph.getMainComponentAsync();
+        if (!main?.remote || !glyph.visible || row.componentProperties[leading]?.value !== main.id) {
+          throw new Error('Unverified icon in the approved menu: ' + row.name);
+        }
+        sourceRows.set(row.name, {
+          master: main,
+          artwork: vectors(glyph).map(vector => ({ fills: vector.fills, strokes: vector.strokes })),
+        });
+      }
+      const jobs = [];
+      for (const { boardId, toolbarId } of destinations) {
+        const [screen, row] = await Promise.all([get(boardId), get(toolbarId)]);
+        if (screen?.type !== 'FRAME' || row?.type !== 'FRAME' || row.height !== toolbar.height) {
+          throw new Error('Expected a Hiring screen with the same toolbar height');
+        }
+        const controls = row.children.filter(node => order.includes(node.name) && node.visible);
+        if (controls.length !== order.length || new Set(controls.map(node => node.name)).size !== order.length) {
+          throw new Error('Expected all approved controls in ' + screen.name);
+        }
+        const byName = new Map(controls.map(node => [node.name, node]));
+        const [search, more] = [byName.get('Search candidates'), byName.get('More')];
+        const click = node => node.reactions.find(item => item.trigger.type === 'ON_CLICK')
+          ?.actions?.find(action => action.navigation === 'OVERLAY');
+        const [moreOverlay, searchOverlay] = await Promise.all([get(click(more)?.destinationId), get(click(search)?.destinationId)]);
+        const menu = moreOverlay?.children.find(node => node.name === approvedMenu.name);
+        const searchPanel = searchOverlay?.children.find(node => node.name === 'Candidate search');
+        if (!searchPanel || !menu || !equal(structurals(menu), structurals(approvedMenu))) {
+          throw new Error('Expected compatible More and Search overlays for ' + screen.name);
+        }
+        const rows = menu.children.filter(node => node.type === 'INSTANCE');
+        if (rows.length !== sourceRows.size || rows.some(item => !sourceRows.has(item.name))) {
+          throw new Error('The menu options do not match the approved set for ' + screen.name);
+        }
+        jobs.push({
+          screen, row, controls, byName, search, more, moreOverlay, searchOverlay, menu, searchPanel, rows,
+          menuBox: box(menu), overlayBox: box(moreOverlay), searchOverlayBox: box(searchOverlay),
+          searchPos: search.absoluteBoundingBox.x, morePos: more.absoluteBoundingBox.x, searchPanelBox: box(searchPanel),
+          controlOrder: [...row.children], rowSpacing: row.itemSpacing,
+          links: [...controls, ...byName.get('Candidate view').children, ...rows,
+            moreOverlay.children[0], searchOverlay.children[0]].map(node => [node, reactions(node)]),
+        });
+      }
+      const report = [];
+      for (const job of jobs) {
+        const { row, byName, search, more, searchPanel, menu, rows } = job;
+        const original = rows.map(option => ({
+          option, id: option.componentProperties[leading].value, show: option.componentProperties[visible].value,
+          artwork: vectors(icon(option)).map(vector => ({ fills: vector.fills, strokes: vector.strokes })),
+        }));
+        try {
+          const rightStart = Math.min(...job.controls.map(node => row.children.indexOf(node)));
+          for (const [i, name] of order.entries()) row.insertChild(rightStart + i, byName.get(name));
+          row.itemSpacing = spacing;
+          const searchShift = search.absoluteBoundingBox.x - job.searchPos;
+          searchPanel.x = job.searchPanelBox[0] + searchShift;
+          if (Math.abs(more.absoluteBoundingBox.x - job.morePos) > 0.01 ||
+              !equal(row.children.filter(node => job.controls.includes(node)).map(node => node.name), order)) {
+            throw new Error('Toolbar control alignment changed unexpectedly');
+          }
+          for (const option of rows) {
+            const desired = sourceRows.get(option.name);
+            option.setProperties({ [leading]: desired.master.id, [visible]: true });
+            const glyph = icon(option);
+            const main = await glyph.getMainComponentAsync();
+            const artwork = vectors(glyph);
+            if (!glyph.visible || !main.remote || main.key !== desired.master.key ||
+                artwork.length !== desired.artwork.length) {
+              throw new Error('The option did not inherit the approved library glyph: ' + option.name);
+            }
+            for (const [i, vector] of artwork.entries()) {
+              vector.fills = desired.artwork[i].fills;
+              vector.strokes = desired.artwork[i].strokes;
+            }
+          }
+          if (!equal(job.menuBox, box(menu)) || !equal(job.overlayBox, box(job.moreOverlay)) ||
+              !equal(job.searchOverlayBox, box(job.searchOverlay)) || !equal(structurals(menu), structurals(approvedMenu)) ||
+              !job.links.every(([node, saved]) => reactions(node) === saved)) {
+            throw new Error('Menu layout, row, or interactions changed unexpectedly');
+          }
+          report.push({
+            screen: job.screen.name, screenId: job.screen.id, toolbarId: row.id, menuId: menu.id,
+            order, spacing, searchShift, icons: rows.map(option => [option.name, sourceRows.get(option.name).master.key]),
+          });
+        } catch (error) {
+          for (const [i, child] of job.controlOrder.entries()) row.insertChild(i, child);
+          row.itemSpacing = job.rowSpacing;
+          searchPanel.x = job.searchPanelBox[0];
+          for (const { option, id, show, artwork } of original) {
+            option.setProperties({ [leading]: id, [visible]: show });
+            for (const [i, node] of vectors(icon(option)).entries()) {
+              if (artwork[i]) {
+                node.fills = artwork[i].fills;
+                node.strokes = artwork[i].strokes;
+              }
+            }
+          }
+          throw error;
+        }
+        figma.commitUndo();
+      }
+      return report;
+    };
+    const args = [approvedId, approvedMenuId, JSON.parse(destinationsJson)];
+    console.log(JSON.stringify(await runFigmaCode('(' + edit.toString() + ')(...' + JSON.stringify(args) + ')', 40000)));
+  },
+
+
+  async migrate_audited_icon_swap_properties(auditPath, start = '0', limit = '5') {
+    const audit = JSON.parse(fs.readFileSync(auditPath, 'utf8'));
+    const refs = {
+      'circle-info|Weight=Bold': '6ac3f47a2fc5043ea5b8dd00e2a85b8265705494',
+      'check|Weight=Regular': '1c821b8da30253622381c279fb62e73eedfc592f',
+      'chevron-down|Weight=Bold': '59f94d777a8d766d08e1aeb09c5d641ee6d147aa',
+      'chevron-up|Weight=Bold': '0bf63481b4b08a30140c3513bd58b5a53549f83f',
+      'chevron-left|Weight=Bold': '36729283e66c2926f61f1b8c60dd6702c1b59458',
+      'chevron-right|Weight=Bold': 'c6943eedc6b5faaffa6eeb428717b8dc00a511fb',
+      'chevron-right|Weight=Regular': '3f4daeaff93e3c2fd7fa6d1754e41b50d68e209',
+    };
+    const role = (family, path, glyph) => {
+      if (family === 'Atoms/Badge') return path.startsWith('Left') ? 'Left icon' : 'Right icon';
+      if (family === 'Table cell') return 'Icon';
+      if (family === 'Molecules/List item') return 'Trailing icon';
+      if (family === 'Molecules/Calendar') {
+        if (path.includes('Previous month')) return 'Previous month icon';
+        if (path.includes('Next month')) return 'Next month icon';
+        return 'Month menu icon';
+      }
+      if (family === 'Molecules/Tree view') {
+        if (path.startsWith('Branch')) return 'Branch disclosure icon';
+        return glyph === 'chevron-right' ? 'Collapsed disclosure icon' : 'Expanded disclosure icon';
+      }
+      if (family === 'Organisms/Editable data grid') return 'Sort icon';
+      if (glyph === 'chevron-up') return 'Open icon';
+      if (family === 'Suggested prompt') return 'Trailing icon';
+      return 'Disclosure icon';
+    };
+    const batch = audit.slice(Number(start), Number(start) + Number(limit)).map(family => ({
+      id: family.id,
+      records: family.records.map(([id, path, glyph, weight, current]) => {
+        const key = refs[glyph + '|' + weight];
+        if (!key) throw new Error('The catalog has no verified match for ' + glyph + ' ' + weight);
+        return { id, name: role(family.name, path, glyph), current, key };
+      }),
+    }));
+    const edit = async batch => {
+      const get = id => figma.getNodeByIdAsync(id);
+      const imports = new Map();
+      for (const key of new Set(batch.flatMap(family => family.records.map(record => record.key)))) {
+        const source = await figma.importComponentByKeyAsync(key);
+        if (!source.remote || source.key !== key) throw new Error('The Reicon source is not published: ' + key);
+        imports.set(key, source);
+      }
+      const results = [];
+      const readActions = node => node.reactions.map(({ trigger, action, actions }) => ({ trigger, actions: actions ?? [action] }));
+      const iconColor = node => {
+        const source = node.findAllWithCriteria({ types: ['VECTOR'] }).flatMap(v => [...v.fills, ...v.strokes])
+          .find(paint => paint.type === 'SOLID' && paint.visible !== false);
+        return source ? { variable: source.boundVariables?.color?.id, color: source.color } : null;
+      };
+      for (const family of batch) {
+        const owner = await get(family.id);
+        if (!owner || !['COMPONENT', 'COMPONENT_SET'].includes(owner.type)) throw new Error('Unknown component family');
+        const measured = await Promise.all(family.records.map(async record => {
+          const node = await get(record.id);
+          if (node?.type !== 'INSTANCE') throw new Error('Missing icon instance ' + record.id);
+          return { ...record, node, oldMaster: await node.getMainComponentAsync(), references: node.componentPropertyReferences,
+            visible: node.visible, size: [node.width, node.height], reactions: readActions(node), color: iconColor(node) };
+        }));
+        const defs = owner.componentPropertyDefinitions;
+        const groups = new Map();
+        for (const item of measured) {
+          const property = item.current || Object.keys(defs).find(key => key.startsWith(item.name + '#'));
+          const key = property || item.name;
+          if (!groups.has(key)) groups.set(key, { property, name: item.name, key: item.key, items: [] });
+          const group = groups.get(key);
+          if (group.key !== item.key) throw new Error('Conflicting defaults on ' + owner.name + ' / ' + key);
+          group.items.push(item);
+        }
+        const added = [];
+        const changed = [];
+        const modified = [];
+        try {
+          for (const group of groups.values()) {
+            const source = imports.get(group.key);
+            const def = group.property && defs[group.property];
+            const options = { defaultValue: source.id, preferredValues: [
+              { type: 'COMPONENT', key: source.key },
+              ...(def?.preferredValues ?? []).filter(x => x.key !== source.key),
+            ] };
+            if (def) {
+              owner.editComponentProperty(group.property, options);
+              modified.push([group.property, def]);
+            } else {
+              group.property = owner.addComponentProperty(group.name, 'INSTANCE_SWAP', source.id, {
+                preferredValues: options.preferredValues,
+              });
+              added.push(group.property);
+            }
+            for (const item of group.items) {
+              changed.push(item);
+              const { node } = item;
+              if ((await node.getMainComponentAsync()).key !== source.key) node.swapComponent(source);
+              node.componentPropertyReferences = { ...item.references, mainComponent: group.property };
+              const foreground = item.color?.variable && await figma.variables.getVariableByIdAsync(item.color.variable);
+              if (item.color) {
+                for (const vector of node.findAllWithCriteria({ types: ['VECTOR'] })) {
+                  for (const field of ['fills', 'strokes']) {
+                    vector[field] = vector[field].map(paint => paint.type !== 'SOLID' ? paint : foreground ?
+                      figma.variables.setBoundVariableForPaint(paint, 'color', foreground) : { ...paint, color: item.color.color });
+                  }
+                }
+              }
+              if (node.visible !== item.visible ||
+                  [node.width, node.height].some((value, i) => Math.abs(value - item.size[i]) > 0.05) ||
+                  JSON.stringify(readActions(node)) !== JSON.stringify(item.reactions)) {
+                throw new Error('Visibility, size or reactions changed for ' + node.id);
+              }
+              const linked = await node.getMainComponentAsync();
+              if (!linked.remote || linked.key !== group.key || node.componentPropertyReferences.mainComponent !== group.property) {
+                throw new Error('The icon link or property did not persist for ' + node.id);
+              }
+            }
+          }
+          const verify = [];
+          for (const [key, def] of Object.entries(owner.componentPropertyDefinitions)) {
+            if (def.type === 'INSTANCE_SWAP' && [...groups.values()].some(group => group.property === key)) {
+              verify.push([key, def.defaultValue]);
+            }
+          }
+          figma.commitUndo();
+          results.push({ id: owner.id, name: owner.name, checked: measured.length, properties: verify });
+        } catch (error) {
+          for (const [key, def] of modified.reverse()) owner.editComponentProperty(key, {
+            defaultValue: def.defaultValue, preferredValues: def.preferredValues,
+          });
+          for (const item of changed.reverse()) {
+            item.node.componentPropertyReferences = item.references;
+            item.node.swapComponent(item.oldMaster);
+          }
+          for (const key of added.reverse()) owner.deleteComponentProperty(key);
+          results.push({ id: owner.id, name: owner.name, error: error.message });
+        }
+      }
+      return results;
+    };
+    console.log(JSON.stringify(await runFigmaCode('(' + edit.toString() + ')(' + JSON.stringify(batch) + ')', 70000)));
+  },
+
+
+  async link_dropdown_option_icons(menuId, setId, iconMapJson, trailingKey) {
+    const edit = async (menuId, setId, iconMap, trailingKey) => {
+      const [menu, set] = await Promise.all([menuId, setId].map(id => figma.getNodeByIdAsync(id)));
+      if (menu?.type !== 'FRAME' || set?.type !== 'COMPONENT_SET') throw new Error('Expected a dropdown menu and Dropdown option component set');
+      const items = menu.children.filter(node => node.type === 'INSTANCE');
+      if (items.length !== Object.keys(iconMap).length || items.some(node => !iconMap[node.name])) {
+        throw new Error('The supplied Reicon choices must match the authored options');
+      }
+      const sources = {};
+      for (const key of new Set([...Object.values(iconMap), trailingKey])) {
+        const icon = await figma.importComponentByKeyAsync(key);
+        if (!icon.remote || icon.key !== key) throw new Error('Expected the published Reicon master: ' + key);
+        sources[key] = icon;
+      }
+      const names = Object.keys(set.componentPropertyDefinitions);
+      const property = prefix => names.find(name => name.startsWith(prefix + '#'));
+      const leading = property('Leading icon');
+      const inline = property('Inline icon');
+      const trailing = property('Trailing icon');
+      const showLeading = property('Show leading icon');
+      if ([leading, inline, trailing, showLeading].some(key => !key)) throw new Error('Missing the icon controls on Dropdown option');
+      const iconNode = (parent, key) => parent.findOne(node =>
+        node.type === 'INSTANCE' && node.componentPropertyReferences?.mainComponent === key
+      );
+      const [neutral, danger] = await Promise.all(['VariableID:127:10544','VariableID:139:42438'].map(
+        id => figma.variables.getVariableByIdAsync(id)
+      ));
+      const tint = (icon, token) => {
+        for (const vector of icon.findAllWithCriteria({ types: ['VECTOR'] })) {
+          for (const field of ['fills', 'strokes']) {
+            vector[field] = vector[field].map(paint => paint.type === 'SOLID' ?
+              figma.variables.setBoundVariableForPaint(paint, 'color', token) : paint);
+          }
+        }
+      };
+      const reports = [];
+      for (const item of items) {
+        const key = iconMap[item.name];
+        const old = iconNode(item, leading);
+        if (!old?.visible) throw new Error('An expected leading icon is hidden: ' + item.name);
+        const dimensions = [item.width, item.height, old.width, old.height];
+        item.setProperties({ [leading]: sources[key].id, [showLeading]: true });
+        const linked = iconNode(item, leading);
+        const master = await linked.getMainComponentAsync();
+        if (!master.remote || master.key !== key || !linked.visible ||
+            JSON.stringify(dimensions) !== JSON.stringify([item.width, item.height, linked.width, linked.height])) {
+          throw new Error('Icon link or row geometry changed unexpectedly at ' + item.name);
+        }
+        tint(linked, item.name === 'Delete candidates' ? danger : neutral);
+        reports.push([item.name, master.key, item.id]);
+      }
+      const preferred = list => [...new Set(list)].map(key => ({ type: 'COMPONENT', key }));
+      const downloadKey = iconMap['Export candidates'];
+      for (const [key, defaultKey, recommended] of [
+        [leading, downloadKey, Object.values(iconMap)], [inline, downloadKey, [downloadKey]],
+        [trailing, trailingKey, [trailingKey]],
+      ]) {
+        for (const variant of set.children) {
+          const icon = iconNode(variant, key);
+          if (!icon) continue;
+          const prior = await icon.getMainComponentAsync();
+          const expectedName = defaultKey === trailingKey ? 'chevron-right' : 'download';
+          if (prior.key === defaultKey || prior.parent?.name === expectedName) {
+            const width = icon.width;
+            const height = icon.height;
+            if (prior.key !== defaultKey) icon.swapComponent(sources[defaultKey]);
+            icon.componentPropertyReferences = { ...icon.componentPropertyReferences, mainComponent: key };
+            if (icon.width !== width || icon.height !== height) throw new Error('Shared icon geometry changed');
+            tint(icon, neutral);
+          }
+        }
+        set.editComponentProperty(key, { defaultValue: sources[defaultKey].id, preferredValues: preferred(recommended) });
+      }
+      figma.commitUndo();
+      return { items: reports, properties: [leading, inline, trailing] };
+    };
+    const args = [menuId, setId, JSON.parse(iconMapJson), trailingKey];
+    console.log(JSON.stringify(await runFigmaCode('(' + edit.toString() + ')(...' + JSON.stringify(args) + ')', 70000)));
+  },
+
+
+  async expose_dropdown_indicator_swaps(setId, downKey, upKey) {
+    const edit = async (setId, downKey, upKey) => {
+      const set = await figma.getNodeByIdAsync(setId);
+      if (set?.type !== 'COMPONENT_SET') throw new Error('Expected a dropdown trigger set');
+      const [down, up] = await Promise.all([downKey, upKey].map(key => figma.importComponentByKeyAsync(key)));
+      if (!down.remote || !up.remote || down.key !== downKey || up.key !== upKey) {
+        throw new Error('Expected the published Reicon indicator variants');
+      }
+      const rows = set.children.map(master => {
+        const input = master.findOne(node => node.name === 'Input');
+        const indicator = input?.children.find(node => node.type === 'INSTANCE' && /^chevron-(down|up)$/.test(node.name));
+        const vector = indicator?.findOne(node => node.type === 'VECTOR');
+        const oldColor = vector?.fills?.[0]?.boundVariables?.color?.id;
+        return { master, indicator, oldColor, size: [indicator?.width, indicator?.height], open: master.variantProperties.State === 'Open' };
+      });
+      if (rows.some(row => !row.indicator)) throw new Error('A trigger is missing an indicator');
+      const controls = Object.keys(set.componentPropertyDefinitions);
+      const preferredValues = [down, up].map(node => ({ type: 'COMPONENT', key: node.key }));
+      const swapProperty = (name, component) => controls.find(key => key.startsWith(name + '#')) ||
+        set.addComponentProperty(name, 'INSTANCE_SWAP', component.id, { preferredValues });
+      const closedKey = swapProperty('Icon', down);
+      const openKey = swapProperty('Open icon', up);
+      const defaultColor = await figma.variables.getVariableByIdAsync('VariableID:127:10544');
+      for (const item of rows) {
+        const { indicator, open, size } = item;
+        const source = open ? up : down;
+        const token = (item.oldColor && await figma.variables.getVariableByIdAsync(item.oldColor)) || defaultColor;
+        indicator.swapComponent(source);
+        indicator.name = open ? 'chevron-up' : 'chevron-down';
+        indicator.componentPropertyReferences = { ...indicator.componentPropertyReferences, mainComponent: open ? openKey : closedKey };
+        for (const vector of indicator.findAllWithCriteria({ types: ['VECTOR'] })) {
+          for (const property of ['fills', 'strokes']) {
+            vector[property] = vector[property].map(paint => paint.type === 'SOLID' ?
+              figma.variables.setBoundVariableForPaint(paint, 'color', token) : paint);
+          }
+        }
+        if (Math.abs(indicator.width - size[0]) > 0.05 || Math.abs(indicator.height - size[1]) > 0.05) {
+          throw new Error('Indicator resized after library swap');
+        }
+      }
+      figma.commitUndo();
+      return { count: rows.length, closedKey, openKey };
+    };
+    const args = [setId, downKey, upKey];
+    console.log(JSON.stringify(await runFigmaCode('(' + edit.toString() + ')(...' + JSON.stringify(args) + ')', 45000)));
+  },
+
+
+  async apply_dropdown_border_states(setId, secondarySurfaceId, hoverTokenId) {
+    const edit = async (setId, secondarySurfaceId, hoverTokenId) => {
+      const get = id => figma.getNodeByIdAsync(id);
+      const [set, secondary, hovered] = await Promise.all([
+        get(setId), get(secondarySurfaceId), figma.variables.getVariableByIdAsync(hoverTokenId),
+      ]);
+      const subtleId = secondary?.strokes?.[0]?.boundVariables?.color?.id;
+      const subtle = subtleId && await figma.variables.getVariableByIdAsync(subtleId);
+      if (set?.type !== 'COMPONENT_SET' || subtle?.name !== 'line/subtle' || hovered?.name !== 'line/input-hover') {
+        throw new Error('Expected the shared dropdown and its two existing border roles');
+      }
+      const hoverStates = { Placeholder: 'Hover placeholder', Selected: 'Hover', Multiple: 'Hover multiple' };
+      const restStates = ['Placeholder', 'Selected', 'Multiple', 'Open', 'Disabled', 'Read only'];
+      const variants = set.children.map(master => ({
+        master, properties: master.variantProperties, input: master.findOne(node => node.name === 'Input'),
+      }));
+      const rest = variants.filter(item => item.properties.Appearance === 'Standard' && restStates.includes(item.properties.State));
+      if (rest.length !== 12 || rest.some(item => item.input?.strokes.length !== 1)) throw new Error('Unexpected dropdown variants');
+      const glyphDimensions = item => [item.master.width, item.master.height, item.input.width, item.input.height];
+      for (const item of rest) {
+        item.geometry = glyphDimensions(item);
+        item.strokes = item.input.strokes;
+        item.reactions = item.master.reactions.map(({ trigger, action, actions }) => ({ trigger, actions: actions ?? [action] }));
+      }
+      const bindStroke = (input, token) => {
+        input.strokes = input.strokes.map(paint => figma.variables.setBoundVariableForPaint(paint, 'color', token));
+      };
+      const propertyNames = new Set(Object.keys(set.componentPropertyDefinitions));
+      let cursor = 100;
+      const y = Math.max(...set.children.map(n => n.y + n.height)) + 32;
+      const added = [];
+      const mutations = [];
+      const hoverReport = [];
+      const originalSize = [set.width, set.height];
+      try {
+        for (const item of rest) {
+          const { master, properties } = item;
+          mutations.push(item);
+          const state = hoverStates[properties.State];
+          if (state) {
+            let hover = variants.find(v => v.properties.State === state && v.properties.Width === properties.Width &&
+              v.properties.Appearance === 'Standard')?.master;
+            if (!hover) {
+              const ownText = master.findAllWithCriteria({ types: ['TEXT'] }).filter(node => !node.id.includes(';'));
+              const references = ownText.map(node => Object.fromEntries(
+                Object.entries(node.componentPropertyReferences ?? {}).filter(([, key]) => propertyNames.has(key))
+              ));
+              const clone = master.clone();
+              added.push(clone);
+              clone.name = 'State=' + state + ', Appearance=Standard, Width=' + properties.Width;
+              set.appendChild(clone);
+              const labels = clone.findAllWithCriteria({ types: ['TEXT'] }).filter(node => !node.id.includes(';'));
+              if (labels.length !== references.length) throw new Error('Hover clone did not retain its text structure');
+              labels.forEach((label, index) => { label.componentPropertyReferences = references[index]; });
+              clone.x = cursor;
+              clone.y = y;
+              cursor += clone.width + 32;
+              hover = clone;
+            }
+            const hoverInput = hover.findOne(node => node.name === 'Input');
+            bindStroke(hoverInput, hovered);
+            if (JSON.stringify(glyphDimensions({ master: hover, input: hoverInput })) !== JSON.stringify(item.geometry)) {
+              throw new Error('Hover geometry changed for ' + master.name);
+            }
+            const current = item.reactions.filter(r => r.trigger.type !== 'ON_HOVER');
+            await master.setReactionsAsync([...current, { trigger: { type: 'ON_HOVER' },
+              actions: [{ type: 'NODE', destinationId: hover.id, navigation: 'CHANGE_TO', transition: null,
+                preserveScrollPosition: false }] }]);
+            if (!master.reactions.some(r => r.trigger.type === 'ON_HOVER' &&
+                r.actions?.some(a => a.destinationId === hover.id))) throw new Error('Missing saved hover link');
+            hoverReport.push([master.id, hover.id]);
+          }
+          bindStroke(item.input, subtle);
+          if (JSON.stringify(glyphDimensions(item)) !== JSON.stringify(item.geometry)) throw new Error('Resting geometry changed');
+        }
+        if (added.length) set.resizeWithoutConstraints(Math.max(set.width, cursor + 68), Math.max(set.height, y + 179));
+        figma.commitUndo();
+        return { rest: rest.map(item => item.master.id), hover: hoverReport };
+      } catch (error) {
+        for (const item of mutations.reverse()) {
+          item.input.strokes = item.strokes;
+          await item.master.setReactionsAsync(item.reactions);
+        }
+        for (const node of added.reverse()) if (!node.removed) node.remove();
+        set.resizeWithoutConstraints(...originalSize);
+        throw error;
+      }
+    };
+    const args = [setId, secondarySurfaceId, hoverTokenId];
+    console.log(JSON.stringify(await runFigmaCode('(' + edit.toString() + ')(...' + JSON.stringify(args) + ')', 55000)));
+  },
+
+
+  async add_segmented_control_size(setId, instanceIds, height = '44') {
+    const edit = async (setId, ids, height) => {
+      const get = id => figma.getNodeByIdAsync(id);
+      const set = await get(setId);
+      const instances = await Promise.all(ids.map(get));
+      if (set?.type !== 'COMPONENT_SET' || instances.some(node => node?.type !== 'INSTANCE')) {
+        throw new Error('Expected a segmented control set and linked instances');
+      }
+      const variantMasters = set.children.map(node => ({
+        node, name: node.name, options: node.variantProperties.Options,
+        size: node.variantProperties.Size, dimensions: [node.width, node.height],
+      }));
+      if (variantMasters.some(item => !item.options)) throw new Error('Missing an Options variant');
+      const before = await Promise.all(instances.map(async node => {
+        const main = await node.getMainComponentAsync();
+        if (main?.parent?.id !== setId) throw new Error('Unrelated instance ' + node.id);
+        return { node, main, tabs: node.children.map(child => ({
+          name: child.name,
+          props: Object.fromEntries(Object.entries(child.componentProperties).map(([key, p]) => [key, p.value])),
+          reactions: child.reactions.map(({ trigger, action, actions }) => ({ trigger, actions: actions ?? [action] })),
+        })) };
+      }));
+      const format = (options, size) => 'Options=' + options + ', Size=' + size;
+      const sizeName = 'Large';
+      const large = new Map(variantMasters.filter(item => item.size === sizeName).map(item => [item.options, item.node]));
+      const added = [];
+      const switched = [];
+      const applyTab = async (tab, saved) => {
+        const changed = Object.fromEntries(Object.entries(saved.props).filter(([key, value]) => tab.componentProperties[key]?.value !== value));
+        if (Object.keys(changed).length) tab.setProperties(changed);
+        tab.name = saved.name;
+        if (JSON.stringify(tab.reactions.map(({ trigger, action, actions }) => ({ trigger, actions: actions ?? [action] }))) !==
+            JSON.stringify(saved.reactions)) await tab.setReactionsAsync(saved.reactions);
+      };
+      const originalSize = [set.width, set.height];
+      try {
+        for (const item of variantMasters.filter(item => !item.size || item.size === 'Compact')) {
+          if (large.has(item.options)) continue;
+          const clone = item.node.clone();
+          added.push(clone);
+          clone.name = format(item.options, sizeName);
+          const tabHeight = height - clone.paddingTop - clone.paddingBottom;
+          clone.cornerRadius = 8;
+          for (const tab of clone.children) {
+            if (tab.type !== 'INSTANCE') throw new Error('Expected linked Segment tab in ' + item.name);
+            tab.minHeight = null;
+            tab.maxHeight = null;
+            tab.resize(tab.width, tabHeight);
+            tab.minHeight = tabHeight;
+            tab.maxHeight = tabHeight;
+            tab.paddingLeft = tab.paddingRight = 12;
+            tab.cornerRadius = 6;
+            tab.layoutSizingHorizontal = 'HUG';
+            tab.layoutSizingVertical = 'FIXED';
+          }
+          if (clone.height !== height) throw new Error('Large segmented control height is ' + clone.height);
+          large.set(item.options, clone);
+        }
+        for (const item of variantMasters.filter(item => !item.size)) item.node.name = format(item.options, 'Compact');
+        const newY = Math.max(...variantMasters.filter(item => item.size !== sizeName).map(item => item.node.y + item.node.height)) + 24;
+        let rightEdge = set.width;
+        for (const clone of added) {
+          const options = [...large].find(([, value]) => value === clone)[0];
+          const position = variantMasters.find(item => item.options === options);
+          set.appendChild(clone);
+          clone.x = position.node.x;
+          clone.y = newY;
+          rightEdge = Math.max(rightEdge, clone.x + clone.width + 24);
+        }
+        if (added.length) set.resizeWithoutConstraints(rightEdge, Math.max(set.height, newY + height + 24));
+        for (const record of before) {
+          const target = large.get(record.main.variantProperties.Options);
+          if (!target) throw new Error('Missing large size for ' + record.main.name);
+          if (record.main !== target) {
+            record.node.swapComponent(target);
+            switched.push(record);
+          }
+          for (const [index, tab] of record.node.children.entries()) await applyTab(tab, record.tabs[index]);
+          record.node.layoutSizingHorizontal = 'HUG';
+          record.node.layoutSizingVertical = 'HUG';
+          if (record.node.height !== height) throw new Error('Placed segmented control height is ' + record.node.height);
+        }
+        if (variantMasters.filter(item => item.size !== sizeName).some(item =>
+          item.node.height !== item.dimensions[1] || item.node.width !== item.dimensions[0])) {
+          throw new Error('Compact variant geometry changed');
+        }
+        figma.commitUndo();
+        return {
+          set: set.id, variants: [...large].map(([options, node]) => [options, node.id, node.width, node.height]),
+          instances: before.map(({ node }) => [node.id, node.width, node.height,
+            node.children.map(tab => [tab.name, tab.height, tab.reactions.map(r => r.actions?.map(a => a.destinationId))])]),
+        };
+      } catch (error) {
+        for (const saved of switched.reverse()) {
+          saved.node.swapComponent(saved.main);
+          for (const [index, tab] of saved.node.children.entries()) await applyTab(tab, saved.tabs[index]);
+        }
+        for (const node of added.reverse()) if (!node.removed) node.remove();
+        for (const item of variantMasters) item.node.name = item.name;
+        set.resizeWithoutConstraints(...originalSize);
+        throw error;
+      }
+    };
+    const args = [setId, csv(instanceIds), Number(height)];
+    console.log(JSON.stringify(await runFigmaCode('(' + edit.toString() + ')(...' + JSON.stringify(args) + ')', 45000)));
+  },
+
+
+  async apply_chosen_hiring_toolbar(configJson, reiconDir) {
+    const outlines = Object.fromEntries(['Kanban', 'Grid'].map(name => {
+      const source = fs.readFileSync(path.join(reiconDir, name + '.js'), 'utf8');
+      const outline = source.match(/^  O: `([^`]+)`/m)?.[1];
+      if (!outline) throw new Error('Missing Reicon Outline ' + name);
+      return [name, outline];
+    }));
+    const edit = async (config, outlines) => {
+      const get = id => figma.getNodeByIdAsync(id);
+      const [preview, board, table, moreMenu, segmentSet, catalog, searchMaster, groupLabel, searchGlyph] =
+        await Promise.all(config.ids.map(get));
+      if ([preview, board, table, moreMenu].some(node => node?.type !== 'FRAME') ||
+          segmentSet?.type !== 'COMPONENT_SET' || catalog?.type !== 'SECTION') {
+        throw new Error('Expected the chosen preview and matching Hiring toolbars');
+      }
+      const groupRows = ['Filters', 'Add candidate', 'Delete candidates'].map(name =>
+        moreMenu.children.find(node => node.name === name));
+      const headingGroup = preview.children.find(node => node.name === 'Heading and view');
+      const toolsGroup = preview.children.find(node => node.name === 'Toolbar controls');
+      const moreSource = toolsGroup.children.find(node => node.name === 'More');
+      const viewSource = headingGroup.children.find(node => node.name === 'Candidate view');
+      const searchSource = toolsGroup.children.find(node => node.name === 'Search candidates');
+      const actual = [board, table].map(row => ({
+        row, view: row.children.find(node => node.name === 'Candidate view'),
+        search: row.children.find(node => node.name === 'Search candidates'),
+        left: row.children.find(node => node.name === 'Candidate count and actions'),
+      }));
+      if (!moreSource || !viewSource || !searchSource || groupRows.some(node => !node) ||
+          actual.some(item => !item.view || !item.search)) throw new Error('Unexpected control names on the canvas');
+      await figma.loadFontAsync(groupLabel.fontName);
+      const authLabel = actual[1].left.children.find(node => node.type === 'TEXT');
+      await figma.loadFontAsync(authLabel.fontName);
+      const color = await figma.variables.getVariableByIdAsync('VariableID:127:10544');
+      const fill = (node, variable) => [figma.variables.setBoundVariableForPaint(
+        { type: 'SOLID', color: variable.resolveForConsumer(node).value }, 'color', variable
+      )];
+      const glyph = (name, asset) => {
+        const existing = catalog.children.find(node => node.name === name && node.type === 'COMPONENT');
+        if (existing) return existing;
+        const master = figma.createComponent();
+        master.name = name;
+        master.description = 'Reicon Outline · ' + asset;
+        master.resize(24, 24);
+        master.fills = [];
+        const bottom = Math.max(...catalog.children.map(node => node.y + node.height));
+        catalog.appendChild(master);
+        master.x = 48;
+        master.y = bottom + 16;
+        const artwork = figma.createNodeFromSvg(
+          '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">' +
+          outlines[asset].replace(/currentColor/g, '#000000') + '</svg>'
+        );
+        master.appendChild(artwork);
+        artwork.name = 'Reicon Outline';
+        for (const vector of artwork.findAllWithCriteria({ types: ['VECTOR'] })) vector.fills = fill(vector, color);
+        return master;
+      };
+      const boardGlyph = glyph('kanban', 'Kanban');
+      const tableGlyph = glyph('grid', 'Grid');
+      const propertyKey = name => Object.keys(segmentSet.componentPropertyDefinitions).find(key => key.startsWith(name + '#'));
+      const showLabel = propertyKey('Show label') || segmentSet.addComponentProperty('Show label', 'BOOLEAN', true);
+      const showIcon = propertyKey('Show icon') || segmentSet.addComponentProperty('Show icon', 'BOOLEAN', false);
+      const iconKey = propertyKey('Icon') || segmentSet.addComponentProperty('Icon', 'INSTANCE_SWAP', boardGlyph.id, {
+        preferredValues: [boardGlyph, tableGlyph].map(icon => ({ type: 'COMPONENT', key: icon.key })),
+      });
+      for (const state of segmentSet.children) {
+        const label = state.children.find(node => node.type === 'TEXT');
+        label.componentPropertyReferences = { ...label.componentPropertyReferences, visible: showLabel };
+        if (state.children.some(node => node.componentPropertyReferences?.mainComponent === iconKey)) continue;
+        const icon = boardGlyph.createInstance();
+        state.insertChild(0, icon);
+        icon.name = 'View icon';
+        icon.rescale(16 / 24);
+        icon.componentPropertyReferences = { visible: showIcon, mainComponent: iconKey };
+        icon.visible = false;
+      }
+      for (const view of [viewSource, ...actual.map(item => item.view)]) {
+        const saved = view.children.map(child => JSON.stringify(child.reactions));
+        for (const [index, child] of view.children.entries()) {
+          child.setProperties({ [showLabel]: false, [showIcon]: true, [iconKey]: index ? tableGlyph.id : boardGlyph.id });
+        }
+        if (view.children.some((child, index) =>
+          !child.findOne(node => node.type === 'INSTANCE' && node.componentPropertyReferences?.mainComponent === iconKey)?.visible || JSON.stringify(child.reactions) !== saved[index]
+        )) throw new Error('Segment icon or saved navigation changed unexpectedly');
+      }
+      const iconSearch = parent => {
+        const search = searchMaster.createInstance();
+        parent.appendChild(search);
+        search.name = 'Search candidates';
+        search.setProperties({ 'Icon#129:1740': searchGlyph.id });
+        return search;
+      };
+      for (const [index, title] of ['Search & filters', 'Candidate actions', 'Danger zone'].entries()) {
+        const label = groupLabel.clone();
+        const wrapper = figma.createFrame();
+        moreMenu.insertChild(moreMenu.children.indexOf(groupRows[index]), wrapper);
+        wrapper.name = title + ' heading';
+        wrapper.fills = [];
+        wrapper.layoutMode = 'HORIZONTAL';
+        wrapper.paddingLeft = 8;
+        wrapper.paddingTop = 4;
+        wrapper.appendChild(label);
+        label.characters = title;
+        label.name = title;
+        wrapper.layoutSizingHorizontal = 'FILL';
+        wrapper.layoutSizingVertical = 'HUG';
+      }
+      const menuSlot = moreMenu.parent;
+      menuSlot.resize(menuSlot.width, moreMenu.height);
+      moreMenu.x = menuSlot.width - moreMenu.width;
+      moreMenu.y = 0;
+      const sampleSearch = iconSearch(toolsGroup);
+      toolsGroup.insertChild(0, sampleSearch);
+      searchSource.remove();
+
+      const results = [];
+      for (const { row, view, search, left } of actual) {
+        const old = row.children.filter(node => node !== view && node !== left &&
+          !['Candidates', 'Toolbar spacing'].includes(node.name));
+        const searchField = search.clone();
+        const newSearch = iconSearch(row);
+        const more = moreSource.clone();
+        row.appendChild(more);
+        more.name = 'More';
+        if (left) {
+          const count = left.children.find(node => node.type === 'INSTANCE' && node.componentProperties['Label#136:232']);
+          const countLabel = count?.componentProperties['Label#136:232'].value;
+          if (countLabel) authLabel.characters += ' (' + countLabel + ')';
+          for (const child of [...left.children]) if (child !== authLabel) child.remove();
+          left.appendChild(view);
+        } else {
+          row.insertChild(1, view);
+        }
+        for (const node of old) node.remove();
+        searchField.visible = false;
+        searchField.name = 'Candidate search field · source';
+        row.appendChild(searchField);
+        row.itemSpacing = 12;
+        results.push({ row: row.id, view: view.id, more: more.id, search: newSearch.id, field: searchField.id });
+      }
+      figma.commitUndo();
+      return { menu: moreMenu.id, sample: preview.id, toolbars: results };
+    };
+    const args = [JSON.parse(configJson), outlines];
+    console.log(JSON.stringify(await runFigmaCode('(' + edit.toString() + ')(...' + JSON.stringify(args) + ')', 50000)));
+  },
+
+
+  async finish_hiring_toolbar_popovers(configJson, reiconDir) {
+    const names = ['Kanban', 'Grid9'];
+    const paths = names.map(name => {
+      const source = fs.readFileSync(path.join(reiconDir, name + '.js'), 'utf8');
+      const outline = source.match(/^  O: `([^`]+)`/m)?.[1];
+      if (!outline) throw new Error('Missing exact Reicon artwork: ' + name);
+      return outline;
+    });
+    const edit = async (config, paths) => {
+      const get = id => figma.getNodeByIdAsync(id);
+      const [menu, reference, ...glyphs] = await Promise.all([config.menu, config.anchor, ...config.glyphs].map(get));
+      const controls = await Promise.all(config.screens.map(async item => ({
+        screen: await get(item.screen), more: await get(item.more),
+        search: await get(item.search), field: await get(item.field),
+      })));
+      if (!menu || !reference || glyphs.some(node => node?.type !== 'COMPONENT') ||
+          controls.some(item => !item.screen || !item.more || !item.search || !item.field)) {
+        throw new Error('Expected the latest Hiring toolbar controls and glyphs');
+      }
+      if (controls.some(item => [item.more, item.search].some(node => node.reactions.some(r => r.trigger.type === 'ON_CLICK')))) {
+        throw new Error('A toolbar already has an open action. Verify the existing destinations.');
+      }
+      const color = await figma.variables.getVariableByIdAsync('VariableID:127:10544');
+      const built = [];
+      for (const [index, glyph] of glyphs.entries()) {
+        const existing = [...glyph.children];
+        const importFrame = figma.createNodeFromSvg(
+          '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none">' +
+          paths[index].replace(/currentColor/g, '#000000') + '</svg>'
+        );
+        glyph.appendChild(importFrame);
+        importFrame.name = 'Reicon Outline';
+        for (const vector of importFrame.findAllWithCriteria({ types: ['VECTOR'] })) {
+          for (const property of ['fills', 'strokes']) {
+            vector[property] = vector[property].map(paint => paint.type === 'SOLID' ?
+              figma.variables.setBoundVariableForPaint(paint, 'color', color) : paint);
+          }
+        }
+        importFrame.constraints = { horizontal: 'SCALE', vertical: 'SCALE' };
+        glyph.name = index ? 'grid-9' : 'kanban';
+        glyph.description = 'Reicon Outline · ' + (index ? 'Grid9' : 'Kanban');
+        for (const old of existing) old.remove();
+      }
+      const shelf = figma.createSection();
+      shelf.name = 'Hiring · Toolbar popovers';
+      shelf.x = reference.x + reference.width + 160;
+      shelf.y = reference.y;
+      const click = action => ({ trigger: { type: 'ON_CLICK' }, actions: [action] });
+      const maxWidth = Math.max(...controls.map(item => item.screen.width));
+      const wired = [];
+      let y = 100;
+      try {
+        for (const { screen, more, search, field } of controls) {
+          for (const [index, trigger] of [more, search].entries()) {
+            const overlay = figma.createFrame();
+            shelf.appendChild(overlay);
+            overlay.name = screen.name + (index ? ' · Search' : ' · More');
+            overlay.fills = [];
+            overlay.resize(screen.width, screen.height);
+            overlay.x = 100 + index * (maxWidth + 100);
+            overlay.y = y;
+            const backdrop = figma.createRectangle();
+            overlay.appendChild(backdrop);
+            backdrop.resize(overlay.width, overlay.height);
+            backdrop.fills = [{ type: 'SOLID', color: { r: 0, g: 0, b: 0 }, opacity: 0 }];
+            backdrop.name = 'Click outside to dismiss';
+            await backdrop.setReactionsAsync([click({ type: 'CLOSE' })]);
+            let panel;
+            if (index) {
+              panel = figma.createFrame();
+              overlay.appendChild(panel);
+              panel.name = 'Candidate search';
+              panel.layoutMode = 'VERTICAL';
+              panel.cornerRadius = menu.cornerRadius;
+              panel.fills = menu.fills;
+              panel.strokes = menu.strokes;
+              panel.strokeAlign = 'INSIDE';
+              panel.paddingLeft = panel.paddingRight = 12;
+              panel.paddingTop = panel.paddingBottom = 8;
+              const input = field.clone();
+              panel.appendChild(input);
+              input.name = 'Search candidates by name';
+              input.visible = true;
+              panel.primaryAxisSizingMode = panel.counterAxisSizingMode = 'AUTO';
+            } else {
+              panel = menu.clone();
+              overlay.appendChild(panel);
+            }
+            const bounds = trigger.absoluteBoundingBox;
+            const root = screen.absoluteBoundingBox;
+            panel.x = bounds.x - root.x + trigger.width - panel.width;
+            panel.y = bounds.y - root.y + trigger.height + 8;
+            if (panel.x < 0 || panel.x + panel.width > overlay.width) throw new Error('Popover extends beyond its Hiring screen');
+            const previous = [...trigger.reactions];
+            await trigger.setReactionsAsync([...previous, click({
+              type: 'NODE', destinationId: overlay.id, navigation: 'OVERLAY',
+              transition: null, preserveScrollPosition: false,
+            })]);
+            wired.push({ trigger, previous });
+            if (!trigger.reactions.some(r => r.actions?.some(a => a.destinationId === overlay.id))) {
+              throw new Error('Popover click did not persist');
+            }
+            built.push([trigger.id, overlay.id, panel.id]);
+          }
+          y += screen.height + 100;
+        }
+        shelf.resizeWithoutConstraints(maxWidth * 2 + 300, y);
+        figma.commitUndo();
+        return { section: shelf.id, built };
+      } catch (error) {
+        for (const { trigger, previous } of wired.reverse()) await trigger.setReactionsAsync(previous);
+        shelf.remove();
+        throw error;
+      }
+    };
+    const args = [JSON.parse(configJson), paths];
+    console.log(JSON.stringify(await runFigmaCode('(' + edit.toString() + ')(...' + JSON.stringify(args) + ')', 50000)));
+  },
+
+
+  async explore_hiring_toolbar_action_layouts(boardId, sourceId) {
+    const build = async (boardId, sourceId) => {
+      const get = id => figma.getNodeByIdAsync(id);
+      const [board, source, primary, secondary, option, destructive, surface, pageColor] = await Promise.all([
+        get(boardId), get(sourceId), get('128:10614'), get('128:10646'), get('136:19535'),
+        get('136:19558'), get('215:83574'), figma.variables.getVariableByIdAsync('VariableID:127:10539'),
+      ]);
+      const destination = board?.parent;
+      const components = Object.fromEntries(source?.children.map(node => [node.name, node]) ?? []);
+      if (destination?.type !== 'SECTION' || source?.layoutMode !== 'HORIZONTAL' ||
+          !components.Candidates || !components['Search candidates'] || !components['Candidate view'] ||
+          !components['Candidate actions'] || !surface || !pageColor) throw new Error('Expected Hiring toolbar and shared components');
+      const sourceTitle = components.Candidates;
+      await figma.loadFontAsync(sourceTitle.fontName);
+      const padding = (frame, vertical, horizontal = vertical) => {
+        frame.paddingTop = frame.paddingBottom = vertical;
+        frame.paddingLeft = frame.paddingRight = horizontal;
+      };
+      const fit = (frame, width = 'HUG') => {
+        frame.layoutSizingHorizontal = width;
+        frame.layoutSizingVertical = 'HUG';
+      };
+      const group = (parent, name, direction, gap) => {
+        const frame = figma.createFrame();
+        frame.name = name;
+        frame.layoutMode = direction;
+        frame.counterAxisAlignItems = direction === 'HORIZONTAL' ? 'CENTER' : 'MIN';
+        frame.itemSpacing = gap;
+        frame.fills = [];
+        parent.appendChild(frame);
+        fit(frame);
+        return frame;
+      };
+      const label = (frame, name, style = 'heading') => {
+        const text = sourceTitle.clone();
+        frame.appendChild(text);
+        text.name = name;
+        text.characters = name;
+        text.fontSize = style === 'section' ? 16 : (style === 'compact' ? 14 : sourceTitle.fontSize);
+        text.textAutoResize = 'WIDTH_AND_HEIGHT';
+        return text;
+      };
+      const clone = (sourceNode, frame, name) => {
+        const item = sourceNode.clone();
+        frame.appendChild(item);
+        if (name) item.name = name;
+        return item;
+      };
+      const trigger = (frame, name, kind = 'secondary', chevron = true) => {
+        const item = kind === 'link' ? clone(components['Candidate actions'], frame, name) :
+          (kind === 'primary' ? primary : secondary).createInstance();
+        if (kind !== 'link') frame.appendChild(item);
+        item.name = name;
+        item.setProperties({ 'Label#128:65': name, 'Show icon#128:56': chevron });
+        if (chevron) item.setProperties({ 'Icon#128:1387': components['Candidate actions'].componentProperties['Icon#128:1387'].value });
+        item.layoutSizingHorizontal = 'HUG';
+        return item;
+      };
+      const search = (parent, width = 192) => {
+        const field = clone(components['Search candidates'], parent);
+        field.setProperties({ 'Placeholder#150:10': 'Search candidates' });
+        field.resize(width, field.height);
+        return field;
+      };
+      const view = parent => clone(components['Candidate view'], parent);
+      const paintPage = frame => {
+        frame.fills = [figma.variables.setBoundVariableForPaint({
+          type: 'SOLID', color: pageColor.resolveForConsumer(frame).value,
+        }, 'color', pageColor)];
+      };
+      const actionItems = ['Add candidate', 'Bulk actions', 'Export candidates', 'Notify people', 'Delete candidates'];
+      const toolItems = ['Filters', 'Search with AI'];
+      const required = [...actionItems, ...toolItems, 'Search candidates', 'Board', 'Table'];
+      const separator = parent => {
+        const line = figma.createRectangle();
+        line.name = 'Menu divider';
+        parent.appendChild(line);
+        line.resize(1, 1);
+        line.fills = surface.strokes;
+        line.layoutSizingHorizontal = 'FILL';
+      };
+      const menuItem = (parent, text) => {
+        const item = (text === 'Delete candidates' ? destructive : option).createInstance();
+        parent.appendChild(item);
+        item.name = text;
+        item.setProperties({ 'Label#136:268': text, 'Destructive label#136:286': text, 'Show shortcut#136:280': false,
+          'Show supporting text#213:6383': false, 'Show selection check#151:430': false });
+        item.layoutSizingHorizontal = 'FILL';
+        return item;
+      };
+      const pane = (parent, name, width, rounded = surface.cornerRadius) => {
+        const n = group(parent, name, 'VERTICAL', 4);
+        n.fills = surface.fills;
+        n.strokes = surface.strokes;
+        n.strokeAlign = 'INSIDE';
+        n.strokeWeight = surface.strokeWeight;
+        n.cornerRadius = rounded;
+        n.resize(width, 12);
+        n.layoutSizingHorizontal = 'FIXED';
+        padding(n, 8);
+        return n;
+      };
+      const menu = (parent, name, width, parts) => {
+        const n = pane(parent, name, width);
+        for (const [index, part] of parts.entries()) {
+          if (index) separator(n);
+          for (const title of part) menuItem(n, title);
+        }
+        return n;
+      };
+      const placements = [];
+      const popovers = (card, anchors) => {
+        const slot = group(card, 'Expanded controls', 'VERTICAL', 0);
+        slot.layoutMode = 'NONE';
+        slot.layoutSizingHorizontal = 'FILL';
+        let height = 0;
+        for (const { panel, anchor, align } of anchors) {
+          slot.appendChild(panel);
+          panel.layoutSizingVertical = 'HUG';
+
+          height = Math.max(height, panel.height);
+        }
+        slot.resize(slot.width, height);
+        placements.push({ slot, anchors });
+      };
+      const review = group(destination, 'Hiring · Candidates toolbar options', 'VERTICAL', 16);
+      try {
+        review.resize(1504, 100);
+        review.layoutSizingHorizontal = 'FIXED';
+        padding(review, 24);
+        review.cornerRadius = 16;
+        paintPage(review);
+        label(review, 'Candidates toolbar options');
+        const cardRows = [group(review, 'Toolbar options · first pair', 'HORIZONTAL', 16)];
+        const cards = [];
+        const card = (name, index) => {
+          if (index === 2) cardRows.push(group(review, 'Toolbar options · second pair', 'HORIZONTAL', 16));
+          const band = cardRows.at(-1);
+          band.layoutSizingHorizontal = 'FILL';
+          band.counterAxisAlignItems = 'MIN';
+          const frame = pane(band, name, 720, 12);
+          frame.layoutSizingHorizontal = 'FILL';
+          frame.layoutSizingVertical = 'HUG';
+          frame.itemSpacing = 12;
+          padding(frame, 16);
+          label(frame, name, 'section');
+          cards.push(frame);
+          return frame;
+        };
+        const toolbar = frame => {
+          const row = group(frame, 'Candidates heading and controls', 'HORIZONTAL', 12);
+          row.layoutSizingHorizontal = 'FILL';
+          row.primaryAxisAlignItems = 'SPACE_BETWEEN';
+          const left = group(row, 'Heading and view', 'HORIZONTAL', 12);
+          const right = group(row, 'Toolbar controls', 'HORIZONTAL', 8);
+          label(left, sourceTitle.characters);
+          return { left, right };
+        };
+
+        const first = card('Search + one overflow menu', 0);
+        const a = toolbar(first);
+        view(a.left);
+        search(a.right);
+        const more = trigger(a.right, 'More');
+        const all = menu(first, 'More · open', 232, [toolItems, actionItems.slice(0, -1), ['Delete candidates']]);
+        popovers(first, [{ panel: all, anchor: more, align: 'right' }]);
+
+        const second = card('Find candidates popover', 1);
+        const b = toolbar(second);
+        const actions = trigger(b.left, 'Actions', 'link');
+        const find = trigger(b.right, 'Find candidates');
+        view(b.right);
+        const actionsList = menu(second, 'Actions · open', 228, [actionItems.slice(0, -1), ['Delete candidates']]);
+        const findPane = pane(second, 'Find candidates · open', 260);
+        search(findPane, 234);
+        for (const title of toolItems) menuItem(findPane, title);
+        popovers(second, [{ panel: actionsList, anchor: actions }, { panel: findPane, anchor: find, align: 'left' }]);
+
+        const third = card('Dedicated search strip', 2);
+        const c = toolbar(third);
+        trigger(c.right, 'Add candidate', 'primary', false);
+        const secondaryActions = trigger(c.right, 'Actions', 'link');
+        const strip = group(third, 'Candidate discovery strip', 'HORIZONTAL', 8);
+        strip.layoutSizingHorizontal = 'FILL';
+        strip.primaryAxisAlignItems = 'SPACE_BETWEEN';
+        strip.cornerRadius = 8;
+        padding(strip, 4, 12);
+        paintPage(strip);
+        const discovery = group(strip, 'Search and filters', 'HORIZONTAL', 12);
+        search(discovery);
+        trigger(discovery, 'Filters', 'link', false);
+        trigger(discovery, 'Search with AI', 'link', false);
+        view(strip);
+        const rest = menu(third, 'Actions · open', 228, [actionItems.slice(1, -1), ['Delete candidates']]);
+        popovers(third, [{ panel: rest, anchor: secondaryActions, align: 'right' }]);
+
+        const fourth = card('Right-side management panel', 3);
+        const d = toolbar(fourth);
+        view(d.left);
+        search(d.right);
+        const manage = trigger(d.right, 'Manage', 'secondary', false);
+        const drawer = pane(fourth, 'Manage candidates · open', 280);
+        label(drawer, 'Manage candidates', 'section');
+        trigger(drawer, 'Add candidate', 'primary', false);
+        separator(drawer);
+        for (const title of toolItems) menuItem(drawer, title);
+        separator(drawer);
+        for (const title of actionItems.slice(1)) menuItem(drawer, title);
+        popovers(fourth, [{ panel: drawer, anchor: manage, align: 'right' }]);
+
+        for (const { slot, anchors } of placements) {
+          for (const { panel, anchor, align } of anchors) {
+            const offset = anchor.absoluteBoundingBox.x - slot.absoluteBoundingBox.x +
+              (align === 'right' ? anchor.width - panel.width : 0);
+            panel.x = Math.max(0, Math.min(slot.width - panel.width, offset));
+            panel.y = 0;
+          }
+        }
+        const reports = cards.map(frame => {
+          const labels = frame.findAllWithCriteria({ types: ['TEXT'] }).filter(node => node.visible).map(node => node.characters);
+          const missing = required.filter(title => !labels.includes(title));
+          if (missing.length) throw new Error(frame.name + ' missing ' + missing.join(', '));
+          return { name: frame.name, id: frame.id, size: [frame.width, frame.height] };
+        });
+        figma.commitUndo();
+        return { id: review.id, cards: reports };
+      } catch (error) {
+        review.remove();
+        throw error;
+      }
+    };
+    const args = [boardId, sourceId];
+    const result = await runFigmaCode('(' + build.toString() + ')(...' + JSON.stringify(args) + ')', 55000);
+    console.log(JSON.stringify(result));
+  },
+
+
   async explore_candidate_toolbar(id, outputPath = '') {
     const build = async sourceId => {
       const source = await figma.getNodeByIdAsync(sourceId);
@@ -8485,6 +10406,2184 @@ const operations = {
   },
 
 };
+
+// Build one carousel section from a manifest, reusing live copy and logo variants.
+operations.compose_campaign_carousel = async function (manifestPath) {
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  const images = manifest.slides.map(slide => fs.readFileSync(
+    path.resolve(path.dirname(manifestPath), slide.image),
+  ).toString('base64'));
+
+  async function compose(spec, artwork) {
+    const anchor = await figma.getNodeByIdAsync(spec.anchor);
+    if (!anchor || anchor.type !== 'SECTION' || anchor.parent.type !== 'PAGE') {
+      throw new Error('Expected an existing page-level section as the placement anchor.');
+    }
+    const page = anchor.parent;
+    await page.loadAsync();
+    const pos = {
+      x: anchor.x + (spec.offsetX ?? 0),
+      y: anchor.y + (spec.offsetY ?? anchor.height + spec.offset),
+    };
+    const cardWidth = anchor.children[0].width;
+    const cardHeight = anchor.children[0].height;
+    const gap = 40;
+    const pad = 100;
+    const width = 2 * pad + spec.slides.length * cardWidth + (spec.slides.length - 1) * gap;
+    const height = 2 * pad + cardHeight;
+    const logo = await figma.getNodeByIdAsync(spec.logo);
+    if (!logo || logo.type !== 'INSTANCE') throw new Error('Missing source logo instance.');
+    const fonts = {};
+    for (const style of ['Semibold', 'Regular', 'Medium']) {
+      const font = { family: spec.font, style: spec.fontStyles?.[style] || style };
+      await figma.loadFontAsync(font);
+      fonts[style] = font;
+    }
+    const copy = new Map();
+    for (const slide of spec.slides) {
+      for (const item of slide.text) {
+        const node = await figma.getNodeByIdAsync(item.source);
+        if (!node || node.type !== 'TEXT') throw new Error('Missing source copy ' + item.source);
+        copy.set(item.source, node.characters);
+      }
+    }
+    const rgb = hex => {
+      const value = parseInt(hex.slice(1), 16);
+      return { r: (value >> 16) / 255, g: (value >> 8 & 255) / 255, b: (value & 255) / 255 };
+    };
+    const painted = (hex, opacity = 1) => [{ type: 'SOLID', color: rgb(hex), opacity }];
+    const position = (node, parent, x, y) => {
+      parent.appendChild(node);
+      node.x = x;
+      node.y = y;
+    };
+    const rectangle = (parent, name, box, fills) => {
+      const [x, y, w, h, radius = 0] = box;
+      const node = figma.createRectangle();
+      node.name = name;
+      node.resize(w, h);
+      node.cornerRadius = radius;
+      node.fills = fills;
+      position(node, parent, x, y);
+      return node;
+    };
+    const collision = page.children.find(node =>
+      node.x < pos.x + width && node.x + node.width > pos.x &&
+      node.y < pos.y + height && node.y + node.height > pos.y
+    );
+    if (collision) throw new Error('Destination overlaps ' + collision.name + ' (' + collision.id + ').');
+
+    const set = figma.createSection();
+    try {
+      set.name = spec.name;
+      set.fills = painted(spec.sectionColor);
+      page.appendChild(set);
+      set.x = pos.x;
+      set.y = pos.y;
+      set.resizeWithoutConstraints(width, height);
+      const cards = [];
+
+      for (const [i, slide] of spec.slides.entries()) {
+        const card = figma.createFrame();
+        card.name = slide.name;
+        card.resize(cardWidth, cardHeight);
+        card.clipsContent = true;
+        card.fills = painted(spec.background);
+        position(card, set, pad + (cardWidth + gap) * i, pad);
+
+        const image = figma.createImage(figma.base64Decode(artwork[i]));
+        rectangle(card, slide.artName, spec.artBox, [
+          { type: 'IMAGE', imageHash: image.hash, scaleMode: 'FILL' },
+        ]);
+        const mark = logo.clone();
+        position(mark, card, spec.logoX ?? spec.inset, spec.logoY);
+        mark.setProperties({ Color: spec.logoColor });
+        mark.rescale(spec.logoWidth / mark.width);
+        mark.name = 'PaidHR';
+
+        const textLayers = [];
+        for (const item of slide.text) {
+          const text = figma.createText();
+          position(text, card, item.x, item.y);
+          text.fontName = fonts[item.style];
+          text.fontSize = item.size;
+          text.fills = painted(item.color);
+          text.characters = copy.get(item.source);
+          text.name = item.name;
+          text.textAutoResize = 'HEIGHT';
+          text.resize(item.width, text.height);
+          text.textAlignHorizontal = item.align || 'LEFT';
+          text.letterSpacing = { unit: 'PERCENT', value: item.tracking || 0 };
+          text.lineHeight = { unit: 'PERCENT', value: item.leading || 110 };
+          if (item.emphasis) {
+            const start = text.characters.indexOf(item.emphasis);
+            if (start < 0) throw new Error('Emphasis does not match source copy in ' + slide.name);
+            text.setRangeFills(start, start + item.emphasis.length, painted(spec.accent));
+          }
+          while (text.height > item.maxHeight && text.fontSize > item.minSize) {
+            text.fontSize -= 1;
+          }
+          if (text.height > item.maxHeight || text.y + text.height > cardHeight) {
+            throw new Error('Text exceeds its reserved area in ' + slide.name + ' / ' + item.name);
+          }
+          textLayers.push({ id: text.id, characters: text.characters, size: text.fontSize, y: text.y, height: text.height });
+        }
+
+        const progressWidth = (spec.slides.length - 1) * 34 + 28;
+        const progressX = i === spec.slides.length - 1 ? cardWidth - spec.inset - progressWidth : spec.inset;
+        for (let j = 0; j < spec.slides.length; j += 1) {
+          rectangle(card, j === i ? 'Current slide' : 'Carousel progress',
+            [progressX + j * 34, spec.progressY, 28, 5, 2.5],
+            painted(j === i ? spec.accent : spec.foreground, j === i ? 1 : 0.24));
+        }
+        if (i < spec.slides.length - 1) {
+          const arrow = figma.createNodeFromSvg('<svg width="32" height="24" viewBox="0 0 32 24" xmlns="http://www.w3.org/2000/svg"><path d="M2 12h25m-9-8 9 8-9 8" fill="none" stroke="' + spec.accent + '" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>');
+          arrow.name = 'Swipe arrow';
+          position(arrow, card, cardWidth - spec.inset - 32, spec.progressY - 10);
+        }
+        cards.push({ id: card.id, width: card.width, height: card.height, logo: mark.id, textLayers });
+      }
+      figma.commitUndo();
+      return { id: set.id, name: set.name, cards };
+    } catch (error) {
+      set.remove();
+      throw error;
+    }
+  }
+
+  const result = await runFigmaCode(
+    '(' + compose.toString() + ')(...' + JSON.stringify([manifest, images]) + ')',
+    120000,
+  );
+  console.log(JSON.stringify(result));
+};
+
+// Duplicate a carousel and swap its artwork while preserving the slide layouts.
+operations.clone_carousel_with_artwork = async function (manifestPath) {
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  const artwork = manifest.slides.map(slide => fs.readFileSync(
+    path.resolve(path.dirname(manifestPath), slide.image),
+  ).toString('base64'));
+
+  async function cloneWithArtwork(spec, images) {
+    const source = await figma.getNodeByIdAsync(spec.source);
+    if (!source || source.type !== 'SECTION' || source.parent.type !== 'PAGE') {
+      throw new Error('Expected a page-level carousel section.');
+    }
+    const page = source.parent;
+    await page.loadAsync();
+    if (source.children.length !== spec.slides.length ||
+        source.children.some((node, i) => node.id !== spec.slides[i].source)) {
+      throw new Error('The carousel slides changed since the artwork was prepared.');
+    }
+
+    const artworkIndices = source.children.map((frame, i) => {
+      const index = frame.children.findIndex(node => node.id === spec.slides[i].art);
+      const layer = frame.children[index];
+      if (layer?.type !== 'RECTANGLE' || layer.fills.length !== 1 || layer.fills[0].type !== 'IMAGE') {
+        throw new Error('Expected a single image fill on ' + frame.name + '.');
+      }
+      return index;
+    });
+    const x = source.x + source.width + spec.gap;
+    const y = source.y;
+    const collision = page.children.find(node =>
+      node.x < x + source.width && node.x + node.width > x &&
+      node.y < y + source.height && node.y + node.height > y
+    );
+    if (collision) throw new Error('Destination overlaps ' + collision.name + ' (' + collision.id + ').');
+
+    const copy = source.clone();
+    try {
+      copy.name = spec.name;
+      copy.x = x;
+      copy.y = y;
+      const slides = copy.children.map((frame, i) => {
+        const layer = frame.children[artworkIndices[i]];
+        const image = figma.createImage(figma.base64Decode(images[i]));
+        layer.name = spec.slides[i].name;
+        layer.fills = [{ ...layer.fills[0], imageHash: image.hash }];
+        return { id: frame.id, art: layer.id };
+      });
+      figma.commitUndo();
+      return { id: copy.id, name: copy.name, slides };
+    } catch (error) {
+      copy.remove();
+      throw error;
+    }
+  }
+
+  const result = await runFigmaCode(
+    '(' + cloneWithArtwork.toString() + ')(...' + JSON.stringify([manifest, artwork]) + ')',
+    120000,
+  );
+  console.log(JSON.stringify(result));
+};
+
+// Lay out editable headlines with artwork placed in the same rows as the words.
+operations.compose_inline_art_carousel = async function (manifestPath) {
+  const spec = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  const assets = spec.assets.map(file => fs.readFileSync(
+    path.resolve(path.dirname(manifestPath), file),
+  ).toString('base64'));
+
+  async function compose(manifest, assets) {
+    const source = await figma.getNodeByIdAsync(manifest.anchor);
+    const logo = await figma.getNodeByIdAsync(manifest.logo);
+    if (source?.type !== 'SECTION' || source.parent.type !== 'PAGE' || logo?.type !== 'INSTANCE') {
+      throw new Error('Expected a page-level section and a linked logo.');
+    }
+    const page = source.parent;
+    await page.loadAsync();
+    const [headline, small] = [
+      { family: 'Gilroy', style: 'SemiBold' },
+      { family: 'Gilroy', style: 'Medium' },
+    ];
+    await Promise.all([figma.loadFontAsync(headline), figma.loadFontAsync(small)]);
+    const nodes = new Map();
+    for (const slide of manifest.slides) {
+      const keys = [slide.headline, slide.label, slide.footer, slide.arrow].filter(Boolean);
+      for (const id of keys) {
+        const node = await figma.getNodeByIdAsync(id);
+        if (node?.type !== 'TEXT') throw new Error('Source copy is missing: ' + id);
+        nodes.set(id, node.characters);
+      }
+      const normalize = value => value.trim().replace(/\s+/g, ' ');
+      const visibleCopy = slide.lines.flat().filter(item => item.text).map(item => item.text).join(' ');
+      if (normalize(visibleCopy) !== normalize(nodes.get(slide.headline))) {
+        throw new Error('Reflowed headline differs from source: ' + slide.name);
+      }
+    }
+
+    const x = source.x + manifest.offsetX;
+    const y = source.y + manifest.offsetY;
+    const width = source.width;
+    const height = source.height;
+    const cardWidth = source.children[0].width;
+    const cardHeight = source.children[0].height;
+    const padding = source.children[0].x;
+    const pitch = source.children[1].x - padding;
+    if (page.children.some(n => n.x < x + width && n.x + n.width > x &&
+        n.y < y + height && n.y + n.height > y)) {
+      throw new Error('The destination is no longer clear.');
+    }
+
+    const paint = (hex, opacity = 1) => {
+      const int = parseInt(hex.slice(1), 16);
+      return [{ type: 'SOLID', color: {
+        r: (int >> 16) / 255, g: (int >> 8 & 255) / 255, b: (int & 255) / 255,
+      }, opacity }];
+    };
+    const place = (node, parent, x, y) => {
+      parent.appendChild(node);
+      node.x = x;
+      node.y = y;
+      return node;
+    };
+    const makeText = (parent, value, font, size, color, name) => {
+      const t = place(figma.createText(), parent, 0, 0);
+      t.fontName = font;
+      t.fontSize = size;
+      t.letterSpacing = { unit: 'PERCENT', value: font === headline ? -3 : 0 };
+      t.lineHeight = { unit: 'PERCENT', value: 102 };
+      t.textAutoResize = 'WIDTH_AND_HEIGHT';
+      t.characters = value;
+      t.fills = paint(color);
+      t.name = name || value;
+      return t;
+    };
+    const rect = (parent, name, w, h, round, fills) => {
+      const r = place(figma.createRectangle(), parent, 0, 0);
+      r.name = name;
+      r.resize(w, h);
+      r.cornerRadius = round;
+      r.fills = fills;
+      return r;
+    };
+    const section = figma.createSection();
+    try {
+      place(section, page, x, y);
+      section.name = manifest.name;
+      section.fills = paint('#0C1B3D');
+      section.resizeWithoutConstraints(width, height);
+      const cards = [];
+      for (const [index, slide] of manifest.slides.entries()) {
+        const card = place(figma.createFrame(), section, padding + index * pitch, padding);
+        card.name = slide.name;
+        card.resize(cardWidth, cardHeight);
+        card.clipsContent = true;
+        card.fills = paint(slide.background);
+
+        const mark = place(logo.clone(), card, 76, 62);
+        mark.setProperties({ Color: slide.logoColor });
+        mark.rescale(184 / mark.width);
+        mark.name = 'PaidHR';
+        const rows = slide.lines.map((items, i) => {
+          const frame = place(figma.createFrame(), card, 0, 0);
+          frame.name = 'Headline line ' + (i + 1);
+          frame.fills = [];
+          const children = items.map(item => {
+            if (item.text) {
+              return makeText(frame, item.text, headline, slide.size,
+                item.accent ? slide.accent : slide.foreground);
+            }
+            const image = figma.createImage(figma.base64Decode(assets[item.image]));
+            const art = rect(frame, item.name, item.width, item.height, 25, [
+              { type: 'IMAGE', scaleMode: 'FILL', imageHash: image.hash },
+            ]);
+            return art;
+          });
+          return { frame, children };
+        });
+        let size = slide.size;
+        const gap = 22;
+        const rowWidth = row => row.children.reduce((total, n) => total + n.width, 0) +
+          gap * (row.children.length - 1);
+        while (rows.some(row => rowWidth(row) > cardWidth - 124) && size > 67) {
+          size -= 1;
+          for (const row of rows) {
+            for (const node of row.children) if (node.type === 'TEXT') node.fontSize = size;
+          }
+        }
+        if (rows.some(row => rowWidth(row) > cardWidth - 124)) {
+          throw new Error('A headline row is too wide: ' + slide.name);
+        }
+        const rowHeights = rows.map(row => Math.max(...row.children.map(node => node.height)));
+        const rowGap = 5;
+        const blockHeight = rowHeights.reduce((sum, h) => sum + h, 0) + rowGap * (rows.length - 1);
+        let top = (cardHeight - blockHeight) / 2 - (slide.brandLine ? 33 : 0);
+        if (slide.label) {
+          const label = makeText(card, nodes.get(slide.label), small, 39, slide.foreground, 'Audience');
+          label.x = (cardWidth - label.width) / 2;
+          label.y = top - label.height - 36;
+        }
+        for (const [i, row] of rows.entries()) {
+          const w = rowWidth(row);
+          const h = rowHeights[i];
+          row.frame.resize(w, h);
+          row.frame.x = (cardWidth - w) / 2;
+          row.frame.y = top;
+          let left = 0;
+          for (const node of row.children) {
+            node.x = left;
+            node.y = (h - node.height) / 2;
+            left += node.width + gap;
+          }
+          top += h + rowGap;
+        }
+        if (slide.brandLine) {
+          const brandLine = makeText(card, nodes.get(slide.footer), small, 36, slide.foreground, 'Brand line');
+          brandLine.x = (cardWidth - brandLine.width) / 2;
+          brandLine.y = top + 46;
+        } else {
+          const swipe = makeText(card, nodes.get(slide.footer) + ' ' + nodes.get(slide.arrow),
+            small, 31, slide.accent, 'Swipe');
+          swipe.x = cardWidth - 76 - swipe.width;
+          swipe.y = 1250;
+        }
+        const progressX = slide.brandLine ? cardWidth - 76 - (manifest.slides.length * 34 - 6) : 76;
+        for (let i = 0; i < manifest.slides.length; i += 1) {
+          const current = i === index;
+          const tick = rect(card, current ? 'Current slide' : 'Carousel progress',
+            28, 5, 2.5, paint(current ? slide.accent : slide.foreground, current ? 1 : 0.26));
+          tick.x = progressX + i * 34;
+          tick.y = 1265;
+        }
+        cards.push({ id: card.id, name: card.name, rows: rows.map(row => row.frame.id), size });
+      }
+      figma.commitUndo();
+      return { id: section.id, name: section.name, cards };
+    } catch (error) {
+      section.remove();
+      throw error;
+    }
+  }
+
+  const result = await runFigmaCode(
+    '(' + compose.toString() + ')(...' + JSON.stringify([spec, assets]) + ')',
+    120000,
+  );
+  console.log(JSON.stringify(result));
+};
+
+// Restyle selected carousel slides in place, leaving their copy and layout editable.
+operations.style_inline_carousel = async function (manifestPath, slideNumbers) {
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  const selected = csv(slideNumbers).map(Number);
+  const slides = manifest.slides.filter((slide, i) => !selected.length || selected.includes(i + 1));
+  const inputs = slides.map(slide => ({
+    ...slide,
+    art: slide.art.map(item => ({
+      ...item,
+      bytes: item.image ? fs.readFileSync(path.resolve(path.dirname(manifestPath), item.image)).toString('base64') : null,
+    })),
+  }));
+
+  async function styleSlides(sectionId, slides) {
+    const section = await figma.getNodeByIdAsync(sectionId);
+    if (section?.type !== 'SECTION') throw new Error('The selected carousel section is missing.');
+    const rgb = hex => {
+      const n = parseInt(hex.slice(1), 16);
+      return { r: (n >> 16) / 255, g: (n >> 8 & 255) / 255, b: (n & 255) / 255 };
+    };
+    const solid = (hex, opacity = 1) => ({ type: 'SOLID', opacity, color: rgb(hex) });
+    const gradient = (type, transform, stops) => ({
+      type, gradientTransform: transform,
+      gradientStops: stops.map(([position, hex, a]) => ({ position, color: { ...rgb(hex), a } })),
+    });
+    const prepared = [];
+    for (const slide of slides) {
+      const frame = await figma.getNodeByIdAsync(slide.id);
+      if (frame?.parent?.id !== sectionId || frame.children.some(n => n.name === 'Background / Cobalt arcs')) {
+        throw new Error('The slide is missing or already styled: ' + slide.id);
+      }
+      const mark = await figma.getNodeByIdAsync(slide.mark);
+      if (mark?.type !== 'INSTANCE' || mark.parent.id !== frame.id) {
+        throw new Error('The slide logo is missing: ' + slide.id);
+      }
+      const content = [];
+      for (const item of [...slide.text, ...slide.art]) {
+        const node = await figma.getNodeByIdAsync(item.id);
+        const isTextOrMarker = Boolean(item.color);
+        if (!node || (!isTextOrMarker && node.fills[0]?.imageHash !== item.hash)) {
+          throw new Error('The slide content changed before styling: ' + item.id);
+        }
+        content.push({ node, fills: node.fills,
+          replacement: isTextOrMarker
+            ? [solid(item.color, item.opacity)]
+            : item.bytes
+              ? [{ ...node.fills[0], imageHash: figma.createImage(figma.base64Decode(item.bytes)).hash }]
+              : null,
+          name: node.name, nextName: item.name,
+        });
+      }
+      prepared.push({ frame, mark, logoColor: mark.componentProperties.Color.value, content, backdrop: null });
+    }
+
+    const idTransform = [[1, 0, 0], [0, 1, 0]];
+    const makeRect = (parent, name, x, y, w, h, fill) => {
+      const node = figma.createRectangle();
+      parent.appendChild(node);
+      node.name = name;
+      node.resize(w, h);
+      node.x = x;
+      node.y = y;
+      node.fills = [fill];
+      return node;
+    };
+    try {
+      for (const [i, entry] of prepared.entries()) {
+        const { frame, mark, content } = entry;
+        const { width, height } = frame;
+        const backdrop = figma.createFrame();
+        entry.backdrop = backdrop;
+        backdrop.name = 'Background / Cobalt arcs';
+        frame.insertChild(0, backdrop);
+        backdrop.x = 0;
+        backdrop.y = 0;
+        backdrop.resize(width, height);
+        backdrop.clipsContent = true;
+        backdrop.fills = [];
+        const base = makeRect(backdrop, 'Ink blue and fine grain', 0, 0, width, height,
+          gradient('GRADIENT_LINEAR', [[0, 1, 0], [1, 0, 0]], [
+            [0, '#0C1B3D', 1], [.56, '#081533', 1], [1, '#03091D', 1],
+          ]));
+        base.effects = [{
+          type: 'NOISE', visible: true, noiseType: 'MONOTONE', noiseSize: .85, density: .64,
+          color: { ...rgb('#9FBAFB'), a: .075 },
+        }];
+        const phase = slides[i].phase;
+        const glow = (name, x, y, w, h, a) => makeRect(backdrop, name, x, y, w, h,
+          gradient('GRADIENT_RADIAL', idTransform, [[0, '#004AF5', a], [.47, '#003ED3', a * .50], [1, '#004AF5', 0]]));
+        glow('Upper cobalt bloom', 290 + phase, -455, 1460, 1100, .58);
+        glow('Lower cobalt bloom', -795 + phase, 845, 1700, 1050, .48);
+
+        const arcs = (name, cx, cy, radii) => {
+          for (const [i, r] of radii.entries()) {
+            const ellipse = figma.createEllipse();
+            backdrop.appendChild(ellipse);
+            ellipse.name = name;
+            ellipse.resize(r * 2, r * 2);
+            ellipse.x = cx - r;
+            ellipse.y = cy - r;
+            ellipse.fills = [];
+            ellipse.strokes = [solid('#89B1FE', i === 1 ? .28 : .16)];
+            ellipse.strokeWeight = i === 1 ? 2.3 : 1.5;
+          }
+        };
+        arcs('Upper orbit line', width + 23 + phase, 45, [270, 350, 430, 522]);
+        arcs('Lower orbit line', -52 + phase, height + 2, [260, 347, 439, 530]);
+        mark.setProperties({ Color: 'white' });
+        for (const item of content) {
+          if (item.replacement) item.node.fills = item.replacement;
+          if (item.nextName) item.node.name = item.nextName;
+        }
+      }
+      figma.commitUndo();
+      return prepared.map(({ frame, backdrop }) => ({ slide: frame.id, background: backdrop.id }));
+    } catch (error) {
+      for (const { backdrop, content, mark, logoColor } of prepared) {
+        if (!backdrop) continue;
+        backdrop.remove();
+        mark.setProperties({ Color: logoColor });
+        for (const { node, fills, name } of content) {
+          node.fills = fills;
+          node.name = name;
+        }
+      }
+      throw error;
+    }
+  }
+
+  const result = await runFigmaCode(
+    '(' + styleSlides.toString() + ')(...' + JSON.stringify([manifest.section, inputs]) + ')',
+    120000,
+  );
+  console.log(JSON.stringify(result));
+};
+
+
+function drawIllustrativeNode(item, parent, regular, medium) {
+  const color = hex => ({
+    r: parseInt(hex.slice(0, 2), 16) / 255,
+    g: parseInt(hex.slice(2, 4), 16) / 255,
+    b: parseInt(hex.slice(4, 6), 16) / 255
+  });
+  const paint = hex => [{ type: 'SOLID', color: color(hex) }];
+  const isText = item.value !== undefined;
+  const node = isText ? figma.createText() : item.children ? figma.createFrame() : figma.createRectangle();
+  parent.appendChild(node);
+  node.name = item.name;
+  node.x = item.x;
+  node.y = item.y;
+  if (isText) {
+    node.fontName = item.medium ? medium : regular;
+    node.fontSize = item.size;
+    node.lineHeight = { unit: 'PIXELS', value: Math.round(item.size * 1.35) };
+    node.characters = item.value;
+    node.textAutoResize = 'NONE';
+    node.resize(item.w, 1);
+    node.textAutoResize = 'HEIGHT';
+    node.fills = paint(item.color);
+    return node;
+  }
+  node.resize(item.w, item.h);
+  node.fills = item.fill ? paint(item.fill) : [];
+  if (item.gradient) {
+    node.fills = [{
+      type: 'GRADIENT_LINEAR',
+      gradientTransform: [[0.65, 0.35, 0], [-0.35, 0.65, 0.35]],
+      gradientStops: item.gradient.map((hex, position) => ({ position, color: { ...color(hex), a: 1 } }))
+    }];
+  }
+  if (item.stroke) {
+    node.strokes = paint(item.stroke);
+    node.strokeAlign = 'INSIDE';
+  }
+  node.cornerRadius = item.r ?? 0;
+  if (item.children) {
+    node.clipsContent = true;
+    for (const child of item.children) drawIllustrativeNode(child, node, regular, medium);
+  }
+  if (item.shadow) node.effects = [{
+    type: 'DROP_SHADOW', color: { r: 0.12, g: 0.22, b: 0.4, a: 0.15 },
+    radius: 24, spread: 0, offset: { x: 0, y: 12 }, visible: true, blendMode: 'NORMAL'
+  }];
+  return node;
+}
+
+async function applyIllustrativeSectionLayout(spec, draw) {
+  const [section, row, stage, copy, cta, reference] = await Promise.all(
+    [spec.section, spec.row, spec.stage, spec.copy, spec.cta, spec.ref].map(id => figma.getNodeByIdAsync(id))
+  );
+  if (section?.parent == null || row?.parent !== section || stage?.parent !== row ||
+      copy?.parent !== row || cta?.parent !== copy || reference?.type !== 'TEXT') {
+    throw new Error('Section structure has changed. Inspect the live section before applying the layout.');
+  }
+  if (spec.art.w + spec.copyWidth + spec.gap !== row.width || spec.art.h !== row.height) {
+    throw new Error('The stage and copy must fit the existing row.');
+  }
+
+  const paintTargets = new Map([['section', section], ...copy.children.map(child => [child.id, child])]);
+  const sharedPaints = await Promise.all(Object.entries(spec.fillSources ?? {}).map(async ([key, sourceId]) => {
+    const destination = paintTargets.get(key);
+    const source = await figma.getNodeByIdAsync(sourceId);
+    if (!destination || !source || !Array.isArray(source.fills)) {
+      throw new Error('Missing paint source or destination: ' + sourceId);
+    }
+    return [destination, source.fills];
+  }));
+
+  const regular = { family: 'Atyp Display', style: 'Regular' };
+  const medium = { family: 'Atyp Display', style: 'Medium' };
+  await Promise.all([regular, medium, reference.fontName].map(font => figma.loadFontAsync(font)));
+
+
+  const staging = figma.createFrame();
+  let art;
+  try {
+    art = draw(spec.art, staging, regular, medium);
+    art.setPluginData('section-artwork', 'editable-placeholder');
+    const previous = [...stage.children];
+    const replacedArt = previous.find(child => child.id === spec.previousArt &&
+      child.getPluginData('section-artwork') === 'editable-placeholder');
+    const before = [section.width, section.height, section.y];
+    stage.appendChild(art);
+    for (const child of previous) child.visible = false;
+    stage.paddingTop = stage.paddingRight = stage.paddingBottom = stage.paddingLeft = 0;
+    stage.itemSpacing = 0;
+    stage.resize(spec.art.w, spec.art.h);
+    stage.layoutSizingHorizontal = 'FIXED';
+    stage.layoutSizingVertical = 'FIXED';
+    art.layoutSizingHorizontal = 'FILL';
+    art.layoutSizingVertical = 'FILL';
+    row.itemSpacing = spec.gap;
+    row.counterAxisAlignItems = 'CENTER';
+    row.insertChild(0, spec.artFirst ? stage : copy);
+    copy.resize(spec.copyWidth, copy.height);
+    copy.layoutSizingHorizontal = 'FIXED';
+    copy.layoutSizingVertical = 'HUG';
+    for (const child of copy.children) {
+      if (child.type === 'TEXT') child.layoutSizingHorizontal = 'FILL';
+    }
+    reference.setRangeHyperlink(0, reference.characters.length, { type: 'URL', value: spec.source });
+    for (const [node, fills] of sharedPaints) node.fills = fills;
+    replacedArt?.remove();
+    const after = [section.width, section.height, section.y];
+    return {
+      section: section.id, art: art.id, before, after, row: [row.width, row.height],
+      artBounds: [stage.x, stage.y, stage.width, stage.height],
+      copyBounds: [copy.x, copy.y, copy.width, copy.height],
+      cta: { id: cta.id, reactions: cta.reactions }, source: reference.hyperlink
+    };
+  } finally {
+    staging.remove();
+  }
+}
+
+operations.apply_illustrative_section_layout = async function (manifestPath, key, outputPath) {
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8').replace(/^\uFEFF/, ''));
+  if (!Object.hasOwn(manifest, key)) throw new Error('Unknown section in manifest: ' + key);
+  const result = await runFigmaCode(
+    '(' + applyIllustrativeSectionLayout.toString() + ')(' + JSON.stringify(manifest[key]) + ',' + drawIllustrativeNode.toString() + ')', 90000
+  );
+  console.log(JSON.stringify(result, null, 2));
+  if (outputPath) {
+    const encoded = await runFigmaCode(
+      '(async () => figma.base64Encode(await (await figma.getNodeByIdAsync(' +
+      JSON.stringify(manifest[key].section) + ')).exportAsync({ format: "PNG" })))()', 45000
+    );
+    fs.writeFileSync(outputPath, Buffer.from(encoded, 'base64'));
+  }
+};
+
+
+
+async function applyStagePreviewLayout(spec, draw) {
+  const load = id => figma.getNodeByIdAsync(id);
+  const [section, content, row, original, discussion, reference, surface] = await Promise.all(
+    [spec.section, spec.content, spec.row, spec.previousArt, spec.discussion, spec.reference, spec.surfaceSource].map(load)
+  );
+  const stages = await Promise.all(spec.stages.map(async ([id, preview]) => ({ node: await load(id), preview })));
+  if (!section || content?.parent !== section || row?.parent !== content || original?.parent !== row ||
+      discussion?.parent !== content || reference?.type !== 'TEXT' || !Array.isArray(surface?.fills) ||
+      stages.some(({ node, preview }) => node?.parent !== row || node.width - node.paddingLeft - node.paddingRight < preview.w)) {
+    throw new Error('Section structure does not match the layout manifest.');
+  }
+  if (row.children.some(node => node.name === spec.background.name)) throw new Error('This layout is already applied.');
+
+  const regular = { family: 'Atyp Display', style: 'Regular' };
+  const medium = { family: 'Atyp Display', style: 'Medium' };
+  await Promise.all([regular, medium, reference.fontName].map(font => figma.loadFontAsync(font)));
+
+  const staging = figma.createFrame();
+  try {
+    const art = stages.map(({ preview }) => draw(preview, staging, regular, medium));
+    const background = draw(spec.background, staging, regular, medium);
+    const before = [section.width, section.height, section.y];
+    const white = [{ type: 'SOLID', color: { r: 1, g: 1, b: 1 } }];
+    stages.forEach(({ node }, index) => {
+      node.fills = white;
+      node.strokes = art[index].strokes;
+      node.strokeAlign = 'INSIDE';
+      node.strokesIncludedInLayout = false;
+      node.cornerRadius = 12;
+      node.paddingTop = 20;
+      node.insertChild(1, art[index]);
+    });
+    row.insertChild(0, background);
+    background.layoutPositioning = 'ABSOLUTE';
+    background.x = background.y = 0;
+    original.visible = false;
+    section.fills = surface.fills;
+    discussion.fills = white;
+    discussion.strokes = art[0].strokes;
+    discussion.strokeAlign = 'INSIDE';
+    discussion.strokesIncludedInLayout = false;
+    discussion.cornerRadius = 12;
+    reference.setRangeHyperlink(0, reference.characters.length, { type: 'URL', value: spec.source });
+
+    return {
+      section: section.id, before, after: [section.width, section.height, section.y],
+      stages: stages.map(({ node }, index) => ({
+        id: node.id, preview: art[index].id, previewBounds: [art[index].x, art[index].y, art[index].width, art[index].height],
+        text: node.children.filter(child => child.type === 'TEXT').map(child => child.characters)
+      })),
+      discussion: discussion.children.map(child => child.characters),
+      source: reference.hyperlink
+    };
+  } finally {
+    staging.remove();
+  }
+}
+
+operations.apply_stage_preview_layout = async function (manifestPath, outputPath) {
+  const spec = JSON.parse(fs.readFileSync(manifestPath, 'utf8').replace(/^\uFEFF/, ''));
+  const result = await runFigmaCode(
+    '(' + applyStagePreviewLayout.toString() + ')(' + JSON.stringify(spec) + ',' + drawIllustrativeNode.toString() + ')', 90000
+  );
+  console.log(JSON.stringify(result, null, 2));
+  if (outputPath) {
+    const encoded = await runFigmaCode(
+      '(async () => figma.base64Encode(await (await figma.getNodeByIdAsync(' +
+      JSON.stringify(spec.section) + ')).exportAsync({ format: "PNG" })))()', 45000
+    );
+    fs.writeFileSync(outputPath, Buffer.from(encoded, 'base64'));
+  }
+};
+
+
+
+async function insertDecorativeBackground(spec, svg) {
+  const [pageFrame, hero, anchor, ...protectedNodes] = await Promise.all(
+    [spec.pageFrame, spec.hero, spec.anchor, ...spec.protectedNodes].map(id => figma.getNodeByIdAsync(id))
+  );
+  if (hero?.parent !== pageFrame || anchor?.parent !== hero || !pageFrame || protectedNodes.some(node => !node)) {
+    throw new Error('The destination or background anchor changed.');
+  }
+  if (hero.children.some(node => node.name === spec.name)) throw new Error('The background already exists.');
+  const measure = () => [pageFrame, hero, anchor, ...protectedNodes].map(node => [
+    node.id, node.x, node.y, node.width, node.height
+  ]);
+  const before = measure();
+  const background = figma.createNodeFromSvg(svg);
+  try {
+    hero.insertChild(hero.children.indexOf(anchor), background);
+    background.layoutPositioning = 'ABSOLUTE';
+    background.name = spec.name;
+    background.x = 0;
+    background.y = spec.top;
+    background.constraints = { horizontal: 'STRETCH', vertical: 'MIN' };
+    background.locked = true;
+    background.setPluginData('inspiration-url', spec.source);
+    const after = measure();
+    if (JSON.stringify(after) !== JSON.stringify(before)) throw new Error('Unexpected change to existing layout.');
+    return {
+      background: background.id, hero: hero.id, pageFrame: pageFrame.id,
+      verified: after, vectorCount: background.findAll(node => node.type === 'VECTOR').length,
+      source: background.getPluginData('inspiration-url')
+    };
+  } catch (error) {
+    background.remove();
+    throw error;
+  }
+}
+
+operations.insert_decorative_background = async function (manifestPath, svgPath, outputPath) {
+  const spec = JSON.parse(fs.readFileSync(manifestPath, 'utf8').replace(/^\uFEFF/, ''));
+  const svg = fs.readFileSync(svgPath, 'utf8').replace(/^\uFEFF/, '');
+  const result = await runFigmaCode(
+    '(' + insertDecorativeBackground.toString() + ')(' + JSON.stringify(spec) + ',' + JSON.stringify(svg) + ')', 90000
+  );
+  console.log(JSON.stringify(result, null, 2));
+  if (outputPath) {
+    const encoded = await runFigmaCode(
+      '(async () => figma.base64Encode(await (await figma.getNodeByIdAsync(' +
+      JSON.stringify(spec.pageFrame) + ')).exportAsync({ format: "PNG", constraint: { type: "SCALE", value: 0.75 } })))()', 45000
+    );
+    fs.writeFileSync(outputPath, Buffer.from(encoded, 'base64'));
+  }
+};
+
+
+
+async function applyPressEditorialBatch(pageId, step, draw) {
+  const page = await figma.getNodeByIdAsync(pageId);
+  const node = async id => {
+    const result = await figma.getNodeByIdAsync(id);
+    let ancestor = result;
+    while (ancestor && ancestor !== page) ancestor = ancestor.parent;
+    if (!ancestor) throw new Error('Expected a node in the selected page: ' + id);
+    return result;
+  };
+  const navy = [{ type: 'SOLID', color: { r: 8 / 255, g: 21 / 255, b: 50 / 255 } }];
+  const white = [{ type: 'SOLID', color: { r: 1, g: 1, b: 1 } }];
+  const rule = [{ type: 'SOLID', color: { r: 0.85, g: 0.89, b: 0.94 } }];
+  const info = [];
+
+  if (step === 'hero') {
+    const [hero, texture, oldArt, logo] = await Promise.all(
+      ['686:8090','692:44577','692:43958','692:43966'].map(node)
+    );
+    if (texture.parent !== hero || oldArt.parent !== hero || !oldArt.visible) throw new Error('Unexpected hero structure.');
+    const guides = [];
+    for (const x of [46,126,206,289,372,452,532]) {
+      guides.push({ name: 'Vertical alignment guide', x, y: 39, w: 1, h: 274, fill: '223654' });
+    }
+    for (const y of [39,107,176,245,313]) {
+      guides.push({ name: 'Horizontal alignment guide', x: 46, y, w: 486, h: 1, fill: '223654' });
+    }
+    const staging = figma.createFrame();
+    try {
+      const panel = draw({
+        name: 'Press kit · Wordmark specimen', x: 0, y: 0, w: 578, h: 352, r: 12,
+        fill: '111F38', stroke: '304463', children: guides
+      }, staging);
+      const mark = logo.clone();
+      panel.appendChild(mark);
+      mark.rescale(270 / mark.width);
+      mark.x = (panel.width - mark.width) / 2;
+      mark.y = (panel.height - mark.height) / 2;
+      const at = hero.children.indexOf(oldArt);
+      hero.insertChild(at, panel);
+      texture.visible = false;
+      oldArt.visible = false;
+      hero.fills = navy;
+      hero.minHeight = 736;
+      hero.resize(hero.width, 736);
+      hero.layoutSizingVertical = 'FIXED';
+      hero.layoutSizingHorizontal = 'FILL';
+      info.push({ hero: hero.id, size: [hero.width, hero.height], panel: panel.id, wordmark: mark.id });
+    } finally {
+      staging.remove();
+    }
+  } else if (step === 'coverage') {
+    const [wrapper, viewport, rail, leading, leftFade, rightFade, divider, end, footerAction] = await Promise.all(
+      ['690:43068','690:43069','688:9692','741:154585','741:154636','741:154639','690:43087','741:154575','690:43071'].map(node)
+    );
+    const cards = await Promise.all(['688:9693','688:9717','688:9743'].map(node));
+    if (rail.parent !== viewport || viewport.parent !== wrapper || cards.some(card => card.parent !== rail)) {
+      throw new Error('Unexpected coverage structure.');
+    }
+    const thumbnails = cards.map(card => card.children.find(child => child.name === 'Thumbnail'));
+    if (thumbnails.some(child => !child)) throw new Error('Missing article thumbnail slot.');
+    for (const thumbnail of thumbnails) thumbnail.visible = false;
+    for (const card of cards) {
+      const title = card.findOne(child => child.type === 'TEXT' && child.name === 'Article title');
+      title.textTruncation = 'ENDING';
+      title.maxLines = 2;
+      title.textAutoResize = 'HEIGHT';
+      title.layoutSizingVertical = 'HUG';
+    }
+    for (const element of [leading,leftFade,rightFade,divider,end]) element.visible = false;
+    viewport.overflowDirection = 'NONE';
+    wrapper.name = 'Press coverage';
+    rail.name = 'Editorial coverage grid';
+    rail.paddingTop = rail.paddingBottom = 0;
+    rail.strokes = rule;
+    rail.strokeTopWeight = 1;
+    rail.strokeBottomWeight = 1;
+    rail.strokeLeftWeight = 0;
+    rail.strokeRightWeight = 0;
+    rail.strokeAlign = 'INSIDE';
+    rail.strokesIncludedInLayout = false;
+    rail.paddingTop = rail.paddingBottom = 21;
+    footerAction.paddingRight = 80;
+    footerAction.primaryAxisAlignItems = 'MAX';
+    info.push({ cards: cards.map(card => [card.id, card.width, card.height, card.reactions[0]?.actions[0]?.url]),
+      railWidth: rail.width, railHeight: rail.height, thumbnails: thumbnails.map(thumb => thumb.visible) });
+  } else if (step === 'assets') {
+    const columns = await Promise.all(['688:9849','688:9850'].map(node));
+    const entries = [
+      ['688:9851','688:9866','688:9870'],['688:9877','688:9880','688:9884'],
+      ['688:9891','688:9894','688:9898'],['688:9905','688:9908','688:9912']
+    ];
+    const cards = await Promise.all(entries.map(entry => Promise.all(entry.map(node))));
+    if (cards.some(([card, group, button]) => group.parent !== card || button.parent !== group)) {
+      throw new Error('Unexpected media asset structure.');
+    }
+    for (const column of columns) {
+      column.resize(632, column.height);
+      column.layoutSizingHorizontal = 'FIXED';
+      column.layoutSizingVertical = 'HUG';
+    }
+    for (const [card, group, button] of cards) {
+      for (const child of card.children) child.visible = child === group;
+      card.appendChild(button);
+      card.fills = white;
+      card.strokes = rule;
+      card.strokeAlign = 'INSIDE';
+      card.cornerRadius = 12;
+      card.resize(632, 144);
+      group.resize(442, group.height);
+      group.x = 24;
+      group.y = (card.height - group.height) / 2;
+      button.x = card.width - 24 - button.width;
+      button.y = (card.height - button.height) / 2;
+      info.push({ asset: card.name, size: [card.width,card.height], button: button.id, copy: [group.x,group.y,group.width,group.height] });
+    }
+    cards[0][0].parent.parent.name = 'Media asset catalog';
+  } else if (step === 'enquiries') {
+    const [panel, copy, button] = await Promise.all(
+      ['692:44190','692:44192','692:44195'].map(node)
+    );
+    if (copy.parent !== panel || button.parent !== copy) throw new Error('Unexpected enquiries structure.');
+    panel.appendChild(button);
+    for (const child of panel.children) child.visible = child === copy || child === button;
+    panel.fills = navy;
+    panel.cornerRadius = 12;
+    panel.paddingLeft = panel.paddingRight = 49;
+    panel.paddingTop = panel.paddingBottom = 40;
+    panel.primaryAxisAlignItems = 'SPACE_BETWEEN';
+    panel.resize(panel.width, 204);
+    panel.layoutSizingHorizontal = 'FILL';
+    panel.layoutSizingVertical = 'FIXED';
+    copy.resize(720,copy.height);
+    copy.layoutSizingHorizontal = 'FIXED';
+    copy.layoutSizingVertical = 'HUG';
+    info.push({ panel: panel.id, size: [panel.width,panel.height], contact: button.reactions[0]?.actions[0]?.url });
+  } else throw new Error('Unknown editorial batch: ' + step);
+  return { step, info, pageSize: [page.width,page.height], visibleSections: page.children.filter(child => child.visible).map(child => child.id) };
+}
+
+operations.apply_press_editorial_batch = async function (pageId, step, outputPath) {
+  const result = await runFigmaCode(
+    '(' + applyPressEditorialBatch.toString() + ')(' + JSON.stringify(pageId) + ',' + JSON.stringify(step) + ',' + drawIllustrativeNode.toString() + ')',
+    90000
+  );
+  console.log(JSON.stringify(result, null, 2));
+  if (outputPath) {
+    const encoded = await runFigmaCode(
+      '(async () => figma.base64Encode(await (await figma.getNodeByIdAsync(' +
+      JSON.stringify(pageId) + ')).exportAsync({ format: "PNG", constraint: { type: "SCALE", value: 0.65 } })))()', 45000
+    );
+    fs.writeFileSync(outputPath, Buffer.from(encoded, 'base64'));
+  }
+};
+
+
+// Build a background from an existing brush motif and editable print details.
+operations.add_print_carousel_backgrounds = async function (manifestPath, slideNumbers) {
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  const selected = csv(slideNumbers).map(Number);
+  const slides = manifest.slides.filter((_, i) => !selected.length || selected.includes(i + 1));
+
+  async function addBackgrounds(slides) {
+    const rgb = hex => {
+      const n = parseInt(hex.slice(1), 16);
+      return { r: (n >> 16) / 255, g: (n >> 8 & 255) / 255, b: (n & 255) / 255 };
+    };
+    const gradient = (type, transform, stops) => ({
+      type, gradientTransform: transform,
+      gradientStops: stops.map(([position, hex, a]) => ({ position, color: { ...rgb(hex), a } })),
+    });
+    const ready = [];
+    for (const item of slides) {
+      const frame = await figma.getNodeByIdAsync(item.frame);
+      const brush = await figma.getNodeByIdAsync(item.brush);
+      if (frame?.type !== 'FRAME' || !frame.clipsContent ||
+          brush?.type !== 'GROUP' || brush.parent.id !== frame.id ||
+          frame.children.some(node => node.name === 'Background / Cobalt print')) {
+        throw new Error('The selected frame or original brush motif changed: ' + item.frame);
+      }
+      ready.push({ frame, brush, item });
+    }
+    const makeRect = (parent, name, box, fill) => {
+      const node = figma.createRectangle();
+      parent.appendChild(node);
+      node.resize(box[2], box[3]);
+      node.x = box[0];
+      node.y = box[1];
+      node.name = name;
+      node.fills = [fill];
+      return node;
+    };
+    const halftone = (parent, name, box, color, opacity, lean) => {
+      const [x, y, width, height] = box;
+      const spacing = 16;
+      let d = '';
+      for (let row = 0; row * spacing < height - 12; row += 1) {
+        const cy = 7 + row * spacing;
+        for (let col = 0; col * spacing < width - 12; col += 1) {
+          const cx = 7 + col * spacing + (row % 2) * 5;
+          if (cx >= width - 5) continue;
+          const px = (cx / width - .5) * 2;
+          const py = (cy / height - .5) * 2;
+          const radius = 4.4 * Math.max(0, 1 - ((px + py * lean) ** 2 + py ** 2));
+          if (radius < .55) continue;
+          const r = radius.toFixed(2);
+          d += 'M' + (cx - radius).toFixed(2) + ',' + cy +
+            'a' + r + ',' + r + ' 0 1 0 ' + (radius * 2).toFixed(2) + ',0a' +
+            r + ',' + r + ' 0 1 0 ' + (-radius * 2).toFixed(2) + ',0Z';
+        }
+      }
+      const node = figma.createNodeFromSvg(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height +
+        '" viewBox="0 0 ' + width + ' ' + height + '"><path fill="' + color + '" d="' + d + '"/></svg>',
+      );
+      parent.appendChild(node);
+      node.name = name;
+      node.opacity = opacity;
+      node.x = x;
+      node.y = y;
+    };
+    const created = [];
+    try {
+      for (const { frame, brush, item } of ready) {
+        const { width, height } = frame;
+        const background = figma.createFrame();
+        created.push(background);
+        frame.insertChild(0, background);
+        background.name = 'Background / Cobalt print';
+        background.x = 0;
+        background.y = 0;
+        background.resize(width, height);
+        background.fills = [];
+        background.clipsContent = true;
+        makeRect(background, 'Cobalt ink gradient', [0, 0, width, height],
+          gradient('GRADIENT_LINEAR', [[.32, .82, 0], [-.82, .32, .65]], [
+            [0, '#00299F', 1], [.36, '#0034BA', 1], [.74, '#004AF5', 1], [1, '#0034BA', 1],
+          ]));
+        makeRect(background, 'Blue ink wash', item.glow,
+          gradient('GRADIENT_RADIAL', [[1, 0, 0], [0, 1, 0]], [
+            [0, '#4982FD', .88], [.50, '#004AF5', .53], [1, '#004AF5', 0],
+          ]));
+
+        const echo = brush.clone();
+        background.appendChild(echo);
+        echo.name = 'Offset brush overprint';
+        echo.x = brush.x + item.brushOffset[0];
+        echo.y = brush.y + item.brushOffset[1];
+        echo.opacity = .52;
+        for (const [i, stroke] of echo.children.entries()) {
+          if (stroke.type !== 'VECTOR' || !stroke.strokes.length) continue;
+          stroke.strokes = [{ type: 'SOLID', color: rgb(i % 3 === 0 ? '#4982FD' : '#3660F7') }];
+        }
+        halftone(background, 'Faded halftone / upper edge', item.upperDots, '#89B1FE', .37, -.42);
+        halftone(background, 'Faded halftone / lower edge', item.lowerDots, '#CCDBFD', .23, -.48);
+      }
+      figma.commitUndo();
+      return ready.map(({ frame }, i) => ({ id: frame.id, background: created[i].id }));
+    } catch (error) {
+      for (const background of created) background.remove();
+      throw error;
+    }
+  }
+
+  const result = await runFigmaCode('(' + addBackgrounds.toString() + ')(' + JSON.stringify(slides) + ')', 60000);
+  console.log(JSON.stringify(result));
+};
+
+// Make a side-by-side background comparison without editing the source slides.
+operations.duplicate_with_vertical_pattern = async function (manifestPath) {
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+
+  async function duplicate(spec) {
+    const source = await figma.getNodeByIdAsync(spec.section);
+    if (source?.type !== 'SECTION' || source.parent.type !== 'PAGE') {
+      throw new Error('Expected a page-level source section.');
+    }
+    const page = source.parent;
+    await page.loadAsync();
+    const frames = [];
+    for (const item of spec.slides) {
+      const frame = await figma.getNodeByIdAsync(item.id);
+      const background = await figma.getNodeByIdAsync(item.background);
+      if (frame?.type !== 'FRAME' || frame.parent.id !== source.id ||
+          background?.type !== 'FRAME' || background.parent.id !== frame.id) {
+        throw new Error('The source frame or background changed: ' + item.id);
+      }
+      const paths = [];
+      for (const id of item.patternGroups) {
+        let n = await figma.getNodeByIdAsync(id);
+        const path = [];
+        while (n && n.id !== frame.id && n.type !== 'PAGE') {
+          path.unshift(n.parent.children.findIndex(child => child.id === n.id));
+          n = n.parent;
+        }
+        if (n?.id !== frame.id) throw new Error('Pattern is no longer inside the source frame: ' + id);
+        paths.push(path);
+      }
+      frames.push({ frame, backgroundIndex: frame.children.indexOf(background), paths });
+    }
+    const x = source.x + source.width + spec.gap;
+    const y = source.y;
+    if (page.children.some(n => n.x < x + source.width && n.x + n.width > x &&
+        n.y < y + source.height && n.y + n.height > y)) {
+      throw new Error('The comparison area is occupied.');
+    }
+
+    const comparison = figma.createSection();
+    try {
+      page.appendChild(comparison);
+      comparison.name = spec.name;
+      comparison.fills = source.fills;
+      comparison.x = x;
+      comparison.y = y;
+      comparison.resizeWithoutConstraints(source.width, source.height);
+      const copies = [];
+      for (const { frame, backgroundIndex, paths } of frames) {
+        const copy = frame.clone();
+        comparison.appendChild(copy);
+        copy.x = frame.x;
+        copy.y = frame.y;
+        copy.name = frame.name + ' / vertical lines';
+        const backdrop = copy.children[backgroundIndex];
+        for (const path of paths) {
+          const dots = path.reduce((node, index) => node.children[index], copy);
+          dots.visible = false;
+        }
+        const lines = [];
+        for (let x = spec.spacing / 2; x < backdrop.width; x += spec.spacing) {
+          lines.push('M' + x + ',0V' + backdrop.height);
+        }
+        const pattern = figma.createNodeFromSvg(
+          '<svg xmlns="http://www.w3.org/2000/svg" width="' + backdrop.width +
+          '" height="' + backdrop.height + '" viewBox="0 0 ' + backdrop.width + ' ' + backdrop.height +
+          '"><defs><linearGradient id="linefade" x1="0" x2="0" y1="0" y2="1" gradientUnits="objectBoundingBox">' +
+          '<stop offset="0" stop-color="' + spec.color + '" stop-opacity=".23"/>' +
+          '<stop offset=".57" stop-color="' + spec.color + '" stop-opacity=".15"/>' +
+          '<stop offset="1" stop-color="' + spec.color + '" stop-opacity=".045"/>' +
+          '</linearGradient></defs><path d="' + lines.join('') +
+          '" fill="none" stroke="url(#linefade)" stroke-width="' + spec.weight + '"/></svg>',
+        );
+        backdrop.appendChild(pattern);
+        pattern.name = 'Vertical lines / faded';
+        pattern.x = 0;
+        pattern.y = 0;
+        copies.push({ id: copy.id, source: frame.id, pattern: pattern.id });
+      }
+      figma.commitUndo();
+      return { id: comparison.id, slides: copies };
+    } catch (error) {
+      comparison.remove();
+      throw error;
+    }
+  }
+
+  const result = await runFigmaCode('(' + duplicate.toString() + ')(' + JSON.stringify(manifest) + ')', 60000);
+  console.log(JSON.stringify(result));
+};
+
+// Assemble full-page reference captures as contiguous, native image layers.
+operations.import_screenshot_gallery = async function (pageId, sectionName, ...manifestPaths) {
+  if (!targetFileKey || !manifestPaths.length) {
+    throw new Error('Pass --file, a page ID, a section name, and at least one manifest.');
+  }
+  const { spawnSync } = require('node:child_process');
+  const records = new Map();
+  for (const manifestPath of manifestPaths) {
+    const rows = JSON.parse(fs.readFileSync(manifestPath, 'utf8').replace(/^\uFEFF/, ''));
+    for (const row of rows) {
+      const url = new URL(row.url);
+      if (url.protocol !== 'https:' || !row.title || !row.images?.length) {
+        throw new Error('Expected a title, HTTPS source URL, and screenshot paths.');
+      }
+      url.hash = '';
+      if (!records.has(url.href)) records.set(url.href, {
+        title: row.title, url: url.href, replace: row.replace === true,
+        images: row.images.map(image => path.resolve(path.dirname(manifestPath), image)),
+      });
+    }
+  }
+  if (!records.size) throw new Error('The manifests contain no screenshots.');
+
+  const tileImages = `
+from PIL import Image
+from io import BytesIO
+import base64, json, sys
+tiles = []
+for filename in json.load(sys.stdin):
+    with Image.open(filename) as image:
+        width, height = image.size
+        if not 500 <= width <= 4096 or height < 100:
+            raise ValueError(f"Unexpected screenshot size: {width} × {height}")
+        for y in range(0, height, 2200):
+            tile = image.crop((0, y, width, min(y + 2200, height))).convert("RGB")
+            buffer = BytesIO()
+            tile.save(buffer, "JPEG", quality=94, subsampling=0)
+            tiles.append({"width": width, "height": tile.height,
+                          "bytes": base64.b64encode(buffer.getvalue()).decode()})
+print(json.dumps(tiles))
+`;
+
+  async function writeCapture(pageId, sectionName, capture, tiles) {
+    const page = await figma.getNodeByIdAsync(pageId);
+    if (page?.type !== 'PAGE' || figma.editorType !== 'figma') {
+      throw new Error('The target Design page is unavailable.');
+    }
+    await page.loadAsync();
+    const width = 1440;
+    const columns = 6;
+    const inset = 96;
+    const gap = 96;
+    const stride = width + gap;
+    const sectionWidth = inset * 2 + columns * stride - gap;
+    const font = { family: 'Inter', style: 'Medium' };
+    const sectionKey = 'screenshotGallery';
+    const urlKey = 'screenshotGalleryUrl';
+    let section = page.children.find(node =>
+      node.type === 'SECTION' && node.getPluginData(sectionKey) === sectionName);
+    if (!capture) {
+      return section ? {
+        sectionId: section.id, x: section.x, y: section.y,
+        width: section.width, height: section.height,
+        captures: section.children.map(frame => ({
+          id: frame.id,
+          url: frame.getPluginData(urlKey),
+          name: frame.name,
+          width: frame.width,
+          height: frame.height,
+          x: frame.x,
+          y: frame.y,
+          labelUrl: frame.children[0]?.hyperlink?.value,
+          tiles: frame.children.slice(1).map(tile => ({
+            y: tile.y, height: tile.height, width: tile.width,
+            hash: tile.fills?.[0]?.imageHash,
+          })),
+        })),
+      } : null;
+    }
+    const prior = section?.children.find(frame => frame.getPluginData(urlKey) === capture.url);
+    if (prior && !capture.replace) return { sectionId: section.id, id: prior.id, url: capture.url, existed: true };
+
+    await figma.loadFontAsync(font);
+    const paints = tiles.map(tile => ({
+      height: tile.height * width / tile.width,
+      hash: figma.createImage(figma.base64Decode(tile.bytes)).hash,
+    }));
+    const newSection = !section;
+    if (newSection) {
+      const x = Math.max(0, ...page.children.map(node => node.x + node.width)) + 320;
+      const y = Math.min(0, ...page.children.map(node => node.y));
+      section = figma.createSection();
+      page.appendChild(section);
+      section.name = sectionName;
+      section.setPluginData(sectionKey, sectionName);
+      section.resizeWithoutConstraints(sectionWidth, inset * 2);
+      section.x = x;
+      section.y = y;
+    }
+    const bottoms = Array(columns).fill(inset);
+    for (const node of section.children) {
+      const column = Math.round((node.x - inset) / stride);
+      bottoms[column] = Math.max(bottoms[column], node.y + node.height + gap);
+    }
+    const column = bottoms.indexOf(Math.min(...bottoms));
+    const frame = figma.createFrame();
+    try {
+      section.appendChild(frame);
+      frame.name = capture.title;
+      frame.setPluginData(urlKey, capture.url);
+      frame.fills = [];
+      frame.clipsContent = false;
+      frame.x = inset + column * stride;
+      frame.y = bottoms[column];
+      const label = figma.createText();
+      frame.appendChild(label);
+      label.name = 'Source link';
+      label.fontName = font;
+      label.fontSize = 22;
+      label.characters = capture.title + '  ·  ' + capture.url.replace(/^https:\/\//, '');
+      label.hyperlink = { type: 'URL', value: capture.url };
+      label.y = 0;
+      let y = 46;
+      for (const [index, paint] of paints.entries()) {
+        const tile = figma.createRectangle();
+        frame.appendChild(tile);
+        tile.name = 'Browser capture · ' + (index + 1);
+        tile.resizeWithoutConstraints(width, paint.height);
+        tile.y = y;
+        tile.fills = [{ type: 'IMAGE', scaleMode: 'FILL', imageHash: paint.hash }];
+        y += paint.height;
+      }
+      frame.resizeWithoutConstraints(width, y);
+      section.resizeWithoutConstraints(sectionWidth, Math.max(section.height, frame.y + y + inset));
+      if (prior) prior.remove();
+      figma.commitUndo();
+      return { sectionId: section.id, id: frame.id, url: capture.url, tiles: paints.length };
+    } catch (error) {
+      frame.remove();
+      if (newSection) section.remove();
+      throw error;
+    }
+  }
+
+  async function onCanvas(capture, tiles) {
+    return runFigmaCode('(' + writeCapture.toString() + ')(...' +
+      JSON.stringify([pageId, sectionName, capture, tiles]) + ')', 90000);
+  }
+  const existing = await onCanvas(null, null);
+  const imported = new Set(existing?.captures.map(record => record.url));
+  for (const capture of records.values()) {
+    if (imported.has(capture.url) && !capture.replace) continue;
+    const result = spawnSync('python', ['-c', tileImages], {
+      input: JSON.stringify(capture.images), encoding: 'utf8', maxBuffer: 50 * 1024 * 1024,
+    });
+    if (result.status !== 0) throw new Error(result.stderr || result.error?.message || 'Screenshot tiling failed.');
+    const tiles = JSON.parse(result.stdout);
+    console.log(JSON.stringify(await onCanvas(capture, tiles)));
+    await new Promise(resolve => setTimeout(resolve, 1100));
+  }
+  const verified = await onCanvas(null, null);
+  for (const capture of verified.captures) {
+    let bottom = 46;
+    if (!capture.tiles.length || capture.labelUrl !== capture.url ||
+        capture.tiles.some(tile => {
+          const invalid = !tile.hash || tile.width !== capture.width || Math.abs(tile.y - bottom) > 0.02;
+          bottom += tile.height;
+          return invalid;
+        }) || Math.abs(bottom - capture.height) > 0.02) {
+      throw new Error('Image geometry or source-link verification failed for ' + capture.url);
+    }
+  }
+  const verifiedUrls = new Set(verified.captures.map(capture => capture.url));
+  if ([...records.keys()].some(url => !verifiedUrls.has(url))) throw new Error('Some requested routes are missing.');
+  console.log(JSON.stringify(verified));
+};
+
+// Repack a screenshot gallery in final manifest order after template deduplication.
+operations.finalize_screenshot_gallery = async function (sectionId, manifestPath) {
+  const rows = JSON.parse(fs.readFileSync(manifestPath, 'utf8').replace(/^\uFEFF/, ''));
+  const urls = [...new Set(rows.map(row => new URL(row.url).href))];
+  if (!urls.length) throw new Error('Pass a non-empty final capture manifest.');
+
+  async function finalize(sectionId, urls) {
+    const section = await figma.getNodeByIdAsync(sectionId);
+    if (section?.type !== 'SECTION' || !section.getPluginData('screenshotGallery')) {
+      throw new Error('Expected a section created by import_screenshot_gallery.');
+    }
+    const urlFor = frame => frame.getPluginData('screenshotGalleryUrl');
+    const routeFrames = new Map(section.children.map(frame => [urlFor(frame), frame]));
+    if (routeFrames.size !== section.children.length || routeFrames.has('') ||
+        urls.some(url => !routeFrames.has(url))) {
+      throw new Error('The section contains unexpected frames or a final route is missing.');
+    }
+    const inset = 96;
+    const gap = 96;
+    const width = 1440;
+    const columns = 6;
+    const heights = Array(columns).fill(inset);
+    const used = new Set(urls);
+    const obsolete = section.children.filter(frame => !used.has(urlFor(frame)));
+    for (const [i, url] of urls.entries()) {
+      const frame = routeFrames.get(url);
+      const column = heights.indexOf(Math.min(...heights));
+      section.insertChild(i, frame);
+      frame.x = inset + column * (width + gap);
+      frame.y = heights[column];
+      heights[column] += frame.height + gap;
+    }
+    for (const frame of obsolete) frame.remove();
+    section.resizeWithoutConstraints(inset * 2 + (width + gap) * columns - gap, Math.max(...heights) - gap + inset);
+    figma.commitUndo();
+    return { id: section.id, count: section.children.length,
+      orderVerified: section.children.every((frame, index) => urlFor(frame) === urls[index]),
+      widthsVerified: section.children.every(frame => frame.width === width),
+      inBounds: section.children.every(frame =>
+        frame.x >= inset && frame.y >= inset && frame.x + frame.width <= section.width - inset &&
+        frame.y + frame.height <= section.height - inset + 0.02),
+    };
+  }
+  const result = await runFigmaCode('(' + finalize.toString() + ')(...' + JSON.stringify([sectionId, urls]) + ')', 60000);
+  if (result.count !== urls.length || !result.orderVerified || !result.widthsVerified || !result.inBounds) {
+    throw new Error('Final section verification failed: ' + JSON.stringify(result));
+  }
+  console.log(JSON.stringify(result));
+};
+
+
+async function applyEditorialCapabilities(spec, draw) {
+  const load = id => figma.getNodeByIdAsync(id);
+  const [section, intro, heading, body, oldArt] = await Promise.all(
+    [spec.section, spec.intro, spec.heading, spec.body, spec.oldArt].map(load)
+  );
+  if (!section || intro?.parent !== section || oldArt?.parent !== section ||
+      heading?.parent !== intro || body?.parent !== intro || !oldArt.visible) {
+    throw new Error('The selected section has changed.');
+  }
+
+  const regular = { family: 'Atyp Display', style: 'Regular' };
+  const medium = { family: 'Atyp Display', style: 'Medium' };
+  await Promise.all([regular, medium].map(font => figma.loadFontAsync(font)));
+
+  const before = [section.width, section.height, section.y];
+  const originalCopy = [heading.characters, body.characters];
+  const width = section.width - section.paddingLeft - section.paddingRight;
+  const cellWidth = width / spec.cells.length;
+  const gridHeight = 167;
+  const lineColor = 'DAE2EE';
+  const children = [
+    { name: 'Top rule', x: 0, y: 0, w: width, h: 1, fill: lineColor },
+    { name: 'Bottom rule', x: 0, y: gridHeight - 1, w: width, h: 1, fill: lineColor }
+  ];
+  for (const [index, [title, caption]] of spec.cells.entries()) {
+    const x = index * cellWidth;
+    const inset = index === 0 ? 0 : 24;
+    if (index > 0) children.push({ name: 'Column rule', x, y: 1, w: 1, h: gridHeight - 2, fill: lineColor });
+    children.push({
+      name: title, x, y: 0, w: cellWidth, h: gridHeight,
+      children: [
+        { name: 'Capability', value: title, x: inset, y: 53, w: cellWidth - inset - 16, size: 20, color: '081532', medium: true },
+        { name: 'Scope', value: caption, x: inset, y: 89, w: cellWidth - inset - 16, size: 14, color: '45556C' }
+      ]
+    });
+  }
+
+  const staging = figma.createFrame();
+  try {
+    const grid = draw({ name: 'Platform capabilities', x: 0, y: 0, w: width, h: gridHeight, children }, staging, regular, medium);
+    grid.setPluginData('inspiration-urls', JSON.stringify(spec.sources));
+    grid.setPluginData('inspiration-node-ids', JSON.stringify(spec.referenceNodes));
+
+    oldArt.visible = false;
+    section.layoutMode = 'VERTICAL';
+    section.itemSpacing = 56;
+    section.counterAxisAlignItems = 'MIN';
+    intro.layoutMode = 'HORIZONTAL';
+    intro.itemSpacing = 64;
+    intro.counterAxisAlignItems = 'CENTER';
+    heading.resize(384, heading.height);
+    heading.layoutSizingHorizontal = 'FIXED';
+    heading.layoutSizingVertical = 'HUG';
+    body.resize(680, body.height);
+    body.layoutSizingHorizontal = 'FIXED';
+    body.layoutSizingVertical = 'HUG';
+    intro.resize(width, 107);
+    intro.layoutSizingHorizontal = 'FILL';
+    intro.layoutSizingVertical = 'FIXED';
+    section.insertChild(1, grid);
+    section.layoutSizingHorizontal = 'FILL';
+    section.layoutSizingVertical = 'HUG';
+
+    const after = [section.width, section.height, section.y];
+    if (JSON.stringify(before) !== JSON.stringify(after) ||
+        heading.characters !== originalCopy[0] || body.characters !== originalCopy[1]) {
+      throw new Error('Section bounds or original copy changed.');
+    }
+    return {
+      section: section.id, grid: grid.id, bounds: after, title: heading.characters,
+      labels: grid.findAll(node => node.type === 'TEXT' && node.name === 'Capability').map(node => node.characters),
+      sourceNodes: spec.referenceNodes
+    };
+  } finally {
+    staging.remove();
+  }
+}
+
+operations.apply_editorial_capabilities = async function (manifestPath, outputPath) {
+  const spec = JSON.parse(fs.readFileSync(manifestPath, 'utf8').replace(/^\uFEFF/, ''));
+  const result = await runFigmaCode(
+    '(' + applyEditorialCapabilities.toString() + ')(' + JSON.stringify(spec) + ',' + drawIllustrativeNode.toString() + ')', 90000
+  );
+  console.log(JSON.stringify(result, null, 2));
+  if (outputPath) {
+    const png = await runFigmaCode(
+      '(async () => figma.base64Encode(await (await figma.getNodeByIdAsync(' +
+      JSON.stringify(spec.section) + ')).exportAsync({ format: "PNG" })))()', 45000
+    );
+    fs.writeFileSync(outputPath, Buffer.from(png, 'base64'));
+  }
+};
+
+
+
+async function applyMediaDownloadDirectory(spec, draw) {
+  const load = id => figma.getNodeByIdAsync(id);
+  const [section, catalog, ...columns] = await Promise.all([spec.section, spec.catalog, ...spec.columns].map(load));
+  const rows = await Promise.all(spec.rows.map(row => Promise.all(row.map(load))));
+  if (!section || catalog?.parent !== section || columns.some(column => column?.parent !== catalog) ||
+      rows.some(([row, information, button, artwork]) => !row || !columns.includes(row.parent) ||
+        information?.parent !== row || button?.parent !== row || !artwork)) {
+    throw new Error('Media asset structure no longer matches the manifest.');
+  }
+
+  const originalLinks = rows.map(([, , button]) => JSON.stringify(button.reactions));
+  const originalText = rows.map(([, information]) => information.findAll(node => node.type === 'TEXT').map(node => node.characters));
+  const staging = figma.createFrame();
+  try {
+    const previews = rows.map(([, , , artwork], index) => {
+      const preview = draw({
+        name: 'Asset preview', x: 0, y: 0, w: 176, h: 72, r: 6,
+        fill: index === 0 ? '101F3A' : 'F6F8FB', stroke: index === 0 ? '223857' : 'E3E9F2', children: []
+      }, staging);
+      const sample = artwork.clone();
+      preview.appendChild(sample);
+      const maxWidth = index === 0 ? 104 : 132;
+      sample.visible = true;
+      sample.rotation = 0;
+      sample.rescale(Math.min(maxWidth / sample.width, 58 / sample.height));
+      sample.x = (preview.width - sample.width) / 2;
+      sample.y = (preview.height - sample.height) / 2;
+      return preview;
+    });
+
+    const width = catalog.width;
+    const rule = [{ type: 'SOLID', color: { r: 0.855, g: 0.886, b: 0.933 } }];
+    catalog.layoutMode = 'VERTICAL';
+    catalog.itemSpacing = 0;
+    rows.forEach(([row, information, button], index) => {
+      catalog.appendChild(row);
+      for (const child of row.children) {
+        if (child !== information && child !== button) child.visible = false;
+      }
+      row.insertChild(1 + row.children.indexOf(information), previews[index]);
+      row.layoutMode = 'HORIZONTAL';
+      row.counterAxisAlignItems = 'CENTER';
+      row.primaryAxisAlignItems = 'MIN';
+      row.itemSpacing = 32;
+      row.paddingTop = row.paddingBottom = row.paddingLeft = row.paddingRight = 0;
+      row.fills = [];
+      row.effects = [];
+      row.strokes = rule;
+      row.strokeTopWeight = index === 0 ? 1 : 0;
+      row.strokeBottomWeight = 1;
+      row.strokeLeftWeight = row.strokeRightWeight = 0;
+      row.strokeAlign = 'INSIDE';
+      row.strokesIncludedInLayout = false;
+      row.cornerRadius = 0;
+      row.resize(width, 104);
+      row.layoutSizingHorizontal = 'FILL';
+      row.layoutSizingVertical = 'FIXED';
+      information.layoutSizingHorizontal = 'FILL';
+      information.layoutSizingVertical = 'HUG';
+      previews[index].layoutSizingHorizontal = 'FIXED';
+      previews[index].layoutSizingVertical = 'FIXED';
+    });
+    for (const column of columns) column.visible = false;
+    catalog.layoutSizingHorizontal = 'FILL';
+    catalog.layoutSizingVertical = 'HUG';
+    catalog.name = 'Media asset download directory';
+    catalog.setPluginData('inspiration-urls', JSON.stringify(spec.sources));
+    catalog.setPluginData('inspiration-node-ids', JSON.stringify(spec.references));
+
+    const placed = rows.map(([row, information, button], index) => {
+      const text = information.findAll(node => node.type === 'TEXT').map(node => node.characters);
+      if (JSON.stringify(text) !== JSON.stringify(originalText[index]) ||
+          JSON.stringify(button.reactions) !== originalLinks[index]) throw new Error('Copy or download links changed.');
+      return { id: row.id, text, width: row.width, button: button.id,
+        targetCount: button.reactions.length, preview: previews[index].id,
+        buttonX: button.x };
+    });
+    return { section: section.id, width: section.width, height: section.height, rows: placed };
+  } finally {
+    staging.remove();
+  }
+}
+
+operations.apply_media_download_directory = async function (manifestPath, outputPath) {
+  const spec = JSON.parse(fs.readFileSync(manifestPath, 'utf8').replace(/^\uFEFF/, ''));
+  const result = await runFigmaCode(
+    '(' + applyMediaDownloadDirectory.toString() + ')(' + JSON.stringify(spec) + ',' + drawIllustrativeNode.toString() + ')', 90000
+  );
+  console.log(JSON.stringify(result, null, 2));
+  if (outputPath) {
+    const png = await runFigmaCode(
+      '(async () => figma.base64Encode(await (await figma.getNodeByIdAsync(' +
+      JSON.stringify(spec.section) + ')).exportAsync({ format: "PNG" })))()', 45000
+    );
+    fs.writeFileSync(outputPath, Buffer.from(png, 'base64'));
+  }
+};
+
+
+
+async function applyEditorialContact(spec) {
+  const load = id => figma.getNodeByIdAsync(id);
+  const [section, panel, column, title, body, button, titleSource, bodySource, linkVariant] = await Promise.all(
+    [spec.section, spec.panel, spec.column, spec.title, spec.body, spec.button,
+     spec.titleSource, spec.bodySource, spec.linkVariant].map(load)
+  );
+  if (!section || panel?.parent !== section || column?.parent !== panel ||
+      title?.parent !== column || body?.parent !== column || button?.parent !== panel ||
+      linkVariant?.type !== 'INSTANCE') throw new Error('The existing contact block has changed.');
+
+  const priorReactions = JSON.stringify(button.reactions);
+  const destination = button.reactions[0]?.actions[0]?.url;
+  const variant = linkVariant.componentProperties.Variant?.value;
+  const size = linkVariant.componentProperties.Size?.value;
+  if (!destination?.startsWith('mailto:') || !variant || !size) throw new Error('Missing existing address or link style.');
+  const address = destination.slice('mailto:'.length);
+
+  button.setProperties({ Variant: variant, Size: size, 'Label#462:0': address });
+  if (JSON.stringify(button.reactions) !== priorReactions) throw new Error('The email action changed.');
+  button.name = 'Press email';
+
+  const before = [section.width, section.height, section.y];
+  panel.insertChild(panel.children.indexOf(column), title);
+  column.appendChild(button);
+  panel.name = 'Press contact · Editorial row';
+  panel.fills = [];
+  panel.strokes = [{ type: 'SOLID', color: { r: 0.855, g: 0.886, b: 0.933 } }];
+  panel.strokeTopWeight = 1;
+  panel.strokeBottomWeight = panel.strokeLeftWeight = panel.strokeRightWeight = 0;
+  panel.strokeAlign = 'INSIDE';
+  panel.strokesIncludedInLayout = false;
+  panel.cornerRadius = 0;
+  panel.paddingLeft = panel.paddingRight = 0;
+  panel.paddingTop = panel.paddingBottom = 0;
+  panel.counterAxisAlignItems = 'CENTER';
+  panel.primaryAxisAlignItems = 'MIN';
+  panel.itemSpacing = 64;
+
+  title.resize(384, title.height);
+  title.layoutSizingHorizontal = 'FIXED';
+  title.layoutSizingVertical = 'HUG';
+  title.fills = titleSource.fills;
+  body.fills = bodySource.fills;
+  body.resize(600, body.height);
+  body.layoutSizingHorizontal = 'FILL';
+  body.layoutSizingVertical = 'HUG';
+  column.resize(600, column.height);
+  column.layoutSizingHorizontal = 'FIXED';
+  column.layoutSizingVertical = 'HUG';
+  column.itemSpacing = 12;
+
+  panel.setPluginData('inspiration-url', spec.source);
+  panel.setPluginData('inspiration-node-id', spec.reference);
+  const after = [section.width, section.height, section.y];
+  if (JSON.stringify(before) !== JSON.stringify(after)) throw new Error('Unexpected contact section bounds.');
+  return { section: section.id, bounds: after, address, destination, title: title.characters, body: body.characters };
+}
+
+operations.apply_editorial_contact = async function (manifestPath, outputPath) {
+  const spec = JSON.parse(fs.readFileSync(manifestPath, 'utf8').replace(/^\uFEFF/, ''));
+  const result = await runFigmaCode('(' + applyEditorialContact.toString() + ')(' + JSON.stringify(spec) + ')', 45000);
+  console.log(JSON.stringify(result, null, 2));
+  if (outputPath) {
+    const png = await runFigmaCode(
+      '(async () => figma.base64Encode(await (await figma.getNodeByIdAsync(' +
+      JSON.stringify(spec.section) + ')).exportAsync({ format: "PNG" })))()', 45000
+    );
+    fs.writeFileSync(outputPath, Buffer.from(png, 'base64'));
+  }
+};
+
+
+
+function whiteHeroBackdropSvg(width, height, motif) {
+  const geometry = {
+    payroll: [0.25, 0.78, 'ledger', 'B0C8F5'],
+    workspace: [0.50, 0.76, 'panels', 'BBCEFA'],
+    security: [0.75, 0.49, 'brackets', 'C1D5F4'],
+    customers: [0.50, 0.62, 'gallery', 'C1D4F7'],
+    cards: [0.24, 0.70, 'stack', 'CAD9F5'],
+    cycle: [0.74, 0.55, 'rings', 'B7D5F9'],
+    speakers: [0.72, 0.51, 'stage', 'D0CAF7'],
+    broadcast: [0.76, 0.30, 'broadcast', 'BDCDF8'],
+    research: [0.77, 0.52, 'map', 'B5CEF4'],
+    publication: [0.72, 0.50, 'bars', 'BFD2F8']
+  };
+  const [cx, cy, pattern, tint] = geometry[motif];
+  const marks = {
+    ledger: '<path d="M84 698H576M84 730H552M84 762H518M145 685V780M290 685V780M435 685V780"/>',
+    panels: '<rect x="85" y="515" width="415" height="340" rx="32"/><rect x="938" y="555" width="415" height="340" rx="32"/><path d="M112 564H472M963 606H1327"/>',
+    brackets: '<path d="M925 211v-36h36m324 36v-36h-36M925 501v36h36m324-36v36h-36"/><rect x="971" y="219" width="268" height="272" rx="28"/><rect x="997" y="245" width="216" height="220" rx="24"/>',
+    gallery: '<path d="M80 319H1360M80 800H1360M80 298V826M396 298V826M1044 298V826M1360 298V826"/>',
+    stack: '<rect x="78" y="160" width="270" height="184" rx="18"/><rect x="112" y="198" width="270" height="184" rx="18"/><path d="M128 240H332M128 262H310"/>',
+    rings: '<circle cx="1080" cy="422" r="290"/><circle cx="1080" cy="422" r="340"/><circle cx="1080" cy="422" r="390"/>',
+    stage: '<path d="M690 610A345 345 0 1 1 1380 610M730 610A305 305 0 1 1 1340 610M770 610A265 265 0 1 1 1300 610"/>',
+    broadcast: '<circle cx="1177" cy="272" r="90"/><circle cx="1177" cy="272" r="126"/><circle cx="1177" cy="272" r="162"/><path d="M1020 272h314m-157-157v314"/>',
+    map: '<path d="M795 650L875 600L940 620L1020 564L1135 600L1235 545L1370 580M795 700L885 665L948 680L1020 623L1137 663L1240 605L1370 643M875 600L885 665M940 620L948 680M1020 564V623M1135 600L1137 663M1235 545L1240 605"/><circle cx="1020" cy="623" r="4"/><circle cx="1235" cy="545" r="4"/>',
+    bars: '<path d="M760 745H1360M780 250V745M820 745V610H895V745M925 745V552H1000V745M1030 745V484H1105V745M1135 745V392H1210V745M1240 745V320H1315V745"/>'
+  };
+  const photo = motif === 'cards';
+  const fadeStart = motif === 'payroll' ? 0.50 : 0.43;
+  const fadeEnd = motif === 'payroll' ? 0.66 : 0.68;
+  const fade = photo ? '<rect width="1440" height="888" fill="url(#seam)"/>' : '';
+  return '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height +
+    '" viewBox="0 0 1440 888" preserveAspectRatio="none"><defs>' +
+    '<radialGradient id="wash"><stop stop-color="#' + tint + '" stop-opacity=".42"/><stop offset=".60" stop-color="#' +
+    tint + '" stop-opacity=".20"/><stop offset="1" stop-color="#' + tint + '" stop-opacity="0"/></radialGradient>' +
+    '<linearGradient id="seam"><stop stop-color="#FFF"/><stop offset="' + fadeStart +
+    '" stop-color="#FFF"/><stop offset="' + fadeEnd + '" stop-color="#FFF" stop-opacity="0"/></linearGradient></defs>' +
+    fade + '<ellipse cx="' + cx * 1440 + '" cy="' + cy * 888 + '" rx="' + (photo ? 391 : 560) +
+    '" ry="346" fill="url(#wash)"/><g fill="none" stroke="#A3B9E5" stroke-opacity=".34" stroke-width="1.1">' +
+    marks[pattern] + '</g></svg>';
+}
+
+async function applyWhiteWebsiteHero(spec, makeSvg) {
+  const load = id => figma.getNodeByIdAsync(id);
+  const [pageFrame, hero, header, whiteSource, inkSource, bodySource, linkButton] = await Promise.all(
+    [spec.p, spec.h, spec.header, '686:8168', '686:8129', '686:8130', '692:44195'].map(load)
+  );
+  const linkSource = linkButton?.findOne(node => node.type === 'TEXT' && node.name === 'Label');
+  if (!hero || hero.parent !== pageFrame || (!spec.legacy && header?.type !== 'INSTANCE') ||
+      !whiteSource || !inkSource || !bodySource || !linkSource) throw new Error('The hero or design references changed.');
+  if (hero.getPluginData('white-hero-background')) throw new Error('A white background is already applied to ' + hero.name);
+  const [copy, hide, extra, cards, index] = await Promise.all(
+    [spec.copy, spec.hide, spec.extra ?? [], spec.cards ?? [], spec.index ?? []].map(ids => Promise.all(ids.map(load)))
+  );
+  const photo = spec.photo ? await load(spec.photo) : null;
+  const lightSurface = spec.lightSurface ? await load(spec.lightSurface) : null;
+  if ([...copy, ...hide, ...extra, ...cards, ...index].some(node => !node) || (spec.photo && photo?.parent !== hero)) {
+    throw new Error('An expected layer could not be loaded: ' + hero.name);
+  }
+
+  const directText = root => {
+    if (!root.visible || root.type === 'INSTANCE') return [];
+    if (root.type === 'TEXT') return [root];
+    return root.children?.flatMap(directText) ?? [];
+  };
+  const lightLinks = await Promise.all((spec.lightLinks ?? []).map(load));
+  const linkLabels = lightLinks.map(button => button?.findOne(node => node.type === 'TEXT' && node.name === 'Label'));
+  if (linkLabels.some(node => !node)) throw new Error('An expected link label could not be loaded.');
+  const texts = [...copy.flatMap(directText), ...extra, ...index, ...linkLabels];
+  const solid = color => [{ type: 'SOLID', color }];
+  const light = paint => paint.type === 'SOLID' && paint.visible !== false &&
+    .2126 * paint.color.r + .7152 * paint.color.g + .0722 * paint.color.b > .60;
+  const textFill = (node, isLink) => isLink ? linkSource.fills : node.fontSize >= 24 ? inkSource.fills : bodySource.fills;
+  const segments = new Map();
+  for (const text of texts) {
+    if (text.fills === figma.mixed) segments.set(text, text.getStyledTextSegments(['fills','hyperlink','fontName']));
+  }
+  await Promise.all([...segments.values()].flat().map(part => figma.loadFontAsync(part.fontName)));
+
+  if (figma.currentPage.id !== spec.canvasPage) throw new Error('Open the target canvas page first.');
+  const before = [hero.width, hero.height];
+  const backup = texts.map(text => text.characters);
+  const art = figma.createNodeFromSvg(makeSvg(hero.width, hero.height, spec.motif));
+  art.name = 'Light hero background · ' + spec.motif;
+  if (photo && spec.motif === 'payroll') {
+    const width = 562;
+    photo.resize(width, Math.round(photo.height * width / photo.width));
+    photo.x = hero.width - 80 - width;
+    photo.y = Math.round((hero.height - photo.height) / 2) + 34;
+    photo.cornerRadius = 16;
+  }
+  hero.insertChild(photo ? hero.children.indexOf(photo) + (spec.motif === 'payroll' ? 0 : 1) : 0, art);
+  if (hero.layoutMode !== 'NONE') art.layoutPositioning = 'ABSOLUTE';
+  art.resize(before[0], before[1]);
+  art.x = 0;
+  art.y = 0;
+  art.constraints = { horizontal: 'STRETCH', vertical: 'STRETCH' };
+  art.locked = true;
+  hero.fills = whiteSource.fills;
+  for (const old of hide) old.visible = false;
+
+  for (const text of texts) {
+    if (segments.has(text)) {
+      for (const part of segments.get(text)) {
+        if (part.fills.some(light)) text.setRangeFills(part.start, part.end, textFill(text, !!part.hyperlink));
+      }
+    } else if (text.fills.some(light)) {
+      text.fills = textFill(text, linkLabels.includes(text));
+    }
+  }
+  if (spec.legacy) {
+    header.fills = [];
+    for (const vector of header.findAll(node => node.type === 'VECTOR' && node.visible)) {
+      if (Array.isArray(vector.fills) && vector.fills.some(light)) vector.fills = inkSource.fills;
+    }
+    for (const text of texts.filter(node => segments.has(node))) {
+      for (const part of segments.get(text)) {
+        if (part.fills.some(paint => paint.type === 'SOLID' && paint.color.r > .70 && paint.color.b < .36)) {
+          text.setRangeFills(part.start, part.end, linkSource.fills);
+        }
+      }
+    }
+  } else if (spec.headerAppearance || header.componentProperties.Appearance?.value === 'Translucent') {
+    header.setProperties({ Appearance: spec.headerAppearance ?? 'Translucent ink' });
+  }
+  if (lightSurface) lightSurface.fills = solid({ r: .91, g: .94, b: 1 });
+
+  const rule = solid({ r: .84, g: .89, b: .96 });
+  for (const card of cards) {
+    card.fills = solid({ r: .97, g: .98, b: 1 });
+    card.strokes = rule;
+    for (const child of card.children) {
+      if (child.name === 'Fine grain' || child.name.startsWith('Atmosphere ·')) child.visible = false;
+      if (child.name === 'Principle title') child.fills = inkSource.fills;
+      if (child.name === 'Principle description') child.fills = bodySource.fills;
+      if (child.name === 'Principle divider') child.fills = rule;
+    }
+  }
+  if (hero.width !== before[0] || hero.height !== before[1] || texts.some((text, i) => text.characters !== backup[i])) {
+    throw new Error('Hero dimensions or text changed: ' + hero.name);
+  }
+  hero.setPluginData('white-hero-background', art.id);
+  return { hero: hero.id, art: art.id, size: before, page: figma.currentPage.name,
+    header: header.componentProperties?.Appearance?.value, textLayers: texts.length };
+}
+
+operations.apply_white_website_heroes = async function (manifestPath, batchKeys, outputDirectory) {
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8').replace(/^\uFEFF/, ''));
+  const keys = csv(batchKeys);
+  for (const [index, key] of keys.entries()) {
+    const spec = manifest[key];
+    if (!spec) throw new Error('Unknown hero: ' + key);
+    if (!spec.canvasPage) throw new Error('Canvas page is required: ' + key);
+    await send('set_current_page', { pageId: spec.canvasPage }, 15000);
+    const result = await runFigmaCode(
+      '(' + applyWhiteWebsiteHero.toString() + ')(' + JSON.stringify(spec) + ',' + whiteHeroBackdropSvg.toString() + ')', 90000
+    );
+    if (result?.hero !== spec.h) throw new Error('No confirmed canvas change for ' + key);
+    console.log(JSON.stringify({ key, ...result }));
+    if (outputDirectory) {
+      const code = '(async () => figma.base64Encode(await (await figma.getNodeByIdAsync(' +
+        JSON.stringify(spec.h) + ')).exportAsync({ format: "PNG", constraint: { type: "SCALE", value: 0.4 } })))()';
+      const png = await runFigmaCode(code, 45000);
+      fs.writeFileSync(path.join(outputDirectory, 'white-heroes-after-' + key + '.png'), Buffer.from(png, 'base64'));
+    }
+    if (index < keys.length - 1) await new Promise(resolve => setTimeout(resolve, 1450));
+  }
+};
+
+
+
+async function applyInsetPhotoHero(spec, bytes) {
+  const load = id => figma.getNodeByIdAsync(id);
+  const [page, section, header, copy, title, description, actions, next, ...related] = await Promise.all(
+    [spec.page, spec.section, spec.header, spec.copy, spec.title, spec.description, spec.actions, spec.next, ...spec.ctaIds, ...spec.hide].map(load)
+  );
+  if (!section || section.parent !== page || header?.parent !== page || copy?.parent !== section ||
+      title?.parent !== copy || description?.parent !== copy || actions?.parent !== copy ||
+      next?.parent !== page || related.some(node => !node)) throw new Error('The selected hero structure changed.');
+
+  const ctas = related.slice(0, spec.ctaIds.length);
+  const oldDecor = related.slice(spec.ctaIds.length);
+  const prior = [section.width, section.height, next.y];
+  const links = JSON.stringify(ctas.map(button => button.reactions));
+  const originalText = [title.characters, description.characters];
+  const width = section.width - 2 * spec.inset;
+  const height = section.height - spec.inset;
+  if (height < spec.minimum) throw new Error('Existing hero does not fit the required minimum.');
+
+  const image = figma.createImage(figma.base64Decode(bytes));
+  const imageSize = await image.getSizeAsync();
+  const panel = figma.createFrame();
+  panel.name = 'Inset conversation hero';
+  panel.resize(width, height);
+  panel.cornerRadius = 24;
+  panel.clipsContent = true;
+  panel.fills = [{ type: 'IMAGE', scaleMode: 'FILL', imageHash: image.hash }];
+
+  const scrim = figma.createNodeFromSvg(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height +
+    '" viewBox="0 0 ' + width + ' ' + height + '"><defs><linearGradient id="soft">' +
+    '<stop stop-color="#FFFFFF" stop-opacity=".70"/><stop offset=".31" stop-color="#FFFFFF" stop-opacity=".52"/>' +
+    '<stop offset=".42" stop-color="#FFFFFF" stop-opacity=".24"/><stop offset=".56" stop-color="#FFFFFF" stop-opacity="0"/>' +
+    '</linearGradient></defs><rect width="' + width + '" height="' + height + '" fill="url(#soft)"/></svg>'
+  );
+  panel.appendChild(scrim);
+  scrim.name = 'Soft light behind headline';
+  scrim.x = 0;
+  scrim.y = 0;
+  scrim.constraints = { horizontal: 'STRETCH', vertical: 'STRETCH' };
+  scrim.locked = true;
+
+  section.paddingTop = section.paddingLeft = section.paddingRight = spec.inset;
+  section.paddingBottom = 0;
+  section.counterAxisAlignItems = 'MIN';
+  section.insertChild(0, panel);
+  panel.layoutSizingHorizontal = 'FILL';
+  panel.layoutSizingVertical = 'FIXED';
+  panel.minHeight = spec.minimum;
+
+  for (const layer of oldDecor) layer.visible = false;
+  panel.appendChild(copy);
+  copy.counterAxisAlignItems = 'MIN';
+  copy.resize(spec.copyWidth, copy.height);
+  copy.layoutSizingVertical = 'HUG';
+  for (const [layer, targetWidth] of [[title, spec.copyWidth], [description, spec.bodyWidth]]) {
+    layer.textAlignHorizontal = 'LEFT';
+    layer.resize(targetWidth, layer.height);
+    layer.layoutSizingHorizontal = 'FIXED';
+    layer.layoutSizingVertical = 'HUG';
+  }
+  if (spec.titleStyleSource) {
+    const styleSource = await load(spec.titleStyleSource);
+    await Promise.all([styleSource.fontName, title.fontName].map(font => figma.loadFontAsync(font)));
+    await title.setTextStyleIdAsync(styleSource.textStyleId);
+  }
+  if (spec.equalButtonHeights) {
+    const size = ctas[0].componentProperties.Size.value;
+    for (const button of ctas.slice(1)) button.setProperties({ Size: size });
+  }
+  copy.x = 64;
+  copy.y = spec.copyTop ?? Math.round((height - copy.height) / 2) + 12;
+  copy.constraints = { horizontal: 'MIN', vertical: 'CENTER' };
+
+  panel.appendChild(header);
+  header.setProperties({ Appearance: 'Raised' });
+  header.resize(width, header.height);
+  header.x = 0;
+  header.y = 0;
+  header.constraints = { horizontal: 'STRETCH', vertical: 'MIN' };
+
+  if (JSON.stringify(prior) !== JSON.stringify([section.width, section.height, next.y]) ||
+      JSON.stringify(originalText) !== JSON.stringify([title.characters, description.characters]) ||
+      JSON.stringify(ctas.map(button => button.reactions)) !== links) throw new Error('Unexpected changes to geometry, copy or CTA targets.');
+  return { section: section.id, panel: panel.id, panelBounds: [panel.x, panel.y, panel.width, panel.height],
+    minimum: panel.minHeight, photo: imageSize, header: [header.id,header.parent.id,header.componentProperties.Appearance.value],
+    copy: [copy.x,copy.y,copy.width,copy.height], dest: ctas.map(cta => cta.reactions[0]?.actions[0]?.url) };
+}
+
+operations.apply_inset_photo_hero = async function (manifestPath, imagePath, outputPath) {
+  const spec = JSON.parse(fs.readFileSync(manifestPath, 'utf8').replace(/^\uFEFF/, ''));
+  const bytes = fs.readFileSync(imagePath).toString('base64');
+  const result = await runFigmaCode(
+    '(' + applyInsetPhotoHero.toString() + ')(' + JSON.stringify(spec) + ',' + JSON.stringify(bytes) + ')', 90000
+  );
+  if (result?.section !== spec.section) throw new Error('The canvas did not confirm the photo hero change.');
+  console.log(JSON.stringify(result, null, 2));
+  if (outputPath) {
+    const png = await runFigmaCode(
+      '(async()=>figma.base64Encode(await (await figma.getNodeByIdAsync(' +
+      JSON.stringify(spec.section) + ')).exportAsync({format:"PNG",constraint:{type:"SCALE",value:.75}})))()', 45000
+    );
+    fs.writeFileSync(outputPath, Buffer.from(png, 'base64'));
+  }
+};
+
+
+
+async function applySingleStepConversation(spec) {
+  const load = id => figma.getNodeByIdAsync(id);
+  const [form, details, interest, privacy, submit, sentenceSource, fieldSource] = await Promise.all(
+    [spec.form, spec.details, spec.interest, spec.privacy, spec.submit, spec.sentenceSource, spec.fieldSource].map(load)
+  );
+  if (!form || details?.parent !== form || interest?.type !== 'TEXT' || privacy?.type !== 'TEXT' ||
+      submit?.type !== 'INSTANCE' || sentenceSource?.type !== 'TEXT' || fieldSource?.type !== 'FRAME') {
+    throw new Error('The form or shared styling sources changed.');
+  }
+  if (details.getPluginData('format') === 'single-step-conversation') throw new Error('Conversational rows already exist.');
+  const sourcePlaceholder = fieldSource.children.find(child => child.type === 'TEXT');
+  const sourceUnderline = fieldSource.children.find(child => child.type === 'RECTANGLE');
+  if (!sourcePlaceholder || !sourceUnderline) throw new Error('The shared inline field is missing a placeholder or underline.');
+  await Promise.all([sentenceSource.fontName, sourcePlaceholder.fontName, interest.fontName].map(font => figma.loadFontAsync(font)));
+
+  const privacyState = JSON.stringify([privacy.characters, privacy.getStyledTextSegments(['hyperlink'])]);
+  const submitState = JSON.stringify(submit.reactions);
+  const staging = figma.createFrame();
+  function horizontal(name, parent, gap) {
+    const frame = figma.createFrame();
+    parent.appendChild(frame);
+    frame.name = name;
+    frame.fills = [];
+    frame.layoutMode = 'HORIZONTAL';
+    frame.itemSpacing = gap;
+    frame.primaryAxisSizingMode = 'AUTO';
+    frame.counterAxisSizingMode = 'AUTO';
+    return frame;
+  }
+  function prose(value, parent) {
+    const frame = horizontal(value, parent, 0);
+    frame.paddingTop = 3;
+    const label = sentenceSource.clone();
+    frame.appendChild(label);
+    label.characters = value;
+    label.name = value;
+    label.textAutoResize = 'WIDTH_AND_HEIGHT';
+    return frame;
+  }
+  function inlineField(part, parent) {
+    const wrapper = part.period ? horizontal(part.label + ' and punctuation', parent, 2) : parent;
+    const control = fieldSource.clone();
+    wrapper.appendChild(control);
+    control.name = part.label;
+    const placeholder = control.children.find(child => child.type === 'TEXT');
+    const underline = control.children.find(child => child.type === 'RECTANGLE');
+    placeholder.characters = part.placeholder;
+    placeholder.resize(part.width - 1, placeholder.height);
+    placeholder.layoutSizingVertical = 'HUG';
+    control.resize(part.width, control.height);
+    control.layoutSizingHorizontal = 'FIXED';
+    control.layoutSizingVertical = 'HUG';
+    underline.layoutSizingHorizontal = 'FILL';
+    if (part.period) prose('.', wrapper);
+    return control.id;
+  }
+  try {
+    const fieldIds = [];
+    const rows = spec.rows.map(({ name, parts }) => {
+      const row = horizontal(name, staging, 7);
+      row.resize(details.width, 38);
+      row.primaryAxisSizingMode = 'FIXED';
+      row.layoutWrap = 'WRAP';
+      row.counterAxisSpacing = 4;
+      for (const part of parts) {
+        if (typeof part === 'string') prose(part, row);
+        else fieldIds.push(inlineField(part, row));
+      }
+      row.counterAxisSizingMode = 'AUTO';
+      return row;
+    });
+
+    for (const oldRow of details.children) oldRow.visible = false;
+    for (const row of rows) {
+      details.appendChild(row);
+      row.layoutSizingHorizontal = 'FILL';
+      row.layoutSizingVertical = 'HUG';
+    }
+    details.itemSpacing = 10;
+    details.setPluginData('format', 'single-step-conversation');
+    details.name = 'Conversational business details';
+    interest.characters = 'I’m interested in';
+    interest.fills = sentenceSource.fills;
+    if (sentenceSource.textStyleId && sentenceSource.textStyleId !== figma.mixed) {
+      await interest.setTextStyleIdAsync(sentenceSource.textStyleId);
+    } else {
+      interest.fontName = sentenceSource.fontName;
+    }
+
+    if (JSON.stringify([privacy.characters, privacy.getStyledTextSegments(['hyperlink'])]) !== privacyState ||
+        JSON.stringify(submit.reactions) !== submitState) throw new Error('Privacy copy or submit behavior changed.');
+    return { form: form.id, size: [form.width,form.height], rows: rows.map(row=>[row.name,row.width,row.height]),
+      fieldIds, productPrompt: interest.characters, destination: submit.reactions[0]?.actions[0]?.destinationId };
+  } finally {
+    staging.remove();
+  }
+}
+
+operations.apply_single_step_conversation = async function (manifestPath, outputPath) {
+  const spec = JSON.parse(fs.readFileSync(manifestPath, 'utf8').replace(/^\uFEFF/, ''));
+  const result = await runFigmaCode('(' + applySingleStepConversation.toString() + ')(' + JSON.stringify(spec) + ')', 45000);
+  if (result?.form !== spec.form) throw new Error('The canvas did not confirm the form change.');
+  console.log(JSON.stringify(result, null, 2));
+  if (outputPath) {
+    const png = await runFigmaCode(
+      '(async()=>figma.base64Encode(await (await figma.getNodeByIdAsync(' +
+      JSON.stringify(spec.form) + ')).exportAsync({format:"PNG"})))()', 45000
+    );
+    fs.writeFileSync(outputPath, Buffer.from(png, 'base64'));
+  }
+};
+
+
+
+async function buildSingleSelectForForm(spec) {
+  const load = id => figma.getNodeByIdAsync(id);
+  const [library, product, oldOptions, triggerSource, form, submit, ...labelSources] = await Promise.all(
+    [spec.library, spec.product, spec.options, spec.trigger, spec.form, spec.submit, ...spec.labels].map(load)
+  );
+  if (figma.currentPage.id !== spec.page || library?.type !== 'PAGE' || product?.parent !== form ||
+      oldOptions?.parent !== product || !oldOptions.visible || triggerSource?.type !== 'COMPONENT' ||
+      labelSources.some(node => node?.type !== 'TEXT')) throw new Error('Unexpected dropdown source or destination.');
+  await library.loadAsync();
+  await Promise.all(labelSources.map(node => figma.loadFontAsync(node.fontName)));
+
+  const width = product.width;
+  const height = triggerSource.height;
+  const values = ['Select a product', ...labelSources.map(node => node.characters)];
+  const choices = ['None', 'Embedded Payroll API', 'White-label payroll'];
+  const states = [];
+  const submitBefore = JSON.stringify(submit.reactions);
+  const white = [{ type: 'SOLID', color: { r: 1, g: 1, b: 1 } }];
+  const selected = [{ type: 'SOLID', color: { r: .93, g: .96, b: 1 } }];
+  let set;
+  let placed;
+
+  try {
+    for (const [valueIndex, label] of values.entries()) {
+      for (const open of [false, true]) {
+        const component = figma.createComponent();
+        const rows = [];
+        states.push({ component, rows, valueIndex, open });
+        component.name = 'Value=' + choices[valueIndex] + ', State=' + (open ? 'Open' : 'Closed');
+        component.resize(width, height);
+        component.fills = [];
+        component.clipsContent = false;
+        component.x = valueIndex * (width + 56);
+        component.y = open ? 108 : 0;
+
+        const trigger = triggerSource.createInstance();
+        component.appendChild(trigger);
+        trigger.resize(width, height);
+        trigger.x = trigger.y = 0;
+        trigger.setProperties({ 'Label#752:646': label });
+        states.at(-1).trigger = trigger;
+        if (!open) continue;
+
+        const menu = figma.createFrame();
+        component.appendChild(menu);
+        menu.name = 'Product options';
+        menu.resize(width, 96);
+        menu.x = 0;
+        menu.y = height + 6;
+        menu.cornerRadius = 8;
+        menu.fills = white;
+        menu.strokes = triggerSource.strokes;
+        menu.strokeAlign = 'INSIDE';
+        menu.effects = [{
+          type:'DROP_SHADOW',color:{r:.03,g:.08,b:.20,a:.14},offset:{x:0,y:8},radius:20,spread:0,
+          visible:true,blendMode:'NORMAL'
+        }];
+        for (const [index, source] of labelSources.entries()) {
+          const row = figma.createFrame();
+          menu.appendChild(row);
+          row.name = source.characters;
+          row.fills = valueIndex === index + 1 ? selected : [];
+          row.resize(width - 8, 44);
+          row.cornerRadius = 5;
+          row.x = 4;
+          row.y = 4 + index * 44;
+          const copy = source.clone();
+          row.appendChild(copy);
+          copy.x = 12;
+          copy.y = (row.height - copy.height) / 2;
+          rows.push(row);
+        }
+      }
+    }
+
+    set = figma.combineAsVariants(states.map(state => state.component), figma.currentPage);
+    set.name = 'Select · Early access product';
+    const stateFor = (value, open) => states.find(state => state.valueIndex === value && state.open === open);
+    const change = async (node, destination) => {
+      await node.setReactionsAsync([{ trigger: { type: 'ON_CLICK' }, actions: [{
+        type: 'NODE', destinationId: destination.id, navigation: 'CHANGE_TO', transition: null
+      }] }]);
+    };
+    for (const state of states) {
+      await change(state.trigger, stateFor(state.valueIndex, !state.open).component);
+      for (const [index, row] of state.rows.entries()) await change(row, stateFor(index + 1, false).component);
+    }
+
+    const right = Math.max(0, ...library.children.map(child => child.x + child.width));
+    library.appendChild(set);
+    set.x = right + 160;
+    set.y = 0;
+    placed = stateFor(0,false).component.createInstance();
+    product.insertChild(product.children.indexOf(oldOptions), placed);
+    placed.name = 'Product of interest · Select';
+    placed.layoutSizingHorizontal = 'FILL';
+    placed.layoutSizingVertical = 'FIXED';
+    product.clipsContent = false;
+    form.itemReverseZIndex = true;
+    oldOptions.visible = false;
+
+    if (JSON.stringify(submit.reactions) !== submitBefore || placed.width !== width) {
+      throw new Error('Unexpected change to form width or confirmation action.');
+    }
+    return { field: product.id, instance: placed.id, set: set.id, size: [placed.width,placed.height],
+      options: values.slice(1), states: states.map(state => ({ id: state.component.id,
+        value: values[state.valueIndex], open: state.open,
+        trigger: state.trigger.reactions[0]?.actions[0]?.destinationId,
+        choices: state.rows.map(row => row.reactions[0]?.actions[0]?.destinationId) })) };
+  } catch (error) {
+    if (placed) placed.remove();
+    if (set) set.remove();
+    else for (const state of states) state.component.remove();
+    oldOptions.visible = true;
+    throw error;
+  }
+}
+
+operations.build_single_select_for_form = async function (manifestPath, outputPath) {
+  const spec = JSON.parse(fs.readFileSync(manifestPath, 'utf8').replace(/^\uFEFF/, ''));
+  const result = await runFigmaCode('(' + buildSingleSelectForForm.toString() + ')(' + JSON.stringify(spec) + ')', 90000);
+  if (result?.field !== spec.product) throw new Error('The canvas did not confirm the Select.');
+  console.log(JSON.stringify(result, null, 2));
+  if (outputPath) {
+    const png = await runFigmaCode(
+      '(async()=>figma.base64Encode(await (await figma.getNodeByIdAsync(' +
+      JSON.stringify(spec.form) + ')).exportAsync({format:"PNG"})))()', 45000
+    );
+    fs.writeFileSync(outputPath, Buffer.from(png, 'base64'));
+  }
+};
+
 
 // ─── CLI Entry ────────────────────────────────────────────────────────────────
 

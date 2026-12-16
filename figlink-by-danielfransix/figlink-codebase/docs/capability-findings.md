@@ -85,6 +85,10 @@ These findings come from Figlink `figma_execute` runs on 10 December 2026. The e
 
 On 11 December 2026, Figlink imported 2,680 SVGs into 26 Figma Design frames using one `figma_execute` batch per letter. Pass the original SVG to `figma.createNodeFromSvg` to keep the resulting vector layers editable. Append the imported artwork before turning on Auto Layout. Set padding and spacing, enable horizontal wrap, set horizontal sizing to Fixed, resize to the target width, set `maxWidth`, then set vertical sizing to Hug. Setting the width before padding and wrap left one single-icon frame narrower than its artwork.
 
+### Verify that listed fonts load before building
+
+On 15 December 2026, Figlink 1.2.0 listed Atyp Display Semibold in Figma Design, but a separate `figma_execute` call to load it timed out. The source design's Gilroy SemiBold, Regular and Medium loaded successfully. Check font loads with a short read-only call before a canvas batch. After the first build request timed out, a fresh page read confirmed that its section had not landed. The retry used the source fonts, and exports confirmed editable text rendered on all 12 slides.
+
 A fresh canvas read confirmed the 26 frames, the 1,000 px maximum, and vector artwork in every icon. A representative export showed 14 wrapped rows. Repeat with `import_outline_icons` in [bulk-operations.js](../tools/bulk-operations.js). [Figma layoutWrap API](https://developers.figma.com/docs/plugins/api/properties/nodes-layoutwrap/)
 
 For a companion Filled catalog, `import_filled_icons` accepts the existing Outline section as the layout reference. A live run on 11 December 2026 created a separate section with 26 letter frames and 2,680 main components. A fresh read confirmed matching frame bounds, wrapping, spacing and white fill bindings. A rerun verified all 26 completed frames and created no duplicates.
@@ -121,6 +125,8 @@ The connector rejected scripts over 50,000 characters. For a new document with a
 
 ### Replaceable screenshots in component slots
 
+On 15 December 2026, duplicating an existing master variant produced a regular Frame in place of its Poster Slot. Binding that frame to the existing Slot property did not change its node type. On a fresh variant, createSlot() made a native Slot. Reassigning its slotContentId to the existing shared key and removing the unused auto-created property preserved a single common poster property. In the same build, an intermediate negative stretch inverted two child transforms; explicitly resetting both relative transforms to identity at the required inset fixed the render. Readback verified all nine video card instances had a visible poster within their card bounds.
+
 On 14 December 2026, Figlink migrated customized list rows from native slots to component properties in Figma Design. Capture placed content before replacing the slot and restore each authored override through the new properties. Normalize spacing by instance scale for inherited-row comparisons. Use equivalent ancestor modes and clipping when comparing preview exports. A mixed-style description needed separate prefix and body fields to preserve emphasis. Compact nested badges kept their original height when set to Hug contents after a variant change. Readback verified the displayed content, dimensions, and badge properties across 131 linked rows.
 
 To convert a frame inside a main component into a slot, add a `SLOT` component property with an empty string as the default. Bind the frame through `componentPropertyReferences.slotContentId` using the returned property key. The `slot` and `content` reference keys were rejected in the probe. For a new slot, Figma also documents `component.createSlot()`. [Figma component property guide](https://developers.figma.com/docs/plugins/working-with-component-properties/#add-slot-properties)
@@ -136,6 +142,10 @@ In a fresh test instance, an 800 × 500 screenshot filled a 380 px slot and rend
 On 12 December 2026, assigning a local Effect Style to an authored master linked its normal-size descendants. Some already rescaled instance layers baked in the scaled offsets, blur and spread and kept an empty `effectStyleId`. Assigning the master style directly to two such specimens preserved their rendered geometry but left the field empty. Confirm the source by inspecting the corresponding instance or master layer and multiplying its shadow geometry by the effective `InstanceNode.scaleFactor`. The 97 baked specimen shadows in the audit matched their styled sources. Save the authored recipe once rather than creating a separate style for each preview scale.
 
 ### Audit and bind gradient stops across modes
+
+On 15 December 2026, Figlink 1.2.0 rendered supporting text white even though its solid fill had the correct muted text variable binding. The input SolidPaint still carried white RGB. Initialize the paint RGB from variable.resolveForConsumer(node).value before calling setBoundVariableForPaint. The text readback retained the binding and the corrected hero export rendered the intended dark color.
+
+On 15 December 2026, Figlink 1.2.0 built a soft-fading 1 px grid in Figma Design using open Vector paths. Group short rule segments by calculated opacity into a small set of Vector nodes, preserve the page-wide pitch, and put each fragment in its own clipped frame. A clipped absolute wrapper in an Auto Layout article kept the reading column and contents rail dimensions identical to the original. The export showed the grid fading out toward the article and at the ends of the margin fragments.
 
 On 14 December 2026, Figlink set a shared sheen to run top to bottom in Figma Design. For a rotated layer, project its normalized local coordinates onto the canvas vertical axis using its absolute transform and dimensions. Use a common plot coordinate system when neighboring rotated arcs should share the same highlight. A fresh paint audit checked the projected direction, and Light and Dark exports confirmed horizontal bands across heatmap tiles.
 
@@ -158,6 +168,12 @@ On 12 December 2026, Figlink 1.2.0 moved Design components from a freeform stagi
 A 12 December 2026 Figlink Design edit used combineAsVariants on two existing components, retaining their IDs and the linked prototype instances. Figma moved an existing Boolean property to the new set and issued a new key. Read componentPropertyDefinitions from the set, not an individual variant. Use the set key when binding the matching child in the other variant. Test the Boolean and placement switch on temporary instances, and check existing instance dimensions and reactions after grouping.
 
 On 13 December 2026, Figlink 1.2.0 used `combineAsVariants([regular, bold], frame, index)` to add a native Weight property inside an existing wrapping catalog. Inserting the set at the original component's index preserved catalog order and the Regular master ID. Moving a previously grouped set back into the frame preserved both variant IDs. The catalog's sibling frames needed to be repositioned as their Auto Layout heights changed. Figma PNG exports confirmed the paired layout still wrapped at the original width. Temporary instances switched between both variant IDs with `setProperties({ Weight: 'Bold' })` and the equivalent Regular setting.
+
+On 15 December 2026, Figlink Design converted two authored date tiles into variants and replaced the original frames with linked instances. Binding both variant text layers to shared TEXT properties applied the shared defaults. Capture the original labels before binding and set them on each placed instance. An edited weekday and day survived switching in both directions. Inserting replacements at their original Auto Layout indices produced byte-identical 2× PNG exports of both tiles and their parent rows.
+
+A follow-up with two seven-tile shift cards preserved two intentional typography differences as instance overrides. The nested weekday accepted the source text style through `setTextStyleIdAsync`, and the instance accepted the source top padding. Readback confirmed all fourteen tiles linked to the same set. Both full-card 2× PNG exports matched before and after.
+
+On 15 December 2026, a Design illustration migration matched four drawings by vector paths across pages, including copies with different colors and hidden artwork layers. Linked instances accepted the source root fills and nested vector fill, stroke and visibility overrides. Revealing a vector within a nested group restored the matching group bounds. In Auto Layout, temporarily hide the original while checking the inserted instance at its original index. This let the migration compare both 2× tile exports before removing each original. All 26 replacements matched their original PNGs and resolved to the new component set.
 
 To thicken editable filled icon paths, use a temporary centered stroke with round joins, call `outlineStroke()`, then union and flatten the expanded edge with a copy of the original fill. Restore each layer's paint and opacity and keep clipping masks separate from the expansion. A 0.45 px expansion added to a 1.50 px band measured 1.95 px in a Figma render. The bulk operation keeps variants on a 24 × 24 grid and fits artwork inward when the added edge would otherwise spill outside it.
 
@@ -195,6 +211,8 @@ A 13 December 2026 Figlink Design edit replaced transparent spacer frames with l
 On 13 December 2026, a Figlink Design edit used exposed nested Badge instances and six Boolean visibility references for a reusable table cell. Set `isExposedInstance` on each named Badge in the cell master, then resolve the badges through the cell instance's `exposedInstances` to configure their existing label and tone properties. Badges retained configured labels and tones across plain/banded cell switches. A max width on the nested Badge and a truncating max width on its label let six chips fit on two lines at a 176 px cell width while preserving natural widths for short labels.
 
 In the same Design edit, script calls to resize or bind width on nested chart marks did not change their rendered geometry. A proportional alpha mask using a magnitude preset instance and a separate color instance scaled with the table width. Expose the configured chart plot inside the cell and define the series controls on the plot set, so those controls are absent from simpler table cells. Compare visible plot geometry after regrouping and explicitly check the absolute baseline height. A conversion of an Auto Layout plot retained the bar positions but shrank the baseline to 1 px until its plot master height was restored to 64 px.
+
+On 15 December 2026, a Figlink Design edit extended text-only Segment tab variants with default-on labels, default-off icons, and an instance-swap property. Swapping an icon can change the rendered child name. Read the child through its mainComponent property reference and check its visibility instead of matching its name. Set imported SVG artwork constraints to SCALE in both directions for compact instance swaps, and bind existing fills and strokes independently so stroke-only paths stay hollow. Rendered 16 px icons and read-back navigation confirmed the two segments still switched screens.
 
 ### Link editable text to a node in the same file
 
@@ -235,6 +253,8 @@ In a 12 December 2026 Figlink Design token consolidation, getVariableByIdAsync s
 
 On 14 December 2026, a Figlink Design variable audit found live bindings on nested instance layers that an authored-layer scan had missed. Read InstanceNode.overrides and resolve its reported descendant IDs in bounded batches, then inspect the returned nodes for variable bindings. Report unresolved IDs and distinguish a binding on an overridden layer from an override of that binding field. A follow-up read found six additional semantic roles in use. This method checks the current file and does not locate downstream library consumers.
 
+In a 15 December 2026 Figlink Design batch, direct getNodeByIdAsync lookups of an instance descendant rejected after 10 seconds while the surrounding authored-node reads succeeded. Reading the parent instance by ID and locating the child with findOne worked. The batch then verified theme paints and rendered exports across the selected pages.
+
 ### Auto layout setup order
 
 - Set both sizing axes explicitly when creating a frame that should hug its children. A 10 December 2026 Design build left the counter axis fixed at 100 px when it relied on `layoutMode` alone. Set `primaryAxisSizingMode` and `counterAxisSizingMode` to `AUTO` after the final `resize()`, which can leave an axis fixed.
@@ -244,6 +264,8 @@ On 14 December 2026, a Figlink Design variable audit found live bindings on nest
 - When converting an existing manual frame, record its dimensions and child positions before enabling Auto Layout. In the 11 December 2026 Design test, enabling layout expanded some frames from their former child positions. Restore the measured dimensions after applying flow and absolute positioning, then set the intended hug axes. For an artwork-only frame, clear padding before restoring its dimensions so the vector composition keeps its scale.
 - In the 10 December 2026 build, setting a nested instance's text to `FILL` let it wrap. Apply that override to the instance that needs wrapping; changing the master collapsed its hugging parents.
 
+- On 15 December 2026, an inside 1 px stroke on a hugging horizontal Auto Layout frame increased its height by 2 px with strokes included in layout. Setting `strokesIncludedInLayout = false` preserved the outline, restored the section height, and kept the original padding in the Figlink Design export.
+
 ### Script staging and node lifecycle
 
 A 10 December 2026 Figma Design build found that nodes reject custom fields such as `node.__w`. Keep script metadata in separate JavaScript objects. `createInstance()` inserted each instance on the current page, including unused warm-up instances. Appending a node to a new parent retained its local x/y rather than its page position. Record geometry before reparenting, then restore the intended placement.
@@ -252,12 +274,15 @@ Build long scripts in stages, checking a render after parts and again after comp
 
 ### Translucent paint and focus rings
 
+- On 15 December 2026, Figlink 1.2.0 rendered native monotone NOISE as fine grain on an opaque gradient backing rectangle inside a Design component. A lightly transparent rectangle above a separate fill rendered little visible grain. Move the gradient fills onto the textured backing, below the editable content, and confirm the texture in an enclosing-frame export. In the same pilot, a swapped instance carried its old Thumbnail slot fill into a master with an empty slot fill. Clearing that placed slot fill let the shared background show continuously.
+
 - On 14 December 2026, Figlink 1.2.0 applied a shared bar gradient and sharp inner shadows to the painted arcs of a stepped donut. Compose the gradient's axes with each arc's relative rotation around the normalized center so the sheen faces the same direction across arcs. Keep the semantic base fills and the existing stripe mask. Figma exports verified the finish in Light and Dark, and fresh reads confirmed all 12 chart instances inherited it.
 
 - On 14 December 2026, Figlink 1.2.0 found a speckled diagonal seam in a transparent Design badge that inherited a gradient overlay from a filled variant. The PNG export also showed an opaque wedge. Removing both inner shadows on a temporary copy left the diagonal artifact. Hiding the gradient overlay removed it in Light and Dark exports and kept the linked badge's outline, inset edges and text. Audit nested copies after changing the source badge instance. One dashboard inherited a saved visibility override and needed the same scoped visibility change.
 - A separate inset-outline badge defect came from component-level inner shadows affecting the label on a transparent surface. Moving the stroke and effects to an absolute, stretch-constrained border rectangle isolated the label from both shadows. Keeping the original component stroke at zero opacity preserved stroke-inclusive Auto Layout sizing. Enlarged exports showed clean glyphs, and all 48 linked badges inherited a border with matching dimensions.
 
 - A variable-bound solid paint rendered opaque when the script set `opacity` on that paint. A plain solid paint with explicit opacity produced the intended translucency in that build.
+- On 15 December 2026, Figlink 1.2.0 in Figma Design restored translucent fills and strokes by binding COLOR variables that already carried alpha. Use setBoundVariableForPaint on the existing SolidPaint and assign it back without overriding its opacity. The master and its linked instance reported 12% fill and 20% stroke, and an enclosing hero export showed the backdrop through the bar with its blur and white labels intact.
 - In Figma Design on 11 December 2026, Figlink could bind the opaque stop of an editable gradient using `gradientStops[].boundVariables.color`. The fading stops used the same RGB values with explicit alpha, and the whole gradient used paint opacity to control its strength. Fresh reads confirmed the variable binding and enclosing-frame exports showed the expected fade.
 - An inner shadow applied to a button frame obscured parts of the focus ring inside it. Moving the fill, stroke and shadow to a sibling surface rectangle preserved the ring. Capture a parent with enough padding to see any ring drawn outside the button's bounds.
 - On 12 December 2026, a Figlink `figma_execute` run applied native `NOISE` and `INNER_SHADOW` effects to an absolute surface rectangle behind the text in six Design frames. A negative vertical offset on the inner shadow created a crisp lower edge. The card bounds and text positions matched the pre-edit read, and the effects rendered in both a detail export and the enclosing hero. [Figma effect API](https://developers.figma.com/docs/plugins/api/Effect/)
@@ -272,9 +297,13 @@ The Figlink lookup returned no remote matches by name. A library search that ret
 
 ### Translate browser glass surfaces into editable layers
 
+On 15 December 2026, Figlink 1.2.0 applied the native GLASS effect to four Figma Design frames through their effects arrays, alongside a subtle drop shadow and translucent gradient paint. The effect read back with its refraction, depth, light angle, light intensity, dispersion and frost radius. Figma exported the glass rims and shadows in context. Saving the exact original paints and effects as node plugin data before the edit let four temporary clones restore the original style, including paint variable bindings, on readback.
+
 A captured CSS `mask-composite: exclude` ring became a filled shape when its mask was omitted. Keep the ring layer clipped to the outer rounded frame, then place an inset rectangle in the surface color above the ring and below the content. Set the inset and corner radius from the source. For a white-to-transparent highlight, use white RGB channels at both stops and change alpha. Copying CSS transparent black into the Figma stop darkened the surface. Both repairs were checked in PNG exports from Figlink 1.2.0 on 10 December 2026.
 
 ### Preserve web image placement and SVG colors
+
+On 15 December 2026, a Figlink 1.2.0 Design gallery imported tall Browse desktop screenshots as 2,200-source-pixel JPEG slices. Stack the slices in zero-gap order at a common display width using each slice's original aspect ratio. The native route frames carry a linked source label. Figlink readback verified the image hashes and tile boundaries, and reduced-scale Figma exports showed the screenshots from their headers through their footers. This preserves the captured page across the individual image-fill size limit.
 
 On 10 December 2026, `createNodeFromSvg` dropped embedded raster images in a Figma Design build. Decode a base64 raster and use an image fill instead. The tested WebP import was unsupported; converting it to PNG allowed the image fill.
 
@@ -285,6 +314,8 @@ On 13 December 2026, a Figma Design frame exported with three blank image rectan
 ### Check artwork blend modes over the real background
 
 On 11 December 2026, a masked group exported blue by itself in Figlink 1.2.0 in Figma Design. Exporting the enclosing frame with `exportAsync({ format: 'PNG', contentsOnly: false })` showed that an ellipse using `COLOR_BURN` rendered cyan over the actual backdrop. Switching the ellipse to `NORMAL` kept its bound blue fill. Check both the artwork and its enclosing frame when the artwork uses a backdrop-dependent blend mode.
+
+On 15 December 2026, Figlink 1.2.0 cloned a group of brushed Design vectors and replaced the cloned vectors' solid stroke paints. The dry-brush edges rendered in both enclosing-frame exports. A fresh read verified that the original brush groups and foreground layers kept their IDs and geometry.
 
 ### Draw native vectors from path data
 
@@ -329,6 +360,8 @@ To extend an editable fixed-pitch dot grid across a resizable sheet, measure the
 For a transparent fade on scrollable content over artwork, place an alpha mask and the scroll frame inside a clipped wrapper. On the PaidGuide test, a scroll frame with its own Clip content enabled exported past the mask. Clip the wrapper instead and leave the inner frame set to vertical overflow. Apply stretch constraints to the mask and viewport, pin the fade band to the mask bottom, and add at least that much bottom padding to the scroll content. Pixel comparison confirmed the thin bubble edge disappeared. The scroll configuration read back, and Present scrolling was not exercised in this check.
 
 On 13 December 2026, the same mask structure worked for horizontal pay details nested in a vertical scroller. The mask fades the last nine percent of the viewport. The wide track has 32 px of blank end padding, allowing the last metric to clear the fade at the simulated end position. Light and Dark exports at 390 and 360 px verified the fades and visible metric values. Native horizontal overflow was read back; Present touch scrolling was not exercised.
+
+On 15 December 2026, a Figma Design carousel used an animated track inside a stationary clipped viewport with a two-sided alpha mask. Repeating the source cards across an exact layout period made the first and last playback states pixel-identical. Linear Smart Animate transitions between timed component variants moved the track upward. The final variant used an instant reset. A separate paused variant showed the original two cards fully visible and resumed autoplay on Play. Figlink readback confirmed the timing and links, and Figma Present verified movement and the playback controls through OpenCode Browse.
 
 ### Fill a horizontal rail until its controls reach minimum width
 
