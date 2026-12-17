@@ -12585,6 +12585,413 @@ operations.build_single_select_for_form = async function (manifestPath, outputPa
 };
 
 
+
+async function buildResponsiveDashboardCopies(entries, options) {
+  const get = id => figma.getNodeByIdAsync(id);
+  const [mobile, surface, menuSource, buttonSource, semantic, prototype] = await Promise.all([
+    get(options.mobile), get(options.surface), get(options.menuSource), get(options.buttonSource),
+    figma.variables.getVariableCollectionByIdAsync(options.semantic),
+    figma.variables.getVariableCollectionByIdAsync(options.prototype)
+  ]);
+  if (figma.currentPage.id !== options.page || !mobile || !surface || !semantic || !prototype) {
+    throw new Error('The dashboard source, variable collections or Templates page could not be resolved.');
+  }
+
+  const viewportWidth = mobile.width - mobile.paddingLeft - mobile.paddingRight;
+  const shellParts = mobile.children.filter(node => node.type === 'INSTANCE');
+  if (shellParts.length !== 3 || viewportWidth <= 0) throw new Error('The linked mobile shell changed.');
+  const iconCatalog = await get(options.iconCatalog);
+  if (!iconCatalog) throw new Error('The icon catalog could not be resolved.');
+  let menuGlyph = iconCatalog.children.find(node => node.type === 'COMPONENT' && node.name === 'MoreH · Outline');
+  if (!menuGlyph) {
+    menuGlyph = figma.createComponent();
+    iconCatalog.appendChild(menuGlyph);
+    menuGlyph.name = 'MoreH · Outline';
+    menuGlyph.description = 'Reicon Outline horizontal overflow glyph.';
+    menuGlyph.resizeWithoutConstraints(24, 24);
+    menuGlyph.fills = [];
+    const shape = figma.createNodeFromSvg(options.menuArtwork);
+    menuGlyph.appendChild(shape);
+    shape.constraints = { horizontal: 'SCALE', vertical: 'SCALE' };
+  }
+  const plans = [];
+  for (const entry of entries) {
+    const [lightRow, darkRow, source] = await Promise.all([...entry.row.map(get), get(entry.panels[0])]);
+    if (lightRow?.type !== 'SECTION' || darkRow?.type !== 'SECTION' || !source) {
+      throw new Error('A source is missing for ' + entry.name);
+    }
+    plans.push({ entry, lightRow, darkRow, source });
+  }
+
+  function makeFrame(name, parent, mode = 'NONE') {
+    const frame = figma.createFrame();
+    parent.appendChild(frame);
+    frame.name = name;
+    frame.fills = [];
+    frame.clipsContent = false;
+    if (mode !== 'NONE') {
+      frame.layoutMode = mode;
+      frame.primaryAxisSizingMode = 'AUTO';
+      frame.counterAxisSizingMode = 'FIXED';
+    }
+    return frame;
+  }
+
+  function fixed(node, width, height = node.height) {
+    node.minWidth = null;
+    node.maxWidth = null;
+    node.resizeWithoutConstraints(width, Math.max(1, height));
+    if (node.parent.layoutMode && node.parent.layoutMode !== 'NONE' && node.layoutPositioning !== 'ABSOLUTE') {
+      node.layoutSizingHorizontal = 'FIXED';
+    }
+  }
+
+  function addFadeViewport(node, width, inset = 0) {
+    const parent = node.parent;
+    const index = parent.children.indexOf(node);
+    const viewport = makeFrame(node.name + ' · horizontal scroll', parent);
+    parent.insertChild(index, viewport);
+    const span = width + 2 * inset;
+    viewport.resizeWithoutConstraints(span, node.height);
+    viewport.clipsContent = true;
+    const scroll = makeFrame('Horizontal scroll', viewport);
+    scroll.resizeWithoutConstraints(span, node.height);
+    scroll.overflowDirection = 'HORIZONTAL';
+    const mask = figma.createRectangle();
+    viewport.insertChild(0, mask);
+    mask.name = 'Trailing edge fade · start';
+    mask.resizeWithoutConstraints(span, node.height);
+    mask.fills = [{
+      type: 'GRADIENT_LINEAR', gradientTransform: [[1, 0, 0], [0, 1, 0]],
+      gradientStops: [
+        { position: 0, color: { r: 1, g: 1, b: 1, a: 1 } },
+        { position: (span - 22) / span, color: { r: 1, g: 1, b: 1, a: 1 } },
+        { position: 1, color: { r: 1, g: 1, b: 1, a: 0 } }
+      ]
+    }];
+    mask.isMask = true;
+    mask.maskType = 'ALPHA';
+    const track = makeFrame('Content track', scroll);
+    track.resizeWithoutConstraints(node.width + inset + 32, node.height);
+    track.appendChild(node);
+    node.x = inset;
+    node.y = 0;
+    if (inset) viewport.layoutAlign = 'INHERIT';
+    return viewport;
+  }
+
+  const textProperties = node => Object.entries(node.componentProperties || {})
+    .filter(([, prop]) => prop.type === 'TEXT');
+  function setLabel(node, label) {
+    const key = textProperties(node).find(([k]) => /label|value/i.test(k))?.[0];
+    if (key) node.setProperties({ [key]: label });
+  }
+  function isControl(node) {
+    if (!node.visible || node.type !== 'INSTANCE' || node.height < 32) return false;
+    return !/breadcrumb|divider|separator|panel surface|segmented control/i.test(node.name);
+  }
+
+  async function setOpen(trigger, variable, value) {
+    await trigger.setReactionsAsync([{
+      trigger: { type: 'ON_CLICK' },
+      actions: [{ type: 'SET_VARIABLE', variableId: variable.id, variableValue: { type: 'BOOLEAN', resolvedType: 'BOOLEAN', value } }]
+    }]);
+  }
+
+  async function addMenu(row, controls, kind, width, key, variables) {
+    const parent = row.parent;
+    const panel = makeFrame(kind + ' panel', parent, 'VERTICAL');
+    parent.insertChild(parent.children.indexOf(row) + 1, panel);
+    panel.itemSpacing = 4;
+    panel.paddingTop = panel.paddingBottom = panel.paddingLeft = panel.paddingRight = 8;
+    panel.cornerRadius = 8;
+    const panelToken = await figma.variables.getVariableByIdAsync(options.fill);
+    panel.fills = [figma.variables.setBoundVariableForPaint({
+      type: 'SOLID', color: { r: 0, g: 0, b: 0 }
+    }, 'color', panelToken)];
+    fixed(panel, width);
+    panel.layoutSizingVertical = 'HUG';
+
+    const open = (kind === 'Filters' ? buttonSource : menuSource).clone();
+    row.appendChild(open);
+    open.name = kind;
+    if (kind === 'Filters') setLabel(open, kind);
+    else {
+      const property = Object.keys(open.componentProperties).find(name => name.startsWith('Icon#'));
+      if (!property) throw new Error('The linked overflow button no longer exposes its glyph.');
+      open.setProperties({ [property]: menuGlyph.id });
+    }
+    const done = buttonSource.clone();
+    panel.appendChild(done);
+    done.name = 'Close ' + kind;
+    setLabel(done, 'Done');
+    for (const control of controls) {
+      panel.insertChild(panel.children.indexOf(done), control);
+      control.layoutSizingHorizontal = 'FIXED';
+      if (control.width > width - 16) fixed(control, width - 16);
+    }
+    const variable = figma.variables.createVariable(key + '/' + kind + ' ' + variables.length, prototype, 'BOOLEAN');
+    variables.push(variable);
+    variable.scopes = ["ALL_SCOPES"];
+    variable.setValueForMode(prototype.defaultModeId, false);
+    panel.setBoundVariable('visible', variable);
+    await setOpen(open, variable, true);
+    await setOpen(done, variable, false);
+  }
+
+  async function reflow(node, width, context) {
+    if (!node.visible || node.layoutPositioning === 'ABSOLUTE') return;
+    const name = node.name;
+    if (node.type === 'TEXT') {
+      if (node.width > width && node.parent.layoutMode === 'VERTICAL') {
+        addFadeViewport(node, width);
+      }
+      return;
+    }
+    if (node.width <= width + 1 && node.type !== 'FRAME') return;
+    if (node.type === 'INSTANCE') {
+      if (/breadcrumb/i.test(name)) {
+        const main = await node.getMainComponentAsync();
+        if (main?.parent?.type === 'COMPONENT_SET' && node.componentProperties.View) {
+          try { node.setProperties({ View: 'Compact' }); } catch (_) {}
+        }
+        if (node.width > width) {
+          const textLeafs = node.findAll(child => child.type === 'TEXT' && child.visible && child.characters !== '…');
+          if (textLeafs.length > 2) {
+            for (const leaf of textLeafs.slice(1, -1)) {
+              if (node.width <= width) break;
+              const fonts = leaf.getRangeAllFontNames(0, leaf.characters.length);
+              await Promise.all(fonts.map(font => figma.loadFontAsync(font)));
+              leaf.characters = '…';
+            }
+          }
+        }
+        return;
+      }
+      if (/table|legend|date ticket|control/i.test(name) && node.width > width) {
+        addFadeViewport(node, width);
+      } else {
+        fixed(node, width);
+      }
+      return;
+    }
+    if (node.type !== 'FRAME') {
+      if (node.width > width && typeof node.resizeWithoutConstraints === 'function') fixed(node, width);
+      return;
+    }
+
+    let children = node.children.filter(child => child.visible && child.layoutPositioning !== 'ABSOLUTE');
+    const hasHorizontalOverflow = node.layoutMode === 'HORIZONTAL';
+    const track = /candidate pipeline|table columns|candidates table|totals table|comparison table|section tabs|workflow stages|summary metrics|attendance overview|payroll and EWA|details groups|analytics|article carousel|record-status/i.test(name);
+    if (hasHorizontalOverflow && track) {
+      const cards = /metrics|overview|payroll and EWA|details groups|analytics/i.test(name) && !/table|workflow/i.test(name);
+      const inset = Math.min(node.paddingLeft, 16);
+      if (cards) {
+        for (const child of children) {
+          if (child.width > 2 && /FRAME|INSTANCE/.test(child.type)) {
+            const cardWidth = /metrics/.test(name) ? 184 : 270;
+            fixed(child, cardWidth);
+          }
+          if (child.layoutSizingHorizontal === 'FILL') child.layoutSizingHorizontal = 'FIXED';
+        }
+      }
+      const minWidth = children.reduce((sum, child) => sum + child.width, 0) +
+        Math.max(0, children.length - 1) * Math.min(node.itemSpacing, 16);
+      node.primaryAxisAlignItems = 'MIN';
+      node.itemSpacing = Math.min(node.itemSpacing, 16);
+      node.paddingLeft = node.paddingRight = 0;
+      fixed(node, Math.max(width, minWidth));
+      if (node.width > width - 2 * inset + 1) addFadeViewport(node, width - 2 * inset, inset);
+      else node.paddingLeft = node.paddingRight = inset;
+      return;
+    }
+
+    if (node.layoutMode === 'HORIZONTAL' && /title and actions|candidates heading and controls|search and filters|records heading|toolbar/i.test(name)) {
+      const isFilters = /search and filters/i.test(name);
+      const actionGroup = children.find(child => /page actions|header actions|title actions/i.test(child.name) && child.type === 'FRAME');
+      const spacer = children.filter(child => /spac(er|ing)|flexible space|column divider/i.test(child.name));
+      for (const child of spacer) child.remove();
+      const controls = actionGroup ? [...actionGroup.children].filter(isControl) : node.children.filter(child =>
+        isControl(child) && (isFilters ? !/^search$/i.test(child.name) : !/^search candidates$/i.test(child.name))
+      );
+      node.primaryAxisAlignItems = 'SPACE_BETWEEN';
+      node.itemSpacing = 8;
+      if (controls.length >= 1 && (actionGroup || isFilters || /controls|toolbar/i.test(name))) {
+        await addMenu(node, controls, isFilters ? 'Filters' : 'More actions', width, context.key, context.variables);
+        if (actionGroup && !actionGroup.children.length) actionGroup.remove();
+      }
+      const search = node.children.find(child => child.type === 'INSTANCE' && /^search$/i.test(child.name));
+      if (search) fixed(search, Math.min(search.width, width - 106));
+      fixed(node, width);
+      for (const child of node.children) {
+        if (!/page title|role title|title and status/i.test(child.name) || child.type !== 'FRAME') continue;
+        child.layoutWrap = 'WRAP';
+        fixed(child, Math.min(child.width, width - 54));
+        child.layoutSizingVertical = 'HUG';
+        const label = child.children.find(part => part.type === 'TEXT' && part.width > child.width);
+        if (label) {
+          label.textAutoResize = 'HEIGHT';
+          label.resize(child.width, label.height);
+        }
+      }
+      return;
+    }
+
+    if (node.layoutMode === 'VERTICAL') {
+      node.paddingLeft = Math.min(node.paddingLeft, 16);
+      node.paddingRight = Math.min(node.paddingRight, 16);
+      const available = width - node.paddingLeft - node.paddingRight;
+      fixed(node, width);
+      node.layoutSizingVertical = 'HUG';
+      for (const child of children) await reflow(child, available, context);
+      return;
+    }
+
+    if (hasHorizontalOverflow && /split workspace|important events and leave|payroll history and campaign|workforce and employment type|report catalogue/i.test(name)) {
+      node.layoutMode = 'VERTICAL';
+      node.itemSpacing = 12;
+      fixed(node, width);
+      node.layoutSizingVertical = 'HUG';
+      for (const child of children) {
+        if (child.width <= 2 && child.height > 48 && /divider/i.test(child.name)) child.remove();
+        else await reflow(child, width, context);
+      }
+      return;
+    }
+
+    if (hasHorizontalOverflow) {
+      const required = children.reduce((sum, child) => sum + child.width, 0) +
+        Math.max(0, children.length - 1) * Math.min(node.itemSpacing, 12);
+      node.primaryAxisAlignItems = 'MIN';
+      node.itemSpacing = Math.min(node.itemSpacing, 12);
+      node.paddingLeft = node.paddingRight = 0;
+      fixed(node, Math.max(width, required));
+      if (node.width > width + 1) addFadeViewport(node, width);
+      return;
+    }
+
+    if (node.width > width) {
+      if (children.length) addFadeViewport(node, width);
+      else fixed(node, width);
+    }
+  }
+
+  const result = [];
+  for (const { entry, lightRow, darkRow, source } of plans) {
+    const name = entry.name.replace(/^Templates\//, '') + ' · Mobile';
+    const pair = [lightRow, darkRow].map(row => row.children.find(node => node.name === name));
+    if (pair.some(Boolean) && !entry.replace) {
+      if (pair[0]?.type !== 'COMPONENT' || pair[1]?.type !== 'INSTANCE' ||
+        (await pair[1].getMainComponentAsync())?.id !== pair[0].id) {
+        throw new Error('Unexpected existing mobile nodes for ' + name);
+      }
+      result.push({ name, light: pair[0].id, dark: pair[1].id, existing: true });
+      continue;
+    }
+    if (entry.replace && (pair[0]?.id !== entry.replace[0] || pair[1]?.id !== entry.replace[1])) {
+      throw new Error('Unexpected pilot frame IDs for ' + name);
+    }
+    const master = figma.createComponent();
+    let dark;
+    const variables = [];
+    try {
+      master.name = name;
+      master.description = '390 px mobile counterpart of ' + entry.name.replace(/^Templates\//, '') + '. The Dark specimen is linked to this template.';
+      master.resizeWithoutConstraints(mobile.width, mobile.height);
+      master.fills = [];
+      master.clipsContent = true;
+
+      const [background, header, dock] = shellParts.map(part => part.clone());
+      master.appendChild(background);
+      background.x = 0;
+      background.y = 0;
+
+      const viewport = makeFrame('Dashboard scroll viewport', master, 'VERTICAL');
+      viewport.resizeWithoutConstraints(viewportWidth, mobile.height - options.contentTop);
+      viewport.primaryAxisSizingMode = 'FIXED';
+      viewport.x = mobile.paddingLeft;
+      viewport.y = options.contentTop;
+      viewport.clipsContent = true;
+      viewport.paddingBottom = 96;
+      const content = source.clone();
+      viewport.appendChild(content);
+      for (const old of content.children.filter(child =>
+        child.layoutPositioning === 'ABSOLUTE' && /panel surface|artwork|ambient/i.test(child.name))) {
+        old.remove();
+      }
+      content.name = 'Dashboard content';
+      if (content.explicitVariableModes[semantic.id]) content.clearExplicitVariableModeForCollection(semantic);
+      content.paddingLeft = content.paddingRight = 0;
+      await reflow(content, viewportWidth, { key: name, variables });
+
+      const skin = surface.clone();
+      content.insertChild(0, skin);
+      skin.layoutPositioning = 'ABSOLUTE';
+      skin.x = skin.y = 0;
+      skin.resizeWithoutConstraints(content.width, content.height);
+      skin.constraints = { horizontal: 'STRETCH', vertical: 'STRETCH' };
+      // Keep the full-width surface stable when an inline action group expands.
+      const panelToken = await figma.variables.getVariableByIdAsync(options.fill);
+      content.fills = [figma.variables.setBoundVariableForPaint({
+        type: 'SOLID', color: { r: 0, g: 0, b: 0 }
+      }, 'color', panelToken)];
+      content.cornerRadius = 12;
+
+      viewport.overflowDirection = viewport.height < content.height + viewport.paddingBottom ? 'VERTICAL' : 'NONE';
+      master.appendChild(header);
+      header.x = mobile.paddingLeft;
+      header.y = mobile.paddingTop;
+      master.appendChild(dock);
+      dock.x = 0;
+      dock.y = mobile.height - dock.height;
+
+      lightRow.appendChild(master);
+      dark = master.createInstance();
+      dark.name = name;
+      darkRow.appendChild(dark);
+      if (entry.replace) {
+        const variableIds = pair[0].findAllWithCriteria({ types: ['FRAME'] })
+          .map(frame => frame.boundVariables?.visible?.id).filter(Boolean);
+        pair[1].remove();
+        pair[0].remove();
+        for (const id of variableIds) {
+          const variable = await figma.variables.getVariableByIdAsync(id);
+          if (variable?.variableCollectionId === prototype.id) variable.remove();
+        }
+      }
+      result.push({
+        name, light: master.id, dark: dark.id, size: [master.width, master.height], content: content.height,
+        scroll: viewport.overflowDirection, menus: variables.length,
+        modes: [master.resolvedVariableModes[semantic.id], dark.resolvedVariableModes[semantic.id]]
+      });
+    } catch (error) {
+      if (dark) dark.remove();
+      master.remove();
+      for (const variable of variables) variable.remove();
+      result.push({ name, error: error?.message ?? String(error), stack: error?.stack?.slice(0, 1800) });
+    }
+  }
+  return result;
+}
+
+operations.build_responsive_dashboard_copies = async function (manifestPath, group) {
+  const spec = JSON.parse(fs.readFileSync(manifestPath, 'utf8').replace(/^\uFEFF/, ''));
+  const source = fs.readFileSync(spec.options.menuArtworkPath, 'utf8');
+  const outline = source.match(/^  O: `([^`]+)`/m)?.[1];
+  if (!outline) throw new Error('Missing Reicon Outline MoreH.');
+  spec.options.menuArtwork = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">' +
+    outline.replace(/currentColor/g, '#000000') + '</svg>';
+  const batch = group ? spec.entries.filter(entry => entry.group === group) : spec.entries;
+  if (!batch.length) throw new Error('No dashboard entries match the requested group.');
+  const result = await runFigmaCode(
+    '(' + buildResponsiveDashboardCopies.toString() + ')(' + JSON.stringify(batch) + ',' +
+    JSON.stringify(spec.options) + ')', 110000
+  );
+  console.log(JSON.stringify(result));
+  if (result.some(item => item.error)) process.exitCode = 1;
+};
+
+
 // ─── CLI Entry ────────────────────────────────────────────────────────────────
 
 const args = process.argv.slice(2);
@@ -12605,7 +13012,7 @@ if (!command || !operations[command]) {
 }
 
 // 1. Ping
-const ready = command === 'read_reference_routes' ? Promise.resolve() : send('ping', {}, 5000);
+const ready = command === 'read_reference_routes' ? Promise.resolve() : send('ping', {}, command === 'build_responsive_dashboard_copies' ? 45000 : 5000);
 ready.then(() => {
   operations[command](...args.slice(1)).catch(e => {
     console.error('Error:', e.message);

@@ -366,3 +366,7 @@ On 15 December 2026, a Figma Design carousel used an animated track inside a sta
 ### Fill a horizontal rail until its controls reach minimum width
 
 On 12 December 2026, Figlink verified a horizontal navigation component in Figma Design. Put a Fill container Auto Layout row inside a clipped horizontal-scroll viewport. Give the row a minimum width equal to the sum of its control minimums, gaps and side padding. Each control uses Fill width and keeps its square minimum. Pin a surface-colored gradient over the viewport edge as a non-scrolling sibling. Match its width to the trailing padding so it covers only empty padding at fit and after scrolling to the end. Native Present verified that the final icon became fully visible after scrolling below the fit width.
+
+## Theme inheritance in copied Figma frames
+
+On 17 December 2026, Figma Design copies retained explicit Light variable modes on nested frames under a Dark section. Inspect both `explicitVariableModes` and `resolvedVariableModes`. Use `clearExplicitVariableModeForCollection` on the copied frames to restore inheritance. Readback and PNG exports verified the repaired dashboard surfaces. Some instance slots separately retained a literal white fill. Binding the slot paint to its parent card's semantic surface token updated the rendered copies and preserved the source slot fill.
