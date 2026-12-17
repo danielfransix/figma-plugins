@@ -1,8 +1,6 @@
-proply-web-vanilla/
 .claude
 plan-docs/
 docs-resources/
-figlink-codebase/prompts/library/ux-copy-review-ta.md
 
 # Custom scripts & data dumps
 node_modules/

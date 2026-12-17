@@ -579,7 +579,7 @@ The plan above is the historical investigation, not a current feature checklist.
   serves static panel assets only; the panel talks directly to Studio. There is no remote relay.
 - Conflict checks protect the whole affected scene/master using rendered appearance, topology,
   and interactions. This is conservative: unrelated manual edits can block a source update.
-- The compiled reader has been exercised against the real P&E Team QA file. Headless browser
+- The compiled reader has been exercised against a real multi-screen QA file. Headless browser
   coverage checks the actual bootstrap transport. A Figma desktop plugin run, official importer
   comparison, macOS app run, numeric publication ID, and Community publication remain external gates.
 - Compatibility probes check required capability markers before writing. The tested MCP surface

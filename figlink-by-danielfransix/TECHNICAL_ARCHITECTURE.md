@@ -556,7 +556,7 @@ The generated code:
   1. Exact match against `ACRONYMS` set (`HR`, `KYC`, `AM`, `PM`, etc.)
   2. Case-insensitive match (`am` → `AM`) so lowercased acronyms aren't sentence-cased.
   3. Two-leading-capitals heuristic (`/^[A-Z]{2}/`) — treats `NGN`, `MTN`, `EWA`, etc. as acronyms without needing explicit entries.
-- **Brand name restoration:** After `toSC()`, applies regex replacements to restore `PaidHR` and `PaidLife` regardless of what sentence casing did to them.
+- **Brand name restoration:** After `toSC()`, applies configurable regex replacements (`BRAND_FIXES`) to restore custom brand casing regardless of what sentence casing did to them.
 - Preserves `I` pronoun and `I'` / `I've` contractions.
 - Skips text that looks like a street address (`/^\d+\s+[A-Z]/`).
 

@@ -135,7 +135,7 @@ updates retain their existing explicit permission setting. Sandbox and nested br
 verify the default, forwarding both toggle states, and disabling the control during imports.
 Final rendering of this workaround in desktop Studio still needs a user import.
 
-The [P&E Team QA file](https://www.figma.com/design/zd0jTRSy9d8qOxJtLroGvG) contains two linked
+The QA Figma fixture file contains two linked
 screens, native shapes and text, auto-layout, a reusable component with different instance labels,
 original PNG data, vectors, and variables. The compiled reader ran against these real Figma
 objects through the connector. Its snapshot is retained in `test/fixtures/figma-source.json`.
