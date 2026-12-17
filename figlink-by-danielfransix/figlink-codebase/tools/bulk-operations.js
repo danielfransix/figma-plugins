@@ -1223,21 +1223,136 @@ const operations = {
   },
 
   /**
-   * Bulk reset instances across all pages.
-   * Useful for: Reverting rogue text style overrides or stray sizing.
-   * Usage: node bulk-operations.js reset_instances [preserveText:true|false]
+   * Bulk reset instance overrides across pages.
+   * Useful for: Reverting rogue text style, sizing, or stroke overrides on instances.
+   * Usage: node bulk-operations.js [--file <fileKey>] reset_instances [preserveText:true|false] [--strokes-only] [--skip-pages <csv>]
    */
-  reset_instances: async (preserveTextStr = 'true') => {
-    const preserveText = preserveTextStr === 'true';
+  reset_instances: async (...rawArgs) => {
+    const argv = [...rawArgs];
+    const strokesOnly = argv.includes('--strokes-only');
+    if (strokesOnly) argv.splice(argv.indexOf('--strokes-only'), 1);
+    const skipPagesArg = lib.takeFlag(argv, '--skip-pages');
+    const preserveFlag = lib.takeFlag(argv, '--preserve-text');
+    const skipPages = csv(skipPagesArg);
+
+    if (strokesOnly) {
+      if (!targetFileKey) { console.error('Missing fileKey (use --file <fileKey>)'); return; }
+      console.log(`\n--- Starting reset_instances (--strokes-only) for file: ${targetFileKey} ---`);
+
+      const getPagesCode = `
+        (async () => {
+          await figma.loadAllPagesAsync();
+          const alreadyDone = ${JSON.stringify(skipPages)};
+          return figma.root.children
+            .filter(p => !p.name.toLowerCase().includes('ignore') && p.name !== '---' && !alreadyDone.includes(p.name.trim()))
+            .map(p => ({ id: p.id, name: p.name }));
+        })()
+      `;
+      let pages;
+      try { pages = await send('figma_execute', { code: getPagesCode }, 120000); }
+      catch (e) { return console.error(e.message); }
+      if (!Array.isArray(pages)) return console.error(pages);
+
+      let totalModified = 0;
+      for (const page of pages) {
+        console.log(`\nProcessing page: ${page.name}`);
+        const getNodesCode = `
+          (async () => {
+            const page = figma.getNodeById(${JSON.stringify(page.id)});
+            if (!page) return { error: "Page not found" };
+            const targetNodes = [];
+            const stack = [page];
+            let count = 0;
+            while (stack.length > 0) {
+              const n = stack.pop();
+              if (!n) continue;
+              count++;
+              if (count % 500 === 0) await new Promise(r => setTimeout(r, 40));
+              if (n.type === 'INSTANCE') targetNodes.push(n.id);
+              if ('children' in n && n.children) {
+                for (let i = n.children.length - 1; i >= 0; i--) stack.push(n.children[i]);
+              }
+            }
+            return { nodes: targetNodes };
+          })()
+        `;
+        let setupRes;
+        try { setupRes = await send('figma_execute', { code: getNodesCode }, 2400000); }
+        catch (e) { console.error(`  Error: ${e.message}`); continue; }
+        if (setupRes.error) { console.error(`  Skipped: ${setupRes.error}`); continue; }
+
+        const nodeIds = setupRes.nodes;
+        console.log(`  Found ${nodeIds.length} instances. Processing...`);
+        const BATCH_SIZE = 50;
+        let pageModified = 0;
+
+        for (let i = 0; i < nodeIds.length; i += BATCH_SIZE) {
+          const chunk = nodeIds.slice(i, i + BATCH_SIZE);
+          console.log(`    Batch ${Math.floor(i / BATCH_SIZE) + 1} of ${Math.ceil(nodeIds.length / BATCH_SIZE)}...`);
+          const batchCode = `
+            (async () => {
+              const chunkIds = ${JSON.stringify(chunk)};
+              let count = 0;
+              for (const id of chunkIds) {
+                const n = figma.getNodeById(id);
+                if (!n || n.type !== 'INSTANCE') continue;
+                let master;
+                try { master = n.mainComponent; } catch (e) {}
+                if (!master) continue;
+                let changed = false;
+                const fieldsToReset = [];
+                if (master.strokeWeight === figma.mixed) {
+                  fieldsToReset.push('strokeTopWeight', 'strokeBottomWeight', 'strokeLeftWeight', 'strokeRightWeight');
+                } else if (master.strokeWeight !== undefined) {
+                  fieldsToReset.push('strokeWeight');
+                }
+                for (const field of fieldsToReset) {
+                  if (field in n && field in master) {
+                    try {
+                      const masterBinding = master.boundVariables && master.boundVariables[field];
+                      const instBinding = n.boundVariables && n.boundVariables[field];
+                      if (masterBinding) {
+                        if (!instBinding || instBinding.id !== masterBinding.id) {
+                          n.setBoundVariable(field, masterBinding);
+                          changed = true;
+                        }
+                      } else {
+                        if (instBinding) { n.setBoundVariable(field, null); changed = true; }
+                        if (n[field] !== master[field]) { n[field] = master[field]; changed = true; }
+                      }
+                    } catch (e) {}
+                  }
+                }
+                if (changed) count++;
+              }
+              return { modified: count };
+            })()
+          `;
+          try {
+            const res = await send('figma_execute', { code: batchCode }, 2400000);
+            if (res && res.modified) pageModified += res.modified;
+          } catch (e) { console.error(`  Batch error: ${e.message}`); }
+          await new Promise(r => setTimeout(r, 1000));
+        }
+
+        console.log(`  Reset strokes on ${pageModified} instances.`);
+        totalModified += pageModified;
+        await new Promise(r => setTimeout(r, 5000));
+      }
+      console.log(`\nFinished! Total instances reset: ${totalModified}`);
+      return;
+    }
+
+    const preserveText = (preserveFlag ?? argv[0] ?? 'true') === 'true';
     console.log(`Resetting instances (Preserve Text: ${preserveText})...`);
-    
     const code = `
       (async () => {
         await figma.loadAllPagesAsync();
         let count = 0;
         const preserve = ${preserveText};
-        
+        const skip = ${JSON.stringify(skipPages)};
         for (const page of figma.root.children) {
+          if (skip.includes(page.name.trim())) continue;
           const instances = page.findAll(n => n.type === 'INSTANCE');
           for (const inst of instances) {
             let texts = [];
@@ -1249,7 +1364,6 @@ const operations = {
               inst.resetOverrides();
               count++;
               if (preserve) {
-                // Restore text
                 for (const t of texts) {
                   const node = figma.getNodeById(t.id);
                   if (node && node.type === 'TEXT') {
@@ -1258,7 +1372,7 @@ const operations = {
                   }
                 }
               }
-            } catch(e) {}
+            } catch (e) {}
           }
         }
         return { reset: count };
@@ -1440,407 +1554,169 @@ const operations = {
   },
 
   /**
-   * Bind 1px strokes on every page (skipping pages with "ignore" in the name) to a stroke-width variable.
-   * Usage: node bulk-operations.js update_all_strokes <fileKey> [pageNames] [variableKey]
-   *   pageNames    comma-separated page names to process (default: every page)
-   *   variableKey  library variable key (default: FIGLINK_STROKE_VARIABLE_KEY or the "border-width/1-4" key below)
+   * Bind matching stroke widths to a library or local variable across pages or a target root node.
+   * Usage: node bulk-operations.js --file <fileKey> bind_strokes --variable-key <key> [--weight 1] [--pages <csv>] [--root <nodeId>] [--masters-only]
+   *   --variable-key  Figma library variable key (falls back to FIGLINK_STROKE_VARIABLE_KEY)
+   *   --weight        Stroke weight in px to match (default: 1)
+   *   --pages         Comma-separated page names to process (default: all pages without "ignore")
+   *   --root          Optional root node/frame ID to scope traversal instead of whole pages
+   *   --masters-only  When set, only process master COMPONENT / COMPONENT_SET subtrees (default skips instances & masters)
    */
-  update_all_strokes: async (fileKeyArg, pageNamesArg, variableKeyArg) => {
-    const fileKey = useFileKey(fileKeyArg);
-    if (!fileKey) { console.error('Missing fileKey (use --file <fileKey> or pass as arg)'); return; }
-    
-  
-  
-  
-  const variableKey = 'd1d6299a98d89fe0be1dcd5f4b0bdd242a7177a3'; // border-width/1-4 from mina ds
+  bind_strokes: async (...rawArgs) => {
+    const argv = [...rawArgs];
+    const mastersOnly = argv.includes('--masters-only');
+    if (mastersOnly) argv.splice(argv.indexOf('--masters-only'), 1);
+    const variableKey = lib.takeFlag(argv, '--variable-key') || process.env.FIGLINK_STROKE_VARIABLE_KEY;
+    const weightArg = lib.takeFlag(argv, '--weight') || '1';
+    const pagesArg = lib.takeFlag(argv, '--pages');
+    const rootId = lib.takeFlag(argv, '--root');
+    const targetWeight = Number(weightArg);
 
-  console.log(`\n--- Starting processing for file: ${fileKey} ---`);
-
-  // Get pages to process
-  const getPagesCode = `
-    (async () => {
-      await figma.loadAllPagesAsync();
-      const pages = [];
-      for (const p of figma.root.children) {
-        if (!p.name.toLowerCase().includes('ignore')) {
-          pages.push({ id: p.id, name: p.name });
-        }
-      }
-      return pages;
-    })()
-  `;
-
-  let pages;
-  try {
-    pages = await send('figma_execute', { code: getPagesCode }, 60000);
-  } catch (err) {
-    console.error("Failed to fetch pages: " + err.message);
-    return;
-  }
-
-  if (pages.error || !Array.isArray(pages)) {
-    console.error("Error from Figma fetching pages:", pages.error || pages);
-    return;
-  }
-
-  console.log(`Found ${pages.length} valid pages to process.`);
-
-  let totalModifiedInFile = 0;
-
-  for (const page of pages) {
-    if (onlyPages.length && !onlyPages.includes(page.name.trim().toLowerCase())) {
-      console.log(`Skipping page (not in the page list): ${page.name}`);
-      continue;
+    if (!targetFileKey || !variableKey || !Number.isFinite(targetWeight)) {
+      console.error('Usage: --file <fileKey> bind_strokes --variable-key <key> [--weight 1] [--pages <csv>] [--root <nodeId>] [--masters-only]');
+      return;
     }
 
-    console.log(`\nProcessing page: ${page.name}`);
+    const onlyPages = csv(pagesArg).map(n => n.toLowerCase());
+    console.log(`\n--- Starting bind_strokes (weight=${targetWeight}px, mastersOnly=${mastersOnly}) for file: ${targetFileKey} ---`);
 
-    // Get nodes on the page
-    const getNodesCode = `
-      (async () => {
-        // Import the variable
-        let variable;
-        try {
-          variable = await figma.variables.importVariableByKeyAsync('${variableKey}');
-          if (!variable) return { error: "Could not import variable" };
-        } catch (e) {
-          return { error: "Failed to import variable: " + e.message };
-        }
-
-        const pageId = ${JSON.stringify(page.id)};
-        const pageNode = figma.getNodeById(pageId);
-        if (!pageNode) return { error: "Page not found" };
-
-        const targetNodes = [];
-
-        // Iterative node collection to prevent stack overflow and heavy blocking
-        async function collectNodes(rootNode) {
-          const STROKE_TYPES = new Set(['FRAME', 'GROUP', 'SECTION', 'RECTANGLE', 'ELLIPSE', 'POLYGON', 'STAR', 'VECTOR', 'LINE']);
-          const stack = [rootNode];
-          let count = 0;
-
-          while (stack.length > 0) {
-            const n = stack.pop();
-            if (!n) continue;
-
-            count++;
-            // Yield to the event loop occasionally so the Figma API doesn't freeze.
-            // 2000 nodes is a good balance between speed and preventing UI lock.
-            if (count % 500 === 0) await new Promise(r => setTimeout(r, 40));
-
-            // Stop traversing down this branch if it's an instance or master component
-            if (n.type === 'INSTANCE' || n.type === 'COMPONENT' || n.type === 'COMPONENT_SET') {
-              continue; 
-            }
-
-            if (STROKE_TYPES.has(n.type) && ('strokeWeight' in n)) {
-              if (n.strokeWeight === 1 || n.strokeWeight === figma.mixed) {
-                targetNodes.push(n.id);
-              }
-            }
-
-            if ('children' in n && n.children) {
-              for (let i = n.children.length - 1; i >= 0; i--) {
-                stack.push(n.children[i]);
-              }
-            }
-          }
-        }
-
-        await collectNodes(pageNode);
-
-        return { nodes: targetNodes, variableId: variable.id };
-      })()
-    `;
-
-    let setupRes;
-    try {
-      setupRes = await send('figma_execute', { code: getNodesCode }, 300000); // Increase timeout for huge pages
-    } catch (err) {
-      console.error(`  Failed to fetch nodes for page ${page.name}: ${err.message}`);
-      continue;
+    let scopes = [];
+    if (rootId) {
+      scopes = [{ id: rootId, name: `node ${rootId}` }];
+    } else {
+      const getPagesCode = `
+        (async () => {
+          await figma.loadAllPagesAsync();
+          return figma.root.children
+            .filter(p => !p.name.toLowerCase().includes('ignore'))
+            .map(p => ({ id: p.id, name: p.name }));
+        })()
+      `;
+      const pages = await send('figma_execute', { code: getPagesCode }, 60000);
+      if (!Array.isArray(pages)) { console.error('Failed to fetch pages:', pages); return; }
+      scopes = onlyPages.length
+        ? pages.filter(p => onlyPages.includes(p.name.trim().toLowerCase()))
+        : pages;
     }
 
-    if (setupRes.error) {
-      console.error(`  Error from Figma on page ${page.name}:`, setupRes.error);
-      continue;
-    }
-
-    const nodeIds = setupRes.nodes;
-    const variableId = setupRes.variableId;
-
-    console.log(`  Found ${nodeIds.length} candidate nodes. Starting batch processing...`);
-
-    let totalModifiedOnPage = 0;
+    let totalModifiedInFile = 0;
     const BATCH_SIZE = 20;
 
-    for (let i = 0; i < nodeIds.length; i += BATCH_SIZE) {
-      const chunk = nodeIds.slice(i, i + BATCH_SIZE);
-      console.log(`    Processing batch ${Math.floor(i / BATCH_SIZE) + 1} of ${Math.ceil(nodeIds.length / BATCH_SIZE)} (${chunk.length} nodes)...`);
-      
-      const batchCode = `
+    for (const scope of scopes) {
+      console.log(`\nProcessing ${scope.name}...`);
+      const collectCode = `
         (async () => {
-          const varId = ${JSON.stringify(variableId)};
-          const chunkIds = ${JSON.stringify(chunk)};
-          
           let variable;
           try {
-            variable = await figma.variables.getVariableByIdAsync(varId);
-            if (!variable) return { error: "Variable not found" };
+            variable = await figma.variables.importVariableByKeyAsync(${JSON.stringify(variableKey)});
+            if (!variable) return { error: 'Could not import variable' };
           } catch (e) {
-            return { error: "Failed to get variable: " + e.message };
+            return { error: 'Failed to import variable: ' + e.message };
           }
-          
-          let count = 0;
 
-          function processNode(n) {
-            if (!n) return;
+          const root = await figma.getNodeByIdAsync(${JSON.stringify(scope.id)});
+          if (!root) return { error: 'Scope node not found: ' + ${JSON.stringify(scope.id)} };
 
-            let changed = false;
-            
-            if ('strokeWeight' in n) {
-              const currentBindings = n.boundVariables || {};
-              const vAlias = figma.variables.createVariableAlias(variable);
+          const STROKE_TYPES = new Set(['FRAME', 'GROUP', 'SECTION', 'RECTANGLE', 'ELLIPSE', 'POLYGON', 'STAR', 'VECTOR', 'LINE', 'COMPONENT', 'COMPONENT_SET']);
+          const targetWeight = ${targetWeight};
+          const mastersOnly = ${mastersOnly};
+          const targetNodes = [];
 
-              if (n.strokeWeight !== figma.mixed && n.strokeWeight === 1) {
-                // Uniform stroke weight of 1 on all sides
-                if (!currentBindings['strokeWeight'] || currentBindings['strokeWeight'].id !== variable.id) {
-                  try {
-                    n.setBoundVariable('strokeWeight', vAlias);
-                    changed = true;
-                  } catch(e) {}
+          const roots = mastersOnly
+            ? root.findAll(n => {
+                if (n.type !== 'COMPONENT' && n.type !== 'COMPONENT_SET') return false;
+                let parent = n.parent;
+                while (parent && parent.type !== 'PAGE') {
+                  if (parent.type === 'INSTANCE') return false;
+                  parent = parent.parent;
                 }
-              } else if (n.strokeWeight === figma.mixed) {
-                // Per-side strokes, check individually
-                const sides = ['strokeTopWeight', 'strokeBottomWeight', 'strokeLeftWeight', 'strokeRightWeight'];
-                for (const side of sides) {
-                  if (side in n && n[side] === 1) {
-                    if (!currentBindings[side] || currentBindings[side].id !== variable.id) {
-                      try {
-                        n.setBoundVariable(side, vAlias);
-                        changed = true;
-                      } catch(e) {}
-                    }
-                  }
+                return true;
+              })
+            : [root];
+
+          let count = 0;
+          for (const startNode of roots) {
+            const stack = [startNode];
+            while (stack.length > 0) {
+              const n = stack.pop();
+              if (!n) continue;
+              count++;
+              if (count % 500 === 0) await new Promise(r => setTimeout(r, 40));
+
+              if (!mastersOnly && (n.type === 'INSTANCE' || n.type === 'COMPONENT' || n.type === 'COMPONENT_SET')) {
+                continue;
+              }
+              if (mastersOnly && n.type === 'INSTANCE') continue;
+
+              if (STROKE_TYPES.has(n.type) && ('strokeWeight' in n)) {
+                if (n.strokeWeight === targetWeight || n.strokeWeight === figma.mixed) {
+                  targetNodes.push(n.id);
                 }
               }
-            }
-
-            if (changed) count++;
-          }
-
-          for (const id of chunkIds) {
-            const node = figma.getNodeById(id);
-            if (node) {
-              processNode(node);
+              if ('children' in n && n.children) {
+                for (let i = n.children.length - 1; i >= 0; i--) stack.push(n.children[i]);
+              }
             }
           }
-          
-          return { modified: count };
+          return { nodes: targetNodes, variableId: variable.id };
         })()
       `;
 
-      try {
-        const res = await send('figma_execute', { code: batchCode }, 120000);
-        if (res && res.error) {
-          console.error(`      Error: ${res.error}`);
-        } else if (res) {
-          console.log(`      Modified ${res.modified} nodes in this batch.`);
-          totalModifiedOnPage += res.modified;
-        }
-      } catch (err) {
-        console.error(`      Failed to process batch: ${err.message}`);
-      }
+      const setupRes = await send('figma_execute', { code: collectCode }, 300000);
+      if (!setupRes || setupRes.error) { console.error(`  Error: ${setupRes?.error || 'unknown'}`); continue; }
 
-      // Pause between batches
-      await new Promise(r => setTimeout(r, 2000));
-    }
-    
-    console.log(`  Finished page. Modified ${totalModifiedOnPage} nodes.`);
-    totalModifiedInFile += totalModifiedOnPage;
+      const { nodes: nodeIds, variableId } = setupRes;
+      console.log(`  Found ${nodeIds.length} candidate nodes.`);
+      let scopeModified = 0;
 
-    // Pause between pages
-    await new Promise(r => setTimeout(r, 5000));
-  }
+      for (let i = 0; i < nodeIds.length; i += BATCH_SIZE) {
+        const chunk = nodeIds.slice(i, i + BATCH_SIZE);
+        console.log(`    Batch ${Math.floor(i / BATCH_SIZE) + 1}/${Math.ceil(nodeIds.length / BATCH_SIZE)} (${chunk.length} nodes)...`);
+        const batchCode = `
+          (async () => {
+            const variable = await figma.variables.getVariableByIdAsync(${JSON.stringify(variableId)});
+            if (!variable) return { error: 'Variable not found' };
+            const targetWeight = ${targetWeight};
+            const vAlias = figma.variables.createVariableAlias(variable);
+            let modified = 0;
 
-  console.log(`\nFinished file ${fileKey}! Total modified nodes: ${totalModifiedInFile}`);
-  },
-
-  /**
-   * Bind 1px strokes on the master components inside a frame to the stroke-width variable.
-   * Usage: node bulk-operations.js [--file <fileKey>] update_frame_strokes <targetFrameId> [fileKey]
-   */
-  update_frame_strokes: async (targetFrameId, fileKeyArg) => {
-    const fileKey = useFileKey(fileKeyArg);
-    if (!fileKey || !targetFrameId) { console.error('Missing args (Usage: update_frame_strokes <targetFrameId> [--file <fileKey>])'); return; }
-    
-  
-  const variableKey = process.env.FIGLINK_STROKE_VARIABLE_KEY || 'd1d6299a98d89fe0be1dcd5f4b0bdd242a7177a3'; // border-width/1-4 from mina ds
-
-  console.log('Fetching master components in frame...');
-  
-  const getComponentsCode = `
-    (async () => {
-      // Import the variable first
-      let variable;
-      try {
-        variable = await figma.variables.importVariableByKeyAsync('${variableKey}');
-        if (!variable) return { error: "Could not import variable" };
-      } catch (e) {
-        return { error: "Failed to import variable: " + e.message };
-      }
-
-      const frame = await figma.getNodeByIdAsync('${targetFrameId}');
-      if (!frame) return { error: "Target frame not found" };
-
-      const components = [];
-      const masterComponents = frame.findAll(n => n.type === 'COMPONENT' || n.type === 'COMPONENT_SET');
-      
-      for (const comp of masterComponents) {
-        // Check if this component is somehow inside an instance
-        let isInsideInstance = false;
-        let parent = comp.parent;
-        while (parent && parent.type !== 'PAGE') {
-          if (parent.type === 'INSTANCE') {
-            isInsideInstance = true;
-            break;
-          }
-          parent = parent.parent;
-        }
-        if (!isInsideInstance) {
-          components.push(comp.id);
-        }
-      }
-      
-      return { components, variableId: variable.id };
-    })()
-  `;
-
-  let setupRes;
-  try {
-    setupRes = await send('figma_execute', { code: getComponentsCode }, 120000);
-  } catch (err) {
-    console.error("Failed to fetch components: " + err.message);
-    return;
-  }
-
-  if (setupRes.error) {
-    console.error("Error from Figma:", setupRes.error);
-    return;
-  }
-
-  const componentIds = setupRes.components;
-  const variableId = setupRes.variableId;
-
-  console.log(`Found ${componentIds.length} master components. Starting batch processing...`);
-
-  let totalModified = 0;
-  const BATCH_SIZE = 10;
-
-  for (let i = 0; i < componentIds.length; i += BATCH_SIZE) {
-    const chunk = componentIds.slice(i, i + BATCH_SIZE);
-    console.log(`\nProcessing batch ${Math.floor(i / BATCH_SIZE) + 1} of ${Math.ceil(componentIds.length / BATCH_SIZE)} (${chunk.length} components)...`);
-    
-    const batchCode = `
-      (async () => {
-        const varId = ${JSON.stringify(variableId)};
-        const chunkIds = ${JSON.stringify(chunk)};
-        
-        let variable;
-        try {
-          variable = await figma.variables.getVariableByIdAsync(varId);
-          if (!variable) return { error: "Variable not found" };
-        } catch (e) {
-          return { error: "Failed to get variable: " + e.message };
-        }
-        
-        let count = 0;
-        const processedNodes = new Set();
-        let visitedCount = 0;
-
-        function processNode(n) {
-          if (!n || processedNodes.has(n.id)) return;
-          processedNodes.add(n.id);
-
-          visitedCount++;
-
-          // If it's an instance, do not process it or its children
-          if (n.type === 'INSTANCE') return;
-          
-          // Only process nodes that can actually have a stroke weight
-          const STROKE_TYPES = ['FRAME', 'GROUP', 'COMPONENT', 'COMPONENT_SET', 'SECTION', 'RECTANGLE', 'ELLIPSE', 'POLYGON', 'STAR', 'VECTOR', 'LINE'];
-          if (STROKE_TYPES.includes(n.type)) {
-            let changed = false;
-            
-            if ('strokeWeight' in n) {
+            for (const id of ${JSON.stringify(chunk)}) {
+              const n = figma.getNodeById(id);
+              if (!n || !('strokeWeight' in n)) continue;
               const currentBindings = n.boundVariables || {};
-              const vAlias = figma.variables.createVariableAlias(variable);
+              let changed = false;
 
-              if (n.strokeWeight !== figma.mixed && n.strokeWeight === 1) {
-                // Uniform stroke weight of 1 on all sides
-                if (!currentBindings['strokeWeight'] || currentBindings['strokeWeight'].id !== variable.id) {
-                  try {
-                    n.setBoundVariable('strokeWeight', vAlias);
-                    changed = true;
-                  } catch(e) {}
+              if (n.strokeWeight !== figma.mixed && n.strokeWeight === targetWeight) {
+                if (!currentBindings.strokeWeight || currentBindings.strokeWeight.id !== variable.id) {
+                  try { n.setBoundVariable('strokeWeight', vAlias); changed = true; } catch (e) {}
                 }
               } else if (n.strokeWeight === figma.mixed) {
-                // Per-side strokes, check individually
-                const sides = ['strokeTopWeight', 'strokeBottomWeight', 'strokeLeftWeight', 'strokeRightWeight'];
-                for (const side of sides) {
-                  if (side in n && n[side] === 1) {
+                for (const side of ['strokeTopWeight', 'strokeBottomWeight', 'strokeLeftWeight', 'strokeRightWeight']) {
+                  if (side in n && n[side] === targetWeight) {
                     if (!currentBindings[side] || currentBindings[side].id !== variable.id) {
-                      try {
-                        n.setBoundVariable(side, vAlias);
-                        changed = true;
-                      } catch(e) {}
+                      try { n.setBoundVariable(side, vAlias); changed = true; } catch (e) {}
                     }
                   }
                 }
               }
+              if (changed) modified++;
             }
-
-            if (changed) count++;
-          }
-          
-          // Skip text nodes since they don't have children in the same way and are deep
-          if (n.type === 'TEXT') return;
-
-          if ('children' in n) {
-            for (const child of n.children) {
-              processNode(child);
-            }
-          }
-        }
-
-        for (const id of chunkIds) {
-          const comp = figma.getNodeById(id);
-          if (comp) {
-            processNode(comp);
-          }
-        }
-        
-        return { modified: count };
-      })()
-    `;
-
-    try {
-      const res = await send('figma_execute', { code: batchCode }, 120000);
-      if (res && res.error) {
-        console.error(`  Error: ${res.error}`);
-      } else if (res) {
-        console.log(`  Modified ${res.modified} nodes in this batch.`);
-        totalModified += res.modified;
+            return { modified };
+          })()
+        `;
+        try {
+          const res = await send('figma_execute', { code: batchCode }, 120000);
+          if (res?.error) console.error(`      Error: ${res.error}`);
+          else if (res) scopeModified += res.modified;
+        } catch (err) { console.error(`      Batch failed: ${err.message}`); }
+        if (i + BATCH_SIZE < nodeIds.length) await new Promise(r => setTimeout(r, 2000));
       }
-    } catch (err) {
-      console.error(`  Failed to process batch: ${err.message}`);
+
+      console.log(`  Modified ${scopeModified} nodes in ${scope.name}.`);
+      totalModifiedInFile += scopeModified;
     }
 
-    // Pause between batches to let the server and Figma breathe
-    await new Promise(r => setTimeout(r, 2000));
-  }
-
-  console.log(`\nFinished! Total modified nodes: ${totalModified}`);
+    console.log(`\nFinished! Total modified nodes: ${totalModifiedInFile}`);
   },
 
   /**
@@ -1989,292 +1865,105 @@ const operations = {
   },
 
   /**
-   * Bulk cleanup spacing on the named pages.
-   * WARNING: this rewrites every spacing value of exactly 16 to 12 (unbinding variables on those fields),
-   * then binds spacing fields to the nearest "spacing/..." FLOAT variable within 4px.
-   * Usage: node bulk-operations.js bulk_cleanup <pageName> [<pageName> ...]
+   * Bind unbound spacing fields on frames/components to the nearest local FLOAT variable.
+   * Usage: node bulk-operations.js [--file <fileKey>] bind_spacing_to_variables [--prefix spacing/] [--tolerance 4] <pageName> [<pageName> ...]
    */
-  bulk_cleanup: async (...pagesToProcess) => {
-    if (pagesToProcess.length === 0) {
-      console.error('Usage: bulk_cleanup <pageName> [<pageName> ...]   (page names are matched exactly, ignoring surrounding spaces)');
+  bind_spacing_to_variables: async (...rawArgs) => {
+    const argv = [...rawArgs];
+    const prefix = lib.takeFlag(argv, '--prefix') || 'spacing/';
+    const tolerance = Number(lib.takeFlag(argv, '--tolerance') || '4');
+    const pagesToProcess = argv;
+
+    if (pagesToProcess.length === 0 || !Number.isFinite(tolerance)) {
+      console.error('Usage: bind_spacing_to_variables [--prefix spacing/] [--tolerance 4] <pageName> [<pageName> ...]');
       return;
     }
-    console.log('Running bulk cleanup...');
 
-    console.log("Fetching float variables...");
+    console.log(`Fetching local FLOAT variables matching "${prefix}" (tolerance ${tolerance}px)...`);
     const varsCode = `
       (async () => {
         const floatVars = await figma.variables.getLocalVariablesAsync('FLOAT');
-        return floatVars.map(v => {
-          const modes = Object.keys(v.valuesByMode);
-          const val = modes.length > 0 ? v.valuesByMode[modes[0]] : null;
-          return { id: v.id, name: v.name, val };
-        }).filter(v => v.val !== null);
+        return floatVars
+          .filter(v => v.name.startsWith(${JSON.stringify(prefix)}))
+          .map(v => {
+            const modes = Object.keys(v.valuesByMode);
+            const val = modes.length > 0 ? v.valuesByMode[modes[0]] : null;
+            return { id: v.id, name: v.name, val };
+          })
+          .filter(v => typeof v.val === 'number');
       })()
     `;
     const floatVars = await runFigmaCode(varsCode);
-    
+
     for (const pageName of pagesToProcess) {
       console.log(`\nProcessing page: ${pageName}`);
-      
       const initPageCode = `
         (async () => {
           const pageName = ${JSON.stringify(pageName)};
           await figma.loadAllPagesAsync();
           const page = figma.root.children.find(p => p.name.trim() === pageName.trim());
-          if (!page) return { error: "Page not found" };
-          
+          if (!page) return { error: 'Page not found' };
           await figma.setCurrentPageAsync(page);
-          
           const nodes = page.findAll(n => n.type === 'FRAME' || n.type === 'GROUP' || n.type === 'COMPONENT' || n.type === 'COMPONENT_SET');
           return { nodeIds: nodes.map(n => n.id) };
         })()
       `;
-      
+
       let res;
-      try {
-        res = await runFigmaCode(initPageCode);
-      } catch (e) {
-        console.log(`  Error loading page: ${e.message}`);
-        continue;
-      }
-      
-      if (res.error) {
-        console.log(`  Skipped: ${res.error}`);
-        continue;
-      }
-      
+      try { res = await runFigmaCode(initPageCode); }
+      catch (e) { console.log(`  Error loading page: ${e.message}`); continue; }
+      if (res.error) { console.log(`  Skipped: ${res.error}`); continue; }
+
       const nodeIds = res.nodeIds;
-      console.log(`  Found ${nodeIds.length} frames/groups to process.`);
-      
+      console.log(`  Found ${nodeIds.length} nodes to process.`);
       const chunkSize = 100;
       let modifiedTotal = 0;
-      
+
       for (let i = 0; i < nodeIds.length; i += chunkSize) {
         const chunk = nodeIds.slice(i, i + chunkSize);
-        console.log(`  Processing chunk ${Math.floor(i/chunkSize) + 1}/${Math.ceil(nodeIds.length/chunkSize)}...`);
-        
+        console.log(`  Chunk ${Math.floor(i / chunkSize) + 1}/${Math.ceil(nodeIds.length / chunkSize)}...`);
         const processChunkCode = `
           (async () => {
             const chunkIds = ${JSON.stringify(chunk)};
-            const floatVars = ${JSON.stringify(floatVars)};
+            const candidates = ${JSON.stringify(floatVars)};
+            const tolerance = ${tolerance};
             const spacingFields = ['paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'itemSpacing', 'counterAxisSpacing'];
-            
             let modifiedCount = 0;
-            
+
             for (const id of chunkIds) {
               const n = figma.getNodeById(id);
               if (!n) continue;
-              
               let changed = false;
-              
-              // 1. Change 16 to 12
+
               for (const field of spacingFields) {
-                if (field in n && n[field] === 16) {
-                  try {
-                    // If it's bound, unbind it first so we can change the value
-                    if (n.boundVariables && n.boundVariables[field]) {
-                      n.setBoundVariable(field, null);
-                    }
-                    n[field] = 12;
-                    changed = true;
-                  } catch(e) {}
+                if (!(field in n) || n[field] == null) continue;
+                if (n.boundVariables && n.boundVariables[field]) continue;
+                const val = n[field];
+                let closest = null;
+                let minDiff = Infinity;
+                for (const c of candidates) {
+                  const diff = Math.abs(c.val - val);
+                  if (diff < minDiff) { minDiff = diff; closest = c; }
+                }
+                if (val === 0 && closest && closest.val !== 0) closest = null;
+                if (closest && minDiff <= tolerance) {
+                  try { n.setBoundVariable(field, closest.id); changed = true; } catch (e) {}
                 }
               }
-              
-              // 2. Bind to nearest variable
-              const bindField = (field, type) => {
-                if (field in n && n[field] != null) {
-                  if (n.boundVariables && n.boundVariables[field]) return; // already bound
-                  
-                  const val = n[field];
-                  const candidates = floatVars.filter(v => v.name.startsWith(type + '/'));
-                  let closest = null;
-                  let minDiff = Infinity;
-                  for (const c of candidates) {
-                    const diff = Math.abs(c.val - val);
-                    if (diff < minDiff) { minDiff = diff; closest = c; }
-                  }
-                  if (val === 0 && closest && closest.val !== 0) closest = null;
-                  
-                  if (closest && minDiff <= 4) {
-                    try {
-                      n.setBoundVariable(field, closest.id);
-                      changed = true;
-                    } catch(e) {}
-                  }
-                }
-              };
-              
-              for (const field of spacingFields) bindField(field, 'spacing');
-              
               if (changed) modifiedCount++;
             }
             return { modified: modifiedCount };
           })()
         `;
-        
         try {
           const chunkRes = await runFigmaCode(processChunkCode);
           modifiedTotal += chunkRes.modified;
-        } catch (e) {
-          console.log(`  Error in chunk: ${e.message}`);
-        }
-        
-        if (i + chunkSize < nodeIds.length) {
-          console.log(`  Waiting 10 seconds before next chunk...`);
-          await new Promise(r => setTimeout(r, 10000));
-        }
+        } catch (e) { console.log(`  Error in chunk: ${e.message}`); }
+        if (i + chunkSize < nodeIds.length) await new Promise(r => setTimeout(r, 2000));
       }
-      
-      console.log(`  Modified ${modifiedTotal} nodes in total for this page.`);
-      
-      console.log("Waiting 20 seconds before next page...");
-      await new Promise(r => setTimeout(r, 20000));
+      console.log(`  Modified ${modifiedTotal} nodes on ${pageName}.`);
     }
-    console.log("All pages processed.");
-  },
-
-  /**
-   * Reset stroke width properties of all instances to match their main component.
-   * Usage: node bulk-operations.js reset_instance_strokes <fileKey> [skipPageNames]
-   *   skipPageNames  comma-separated page names to leave out (pages with "ignore" in the name are always skipped)
-   */
-  reset_instance_strokes: async (fileKeyArg, skipPagesArg) => {
-    const fileKey = useFileKey(fileKeyArg);
-    if (!fileKey) { console.error('Missing fileKey (use --file <fileKey>)'); return; }
-    console.log(`\n--- Starting reset_instance_strokes for file: ${fileKey} ---`);
-
-    const getPagesCode = `
-      (async () => {
-        await figma.loadAllPagesAsync();
-        
-        const alreadyDone = ${JSON.stringify(csv(skipPagesArg))};
-        
-        return figma.root.children
-          .filter(p => !p.name.toLowerCase().includes('ignore') && p.name !== '---' && !alreadyDone.includes(p.name.trim()))
-          .map(p => ({ id: p.id, name: p.name }));
-      })()
-    `;
-    let pages;
-    try { pages = await send('figma_execute', { code: getPagesCode }, 120000); } 
-    catch(e) { return console.error(e.message); }
-    
-    if (!Array.isArray(pages)) return console.error(pages);
-
-    let totalModified = 0;
-    for (const page of pages) {
-      console.log(`\nProcessing page: ${page.name}`);
-
-      const getNodesCode = `
-        (async () => {
-          const page = figma.getNodeById(${JSON.stringify(page.id)});
-          if (!page) return { error: "Page not found" };
-
-          const targetNodes = [];
-          const stack = [page];
-          let count = 0;
-          while(stack.length > 0) {
-            const n = stack.pop();
-            if (!n) continue;
-            count++;
-            if (count % 500 === 0) await new Promise(r => setTimeout(r, 40));
-
-            if (n.type === 'INSTANCE') {
-              targetNodes.push(n.id);
-            }
-
-            if ('children' in n && n.children) {
-              for (let i = n.children.length - 1; i >= 0; i--) {
-                stack.push(n.children[i]);
-              }
-            }
-          }
-          return { nodes: targetNodes };
-        })()
-      `;
-
-      let setupRes;
-      try { setupRes = await send('figma_execute', { code: getNodesCode }, 2400000); } // BUMPED TO 40 MINUTES 
-      catch (e) { console.error(`  Error: ${e.message}`); continue; }
-
-      if (setupRes.error) { console.error(`  Skipped: ${setupRes.error}`); continue; }
-
-      const nodeIds = setupRes.nodes;
-      console.log(`  Found ${nodeIds.length} instances. Processing...`);
-
-      const BATCH_SIZE = 50;
-      let pageModified = 0;
-
-      for (let i = 0; i < nodeIds.length; i += BATCH_SIZE) {
-        const chunk = nodeIds.slice(i, i + BATCH_SIZE);
-        console.log(`    Batch ${Math.floor(i/BATCH_SIZE)+1} of ${Math.ceil(nodeIds.length/BATCH_SIZE)}...`);
-        
-        const batchCode = `
-          (async () => {
-            const chunkIds = ${JSON.stringify(chunk)};
-            let count = 0;
-
-            for (const id of chunkIds) {
-              const n = figma.getNodeById(id);
-              if (!n || n.type !== 'INSTANCE') continue;
-
-              let master;
-              try { master = n.mainComponent; } catch(e) {}
-              if (!master) continue;
-
-              let changed = false;
-              const fieldsToReset = [];
-              if (master.strokeWeight === figma.mixed) {
-                  fieldsToReset.push('strokeTopWeight', 'strokeBottomWeight', 'strokeLeftWeight', 'strokeRightWeight');
-              } else if (master.strokeWeight !== undefined) {
-                  fieldsToReset.push('strokeWeight');
-              }
-
-              for (const field of fieldsToReset) {
-                  if (field in n && field in master) {
-                      try {
-                          const masterBinding = master.boundVariables && master.boundVariables[field];
-                          const instBinding = n.boundVariables && n.boundVariables[field];
-
-                          if (masterBinding) {
-                              if (!instBinding || instBinding.id !== masterBinding.id) {
-                                  n.setBoundVariable(field, masterBinding);
-                                  changed = true;
-                              }
-                          } else {
-                              if (instBinding) {
-                                  n.setBoundVariable(field, null);
-                                  changed = true;
-                              }
-                              if (n[field] !== master[field]) {
-                                  n[field] = master[field];
-                                  changed = true;
-                              }
-                          }
-                      } catch(e) {}
-                  }
-              }
-              if (changed) count++;
-            }
-            return { modified: count };
-          })()
-        `;
-
-        try {
-          const res = await send('figma_execute', { code: batchCode }, 2400000); // BUMPED TO 40 MINUTES
-          if (res && res.modified) pageModified += res.modified;
-        } catch(e) {
-          console.error(`  Batch error: ${e.message}`);
-        }
-        await new Promise(r => setTimeout(r, 1000));
-      }
-
-      console.log(`  Reset strokes on ${pageModified} instances.`);
-      totalModified += pageModified;
-      await new Promise(r => setTimeout(r, 5000));
-    }
-    console.log(`\nFinished! Total instances reset: ${totalModified}`);
+    console.log('All pages processed.');
   },
 
   /**
