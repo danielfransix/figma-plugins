@@ -20,7 +20,7 @@ Repository: `danielfransix/figma-plugins`.
 
 ## Implementation boundaries
 
-Each plugin owns its manifest, runtime and setup. Keep Figlink-only work out of other plugins. `design-system/` owns shared UI; `figlink-codebase/chat-ui/` owns React presentation and its embedding build. Edit source, not the generated chat bundle. Agent/service behavior belongs in `agent-host/`; the relay and MCP tools live in `link-server/` and `figma-mcp/`.
+Each plugin owns its manifest, runtime and setup. Keep Figlink-only work out of other plugins. `design-system/` owns shared UI; `figlink-codebase/chat-ui/` owns React presentation and its embedding build. Edit source, not the generated chat bundle. Agent/service behavior belongs in `agent-host/`; the relay and MCP tools live in `link-server/` and `figma-mcp/`. Never add bespoke, client-specific, or hardcoded-ID operations to `tools/bulk-operations.js`; reuse existing commands first, or build generic parameterized operations and keep task-specific inputs/scripts in `temp/`.
 
 Use semantic Figma theme variables and shared components. Preserve native CLI authentication/session ownership, conversation identity, drafts, attachment references and operation outcomes through reconnects and UI changes. Do not silently reset unreadable databases or replay uncertain operations; preserve recovery information and obtain the required decision.
 

@@ -159,7 +159,7 @@ ws.on('error', (e) => { if (!done) { console.error(e.message); process.exit(1); 
 - **Plan before executing** — for non-trivial tasks, write a plan to `temp/` before creating or modifying nodes
 - **Exact values** — when sourcing data (CSS, a live file, an API), use the real values; never approximate
 - **Minimal footprint** — only change what was asked; do not apply style conventions or structural opinions beyond the user's request
-- **Centralize custom operations** — ALWAYS add new tools or custom feature scripts for the user as foundational operations in `tools/bulk-operations.js`, not standalone scripts. Execute them there.
+- **Never build bespoke operations** — NEVER add project-specific, client-specific, or single-file operations to `tools/bulk-operations.js` (no hardcoded node, page, variable, or collection IDs; no screen, brand, or client names). Before writing any new operation, check whether an existing command in `tools/figma.js`, `tools/process.js`, `tools/bulk-operations.js`, or MCP already covers the task. If a genuinely new reusable capability is needed, implement it as a generic, parameterized operation in `tools/bulk-operations.js` (accepting targets, mappings, or rules via arguments or a JSON config) and apply it to the current task. Keep task-specific inputs, plans, and throwaway one-off scripts in `temp/` (gitignored).
 
 ## Sub-agents
 
