@@ -86,7 +86,8 @@ test("composer display whitespace survives queue and journal without entering th
   assert.equal(waiting.attachmentDetails[0].inlineOffset, 11);
   first.finish();
   await until(() => f.calls.length === 2, "display-layout provider dispatch");
-  assert.ok(f.calls[1].job.text.endsWith("Read this"));
+  // The chip sat at the end of the message, so the provider text carries a tag there.
+  assert.ok(f.calls[1].job.text.includes('Read this [Layer 1 "Reference" (FRAME, 1:2)]'));
   assert.equal(f.calls[1].job.displayText, undefined, "display metadata is not passed to the provider");
   const dispatched = f.messages.find(message => message.type === "chat.user_message" && message.messageId === "display-layout");
   assert.equal(dispatched.displayText, displayText);

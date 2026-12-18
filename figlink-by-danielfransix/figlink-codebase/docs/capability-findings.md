@@ -69,6 +69,12 @@ During queue updates and dispatch, the client also replaced pending-send inline 
 
 After Daniel approved focused checks and host startup in the same session, the 61 focused tests, chat typecheck and production build passed. An authenticated WebSocket request through an isolated production host returned all 56,844 bytes of the reported saved image; byte comparison and its recorded SHA-256 matched. The synthetic test used separate storage and changed no user conversation. The updated local host was started on port 9002 and the installed plugin reported Connected. Native hover and dialog rendering remain unverified: the available Chat view was at setup, and native accessibility input could not reach the other tab reliably. These observations do not certify the installed image-preview interaction.
 
+### Inline chips need tags in the prompt text
+
+On 18 December 2026, Claude Code traced how composer chips reach Claude and Codex through source inspection. Chips have empty text, so the prompt read "in this ", and images, layers and files arrived only as separate blocks with no link to the phrase that referred to them. With several attachments, "this" and "that" could not be told apart.
+
+The host now inserts a tag such as `[Image 1 "Hero.png"]` or `[Layer 1 "Card" (FRAME, 1:23)]` at each chip's position, using `inlineOffset` against `displayText` (offset minus the trimmed leading whitespace), and appends a one-line note. Names are stripped of quotes, brackets and line breaks. Layout dropped by a queued edit means no tags. Verification: new unit tests plus the full host suite (364 passed, 1 skipped). This was not tried in a live chat, so how well each model uses the tags is unobserved. Details: [for-developers.md](for-developers.md).
+
 ### Sub-agent visibility and runtime lifetime
 
 On 11 December 2026, Codex reviewed Figlink 1.2.0 source and saved public tool evidence from Codex CLI 0.171.0. The provider recorded successful `spawn_agent` results with a `task_name`, and `list_agents` returned entries with `agent_name` and `agent_status`. The Figlink chat journal contained no corresponding `subagent` events. During diagnosis, the Codex adapter created those events only from native `collabAgentToolCall` items with `receiverThreadIds`. Provider public launch results and Figlink normalized events are separate evidence; check both when sub-agent rows are missing.

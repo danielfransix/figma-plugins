@@ -269,6 +269,8 @@ Figlink runs Claude Code or Codex through plugin chat, without an IDE.
 
 **Saved layer navigation.** Layer chips in message history retain source file/node identity and reveal that layer in Figma. Known references to another file open its Figma layer URL. Screenshot chips retain their image preview. Legacy rows use their own saved turn context when available; unknown origins and deleted layers show a recoverable error rather than selecting a same-ID layer in the current file.
 
+**Inline attachment tags.** When you place an image, layer or file chip inside a sentence, the agent receives a tag at that spot, such as `Make this [Image 1 "Hero.png"] match that [Image 2 "Ref.png"].`, followed by a one-line note explaining the tags. Layers also carry type and id. The host adds them in `agent-host/lib/attachment-tags.js` from each attachment's `inlineOffset` and the message's `displayText`, only in the text sent to the agent. Stored text, display text and history are unchanged. Edited queued messages lose their layout, so they are sent without tags. Quotes and comments keep their own labelled blocks.
+
 ### Current context-transfer limits
 
 The managed context path discovers the destination's effective context budget before a handoff. Codex uses native runtime usage, effective configuration and the selected model's local catalogue; Claude requests native `get_context_usage` through its existing stream-json control channel. Discovery preserves native CLI authentication. Unknown limits, or unknown occupied context in a resumed session, block dispatch with the accepted queue retained. These paths depend on native CLI support and remain subject to live validation.

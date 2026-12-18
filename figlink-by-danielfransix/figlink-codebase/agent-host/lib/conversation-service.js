@@ -8,6 +8,7 @@ const { buildContext, MAX_CONTEXT_BYTES } = require("./context-transfer");
 const { prepareContextBudget, checkContextRequest, formatContextTurn } = require("./context-budget");
 const { persistAttachments, validateAttachmentBatch } = require("./conversation-artifacts");
 const { readAttachmentPreview } = require("./attachment-preview");
+const { withAttachmentTags } = require("./attachment-tags");
 const { createExecutionGate } = require("./execution-gate");
 const { forkConversation } = require("./conversation-fork");
 const { mergeSubagentSummary, subagentSummaryRows } = require("./subagent-summaries");
@@ -612,6 +613,8 @@ function createConversationService(ctx) {
       });
     } catch (error) { interruptionFailed(rec, error); }
   }
+  // The text the provider sees: the user message with inline attachment tags.
+  const promptText = (job) => withAttachmentTags(job.text, job.displayText, job.attachments);
   function mergeAttachments(a, b) {
     const seen = new Set();
     return [...a, ...b].filter((item) => {
@@ -658,7 +661,7 @@ function createConversationService(ctx) {
         rec.chat.updateOptions?.({ ...job.options, model: binding(rec).model || "", ...(rec.gate ? { env: { FIGLINK_URL: rec.gate.url }, mcpUrl: rec.gate.mcpUrl } : {}) });
         const notice = rec.value.continuityNotice;
         transferBudget = await prepareContextBudget({ chat: rec.chat,
-          request: { text: formatContextTurn("", job.text, notice), attachments: job.attachments, context: job.context },
+          request: { text: formatContextTurn("", promptText(job), notice), attachments: job.attachments, context: job.context },
           nativeSessionId: binding(rec).nativeSessionId, maxBytes: Math.min(binding(rec).contextMaxBytes || MAX_CONTEXT_BYTES, MAX_CONTEXT_BYTES) });
         const options = { store, conversation: rec.value,
           binding: { ...binding(rec), contextMaxBytes: transferBudget.packetMaxBytes, canReadLocalFiles: rec.chat.contextCapabilities?.canReadLocalFiles === true },
@@ -667,7 +670,7 @@ function createConversationService(ctx) {
         let checked;
         for (let attempt = 0; attempt < 4; attempt++) {
           checked = await checkContextRequest({ chat: rec.chat, budget: transferBudget,
-            request: { text: formatContextTurn(packet.text, job.text, notice), attachments: mergeAttachments(packet.attachments || [], job.attachments), context: job.context } });
+            request: { text: formatContextTurn(packet.text, promptText(job), notice), attachments: mergeAttachments(packet.attachments || [], job.attachments), context: job.context } });
           if (checked.fits) break;
           if (attempt === 3) break;
           // JSON escaping and adapter-added envelopes can exceed the initial
@@ -721,7 +724,7 @@ function createConversationService(ctx) {
     const sendingGate = rec.gate;
     try {
       rec.chat.updateOptions?.({ ...job.options, model: binding(rec).model || "", ...(rec.gate ? { env: { FIGLINK_URL: rec.gate.url }, mcpUrl: rec.gate.mcpUrl } : {}) });
-      const text = formatContextTurn(packet.text, job.text, rec.value.continuityNotice);
+      const text = formatContextTurn(packet.text, promptText(job), rec.value.continuityNotice);
       await rec.chat.send({ text, attachments: outgoingAttachments, context: job.context });
       if (rec.generation === sendingGeneration && rec.abortCompletion) await rec.abortCompletion;
       // A successful persistent runtime may still own background children.
