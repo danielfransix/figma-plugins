@@ -1,5 +1,6 @@
 "use strict";
 // File helpers: native file dialog (file.pick) and uploads (file.upload).
+// uploads/ is a staging folder (sent attachments are snapshotted into attachments/); the user may clear it when no draft references it.
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
@@ -160,30 +161,7 @@ function createFiles(options = {}) {
     return { path: path.resolve(file), name: clean, size: buf.length };
   }
 
-  function cleanOldUploads(maxAgeDays = 7) {
-    const cutoff = Date.now() - maxAgeDays * 86400000;
-    let removed = 0;
-    let entries = [];
-    try { entries = fs.readdirSync(uploadsDir); } catch { return 0; }
-    for (const e of entries) {
-      const p = path.join(uploadsDir, e);
-      try {
-        if (fs.statSync(p).mtimeMs < cutoff) { fs.rmSync(p, { recursive: true, force: true }); removed++; }
-      } catch { /* skip */ }
-    }
-    return removed;
-  }
-
-  return { pickFiles, saveUpload, cleanOldUploads, uploadsDir };
+  return { pickFiles, saveUpload, uploadsDir };
 }
 
-const defaults = createFiles();
-
-module.exports = {
-  createFiles,
-  sanitizeName,
-  MAX_UPLOAD_BYTES,
-  pickFiles: defaults.pickFiles,
-  saveUpload: defaults.saveUpload,
-  cleanOldUploads: defaults.cleanOldUploads,
-};
+module.exports = { createFiles, sanitizeName, MAX_UPLOAD_BYTES };

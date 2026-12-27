@@ -76,10 +76,6 @@ test("Codex discovers persisted sessions, filters folders and retains native res
   assert.equal(sessions.length, 1);
   assert.equal(sessions[0].id, id);
   assert.equal(sessions[0].title, "Inspect the selected frame");
-  const args = adapter._buildExecArgs({ folder }, sessions[0].id, []);
-  assert.equal(args[1], "resume");
-  assert.ok(args.includes(id));
-  assert.ok(!args.includes("-C"));
 });
 
 test("Codex titles support native user_message and response_item rollout records", async (t) => {

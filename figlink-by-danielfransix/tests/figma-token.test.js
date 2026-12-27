@@ -62,3 +62,43 @@ test('ensureFigmaToken non-interactive, and it never logs the token', async () =
   } finally { console.log = orig; }
   assert.ok(!logs.join('\n').includes('SECRET123'));
 });
+
+test('promptHidden builds a readline interface on a TTY and returns the typed answer', async () => {
+  const { PassThrough } = require('stream');
+  const fake = Object.assign(new PassThrough(), { isTTY: true });
+  const real = Object.getOwnPropertyDescriptor(process, 'stdin');
+  Object.defineProperty(process, 'stdin', { value: fake, configurable: true });
+  const written = [];
+  const w = process.stdout.write;
+  process.stdout.write = (c) => { written.push(String(c)); return true; };
+  try {
+    const p = tok.promptHidden('q: ');
+    fake.write('s3cret\n');
+    assert.equal(await p, 's3cret');
+  } finally { process.stdout.write = w; Object.defineProperty(process, 'stdin', real); }
+  assert.ok(written.join('').includes('q: '));
+  assert.ok(!written.join('').includes('s3cret'));
+});
+
+test('ensureFigmaToken keeps a saved token and does not prompt when Figma is unreachable', async () => {
+  const real = process.stdin.isTTY;
+  process.stdin.isTTY = true; // a prompt would hang on the real stdin, so returning at all proves it did not prompt
+  const orig = console.log;
+  console.log = () => {};
+  try {
+    process.env.FIGMA_TOKEN = 'SECRET123';
+    const r = await tok.ensureFigmaToken({ fetchImpl: async () => { throw new Error('offline'); } });
+    assert.deepEqual(r, { ok: false });
+  } finally { console.log = orig; process.stdin.isTTY = real; delete process.env.FIGMA_TOKEN; }
+});
+
+test('validateFigmaToken times out as unreachable and saved tokens are written 0600', async () => {
+  const hang = (u, o) => new Promise((_, rej) => o.signal.addEventListener('abort', () => rej(o.signal.reason)));
+  const v = await tok.validateFigmaToken('t', hang);
+  assert.equal(v.ok, false); assert.equal(v.status, 0);
+  if (process.platform !== 'win32') {
+    fs.rmSync(file, { force: true });
+    tok.saveFigmaToken('x');
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  }
+});

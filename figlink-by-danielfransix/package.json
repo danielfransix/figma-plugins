@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "node figlink-codebase/start.js --watch",
     "install:all": "npm ci --prefix figlink-codebase/link-server && npm ci --prefix figma-mcp && npm ci --prefix figlink-codebase/agent-host",
-    "test": "node --test \"tests/*.test.js\" \"figlink-codebase/agent-host/test/*.test.js\" \"figlink-codebase/chat-ui/src/host/*.test.ts\""
+    "test": "node --test \"tests/*.test.js\" \"figlink-codebase/agent-host/test/*.test.js\" \"figlink-codebase/chat-ui/src/**/*.test.ts\""
   },
   "engines": { "node": ">=22.13" }
 }

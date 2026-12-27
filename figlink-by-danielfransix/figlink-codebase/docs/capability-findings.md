@@ -2,6 +2,57 @@
 
 This guide records tested Figlink setups, successes, failures and repeatable methods. Figlink and the Figma Plugin API change; check the current API and test new approaches with small, reversible changes.
 
+## Index
+
+Read this index first, then open only the matching section.
+
+- **Formatting data in canvas scripts**
+- **Cross-file design foundations**
+- **Agent host**
+  - [Transient retries and chat title provenance](#transient-retries-and-chat-title-provenance)
+  - [Development reload and browser guidance](#development-reload-and-browser-guidance)
+  - [Reopening chats and keeping selection attachments linked to their sources](#reopening-chats-and-keeping-selection-attachments-linked-to-their-sources)
+  - [Destination context budgets and archive-backed checkpoints](#destination-context-budgets-and-archive-backed-checkpoints)
+  - [Saved image previews depend on the running host](#saved-image-previews-depend-on-the-running-host)
+  - [Inline chips need tags in the prompt text](#inline-chips-need-tags-in-the-prompt-text)
+  - [Sub-agent visibility and runtime lifetime](#sub-agent-visibility-and-runtime-lifetime)
+  - [Google Antigravity adapter via `agy acp`](#google-antigravity-adapter-via-agy-acp)
+- **Figma Design**
+  - [Import outline SVGs into wrapping frames](#import-outline-svgs-into-wrapping-frames)
+  - [Verify that listed fonts load before building](#verify-that-listed-fonts-load-before-building)
+  - [Convert imported icon frames in place](#convert-imported-icon-frames-in-place)
+  - [Expand transformed SVG strokes without moving the artwork](#expand-transformed-svg-strokes-without-moving-the-artwork)
+  - [Split a design page while preserving original layers](#split-a-design-page-while-preserving-original-layers)
+  - [Native Spec documents on a design canvas](#native-spec-documents-on-a-design-canvas)
+  - [Replaceable screenshots in component slots](#replaceable-screenshots-in-component-slots)
+  - [Shadow Effect Styles on rescaled specimens](#shadow-effect-styles-on-rescaled-specimens)
+  - [Audit and bind gradient stops across modes](#audit-and-bind-gradient-stops-across-modes)
+  - [Share a two-layer, mode-aware app canvas](#share-a-two-layer-mode-aware-app-canvas)
+  - [Freeze colors in an editable comparison copy](#freeze-colors-in-an-editable-comparison-copy)
+  - [Move staged components into an existing library](#move-staged-components-into-an-existing-library)
+  - [Filter popovers inside dropdown variants](#filter-popovers-inside-dropdown-variants)
+  - [Change gray roles in one semantic mode](#change-gray-roles-in-one-semantic-mode)
+  - [Expose labels after extracting a repeated chip](#expose-labels-after-extracting-a-repeated-chip)
+  - [Preserve intrinsic size when swapping dropdown parts](#preserve-intrinsic-size-when-swapping-dropdown-parts)
+  - [Flag slots in nested component instances](#flag-slots-in-nested-component-instances)
+  - [Optional content in an instance](#optional-content-in-an-instance)
+  - [Link editable text to a node in the same file](#link-editable-text-to-a-node-in-the-same-file)
+  - [Auto layout setup order](#auto-layout-setup-order)
+  - [Script staging and node lifecycle](#script-staging-and-node-lifecycle)
+  - [Translucent paint and focus rings](#translucent-paint-and-focus-rings)
+  - [Import components by library key](#import-components-by-library-key)
+  - [Translate browser glass surfaces into editable layers](#translate-browser-glass-surfaces-into-editable-layers)
+  - [Preserve web image placement and SVG colors](#preserve-web-image-placement-and-svg-colors)
+  - [Check artwork blend modes over the real background](#check-artwork-blend-modes-over-the-real-background)
+  - [Draw native vectors from path data](#draw-native-vectors-from-path-data)
+  - [Import a static WebGL snapshot](#import-a-static-webgl-snapshot)
+- **FigJam**
+  - [Horizontal overflow in Design prototypes](#horizontal-overflow-in-design-prototypes)
+  - [Place floating panels in native Design prototypes](#place-floating-panels-in-native-design-prototypes)
+  - [Fill a horizontal rail until its controls reach minimum width](#fill-a-horizontal-rail-until-its-controls-reach-minimum-width)
+- **Theme inheritance in copied Figma frames**
+- **Linked theme previews of responsive sets**
+
 ## Maintain this guide
 
 - At each Figlink session’s start and close, review available relevant chats and tool results for reusable methods, errors and updates to earlier findings.
@@ -83,6 +134,14 @@ The host also closed each provider adapter and its execution gate after every pa
 
 Event/runtime contract: [the agent-host protocol](../agent-host/PROTOCOL.md). Verify public provider events, parent-turn completion, child activity between turns, reconnect history and explicit stop separately when changing this behavior. This finding records source inspection and saved public evidence; it does not establish that a modified host or the live plugin passed runtime validation. No Figma node or Plugin API operation was involved.
 
+### Google Antigravity adapter via `agy acp`
+
+On 27 December 2026, Figlink added Google Antigravity (`antigravity`) as a third built-in chat agent using `agy acp --process-per-session` over JSON-RPC stdio (probed against installed `agy.exe` 1.6.4). Headless `agy -p --input-format stream-json` was not used because it lacks per-session `--mcp-config`/`--append-system-prompt-file` flags and rejects stdin `control_request`/`control_response` envelopes.
+
+In isolated probes against `agy.exe` 1.6.4, `agy acp --process-per-session` advertised `promptCapabilities.image`, `mcpCapabilities.http`, `_meta.antigravity.systemPrompt.append`, and `_meta.antigravity.turnUsage`; emitted `usage_update` (`used: 0`, `size: 1048576`) immediately after `session/new` for reported managed-handoff budgets; forwarded `session/request_permission` interactively; and propagated `FIGLINK_URL` to shell commands. Cold-spawning `agy acp` for `folder.check` took ~4.5s and held a Windows directory handle when spawned with `cwd: folder`, so `listSessions()` reads `~/.gemini/antigravity-cli/conversation_summaries.db` read-only via `node:sqlite`, while `readHistory()` spawns `agy acp` with `cwd: os.tmpdir()` and passes the workspace in `session/load`.
+
+Verification: mocked ACP unit tests, focused host regression tests (`smoke`, `configure`, `context-capabilities`, `conversation-store`), all 197 `chat-ui` tests, TypeScript check, and `chat-ui` production bundle build passed. Live Figma plugin UI rendering, live MCP transport execution through Figlink's gate, and cross-provider managed handoff with a live Antigravity turn remain unverified. Contract: [the agent-host protocol](../agent-host/PROTOCOL.md).
+
 ## Figma Design
 
 These findings come from Figlink `figma_execute` runs on 10 December 2026. The exact Figma desktop build was unavailable.
@@ -127,7 +186,15 @@ In a second Figma Design test on 12 December 2026, calling `frame.appendChild(se
 
 On 11 December 2026, Figlink 1.2.0 could inspect the bounds and parents of native `SPEC_BLOCK` nodes, but `figma.spec` was undefined in its `figma_execute` session. Figma’s official `use_figma` connector exposed `figma.spec` in the same Design file. Use `createOnCanvasAsync({ title, content })` to create a document, append the returned node to its section, and set its position. Pass `{ specNodeId }` to `getContent` to verify the document markdown.
 
+On 22 December 2026, a live Figlink CLI test on a FigJam board found `figma.spec` undefined. The supplied native Spec was visible as `SPEC_BLOCK`. Figlink cloned it twice with distinct IDs and verified that a native connector attached to both copies. The temporary copies and connector were removed. This verifies duplication and layout, while the native document body remains editable in the Figma editor.
+
+For CLI-only work, ask the user to create a native Spec and share its link if they haven't supplied one. Verify the node type and use `clone_node` to duplicate it. For different text in each document, the user enters the text in Figma. The [system prompt](../prompts/system.md#native-figma-specs) explains this before any canvas writes.
+
+On 23 December 2026, locally cloned FigJam Specs appeared in Figlink before all of them resolved in the official Figma connector. When both connections are authorized, check that a node resolves before editing it across connections. Creating a document with `figma.spec.createOnCanvasAsync` and verifying it with `getContent` in the same call worked. A Figlink `export_node` PNG of a populated `SPEC_BLOCK` appeared blank, while `getContent` returned the saved Markdown. Use the document readback to verify body content and Figlink to verify canvas positions and connector endpoints.
+
 The connector rejected scripts over 50,000 characters. For a new document with a long body, create it with a unique temporary paragraph, then replace that paragraph with each chunk and a new continuation paragraph using `editContent`. Split at Markdown block boundaries and omit the continuation paragraph from the final chunk. Verify the start and end of the saved document and its placement after the batch.
+
+On 22 December 2026, Figlink verified that an existing native FigJam `CONNECTOR` on a Figma Design page could attach to two `SPEC_BLOCK` nodes. In `figma_execute`, assign `connectorStart` and `connectorEnd` with `{ endpointNodeId, magnet }` using the edges that face each other. A separate read confirmed the original connector, both endpoint IDs and magnets, and bounds spanning the gap. Figlink lists `create_connector` as unavailable in Design. This test used a connector already on the canvas. The reusable `attach_connector` operation is available in [bulk-operations.js](../tools/bulk-operations.js).
 
 ### Replaceable screenshots in component slots
 
@@ -278,6 +345,8 @@ A 10 December 2026 Figma Design build found that nodes reject custom fields such
 
 Build long scripts in stages, checking a render after parts and again after composition. Failed stages can leave stray page children; compare the page inventory and remove only the temporary nodes the script owns. In that build, instance-swap and Boolean properties belonged on the component set, with each relevant layer bound through `componentPropertyReferences`; bindings could differ between variants.
 
+On 19 December 2026, a Figlink Design build stacked section frames inside a 1,000 px root frame that clipped its content. `export_node` returned a 1 × 1 transparent PNG for every section below the root's height. Retries returned the same image. Enlarging the root during the build, then resizing it to the final stacked height, produced full section exports. If an export is 1 × 1, check whether a clipping ancestor hides the node before retrying.
+
 ### Translucent paint and focus rings
 
 - On 15 December 2026, Figlink 1.2.0 rendered native monotone NOISE as fine grain on an opaque gradient backing rectangle inside a Design component. A lightly transparent rectangle above a separate fill rendered little visible grain. Move the gradient fills onto the textured backing, below the editable content, and confirm the texture in an enclosing-frame export. In the same pilot, a swapped instance carried its old Thumbnail slot fill into a master with an empty slot fill. Clearing that placed slot fill let the shared background show continuously.
@@ -326,6 +395,8 @@ On 15 December 2026, Figlink 1.2.0 cloned a group of brushed Design vectors and 
 ### Draw native vectors from path data
 
 On 11 December 2026, a Figlink 1.2.0 Design session used a native VectorNode for a halftone illustration. The vectorPaths setter rejected the tested path with relative h/v commands. Absolute M/L/Z commands worked for the same shape, and clearing the node's default strokes produced filled microsquares in the exported frame.
+
+On 19 December 2026, in Figma Design through Figlink, assigning `vectorPaths` to a new VectorNode moved the node to the path's minimum coordinates and rewrote the path from 0,0. Assigning `M 100 200 L 150 260` read back as `M 0 0 L 50 60` at x 100, y 200. To place a path in parent coordinates, add any offset to the node's x/y after assignment rather than setting them to the path minimum. Curve control points can extend past the drawn bounds. Generated dot grids, chart lines and icons landed in their intended positions in the enclosing-frame exports.
 
 On 13 December 2026, a Figlink Design thumbnail check found black marks in PNG exports even though the raw vector's fill read back as a muted blue. Importing the same dot geometry through createNodeFromSvg with an explicit sRGB fill produced editable colored marks. Fresh blog and news card exports confirmed the result; use a rendered export alongside the paint readback.
 

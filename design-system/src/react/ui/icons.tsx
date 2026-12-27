@@ -22,6 +22,7 @@ import {
   SelectionIcon as PhosphorBoxSelectIcon,
   SelectionPlusIcon as PhosphorSelectionPlusIcon,
   SmileyIcon as PhosphorSmilePlusIcon,
+  SparkleIcon as PhosphorSparkleIcon,
   SquareIcon as PhosphorSquareIcon,
   QuotesIcon as PhosphorQuotesIcon,
   type Icon,
@@ -54,6 +55,7 @@ export const QueueIcon = compactIcon(PhosphorQueueIcon);
 export const BoxSelectIcon = compactIcon(PhosphorBoxSelectIcon);
 export const SelectionPlusIcon = compactIcon(PhosphorSelectionPlusIcon);
 export const SmilePlusIcon = compactIcon(PhosphorSmilePlusIcon);
+export const SparkleIcon = compactIcon(PhosphorSparkleIcon);
 export const SquareIcon = compactIcon(PhosphorSquareIcon);
 export const QuotesIcon = compactIcon(PhosphorQuotesIcon);
 

@@ -29,19 +29,22 @@ export function ChatView({ promptSlot, onOpenSetup }: { promptSlot?: ReactNode; 
   const tokenId = useId();
   const claudeLoaded = useStore((s) => s.models.claude.length > 0);
   const codexLoaded = useStore((s) => s.models.codex.length > 0);
+  const antigravityLoaded = useStore((s) => s.models.antigravity.length > 0);
+  const antigravityInstalled = useStore((s) => Boolean(s.agents?.antigravity?.installed));
   const actions = chatActions();
   const forkReply = useCallback((messageId: string) => { void actions.forkMessage(messageId); }, [actions]);
 
   const attachSelection = () => { if (connected && !viewAgentId) void actions.attachSelection(); };
   useEffect(() => setToken(savedToken), [savedToken]);
 
-  // The model menu lists both agents; load whatever is missing.
+  // The model menu lists all agents; load whatever is missing.
   useEffect(() => {
     if (!connected) return;
     if (!claudeLoaded) void actions.listModels("claude");
     if (!codexLoaded) void actions.listModels("codex");
+    if (antigravityInstalled && !antigravityLoaded) void actions.listModels("antigravity");
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connected, claudeLoaded, codexLoaded]);
+  }, [connected, claudeLoaded, codexLoaded, antigravityLoaded, antigravityInstalled]);
 
   if (!chat) return null;
   const forkDisabledReason = !connected ? "Reconnect to fork this reply" : chat.starting || chat.resumeError ? "Restore this chat before forking" : chat.pendingSwitch ? "Wait for the model switch before forking" : !chat.conversationId ? "This conversation is not saved yet" : undefined;

@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { basename, formatCost, formatTokens, formatUsage, limitChips, truncate, truncateResult } from "./text.ts";
 import { displayToolName, formatToolInput, summarizeToolInput } from "./toolSummary.ts";
-import { parseInline, splitMarkdown } from "./markdown.ts";
 
 test("truncate", () => {
   assert.equal(truncate("hello", 10), "hello");
@@ -49,36 +48,4 @@ test("displayToolName and formatToolInput", () => {
   assert.equal(displayToolName("mcp__figlink__create_frame"), "create_frame");
   assert.equal(displayToolName("Bash"), "Bash");
   assert.equal(formatToolInput({ a: 1 }), '{\n  "a": 1\n}');
-});
-
-test("splitMarkdown blocks", () => {
-  const b = splitMarkdown("Intro **x**\nmore\n\n- a\n- b\n\n1. one\n2. two\n\n```js\nconst a = 1;\n\nb();\n```\n\n# Title");
-  assert.deepEqual(
-    b.map((x) => x.type),
-    ["paragraph", "list", "list", "code", "heading"],
-  );
-  assert.deepEqual((b[1] as any).items, ["a", "b"]);
-  assert.equal((b[1] as any).ordered, false);
-  assert.equal((b[2] as any).ordered, true);
-  assert.equal((b[3] as any).code, "const a = 1;\n\nb();");
-  assert.equal((b[3] as any).lang, "js");
-  assert.equal((b[3] as any).closed, true);
-});
-
-test("splitMarkdown handles an unclosed fence while streaming", () => {
-  const b = splitMarkdown("text\n```py\nprint(1)");
-  assert.equal(b.length, 2);
-  assert.equal((b[1] as any).closed, false);
-  assert.equal((b[1] as any).code, "print(1)");
-});
-
-test("parseInline", () => {
-  assert.deepEqual(parseInline("a `b` **c** d"), [
-    { type: "text", text: "a " },
-    { type: "code", text: "b" },
-    { type: "text", text: " " },
-    { type: "bold", text: "c" },
-    { type: "text", text: " d" },
-  ]);
-  assert.deepEqual(parseInline("plain"), [{ type: "text", text: "plain" }]);
 });

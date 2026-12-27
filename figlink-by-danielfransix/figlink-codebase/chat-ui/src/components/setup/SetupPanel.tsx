@@ -27,8 +27,13 @@ type Option<T extends string> = { value: T; label: string };
 const AGENT_OPTIONS: Option<AgentId>[] = [
   { value: "claude", label: "Claude Code" },
   { value: "codex", label: "Codex" },
+  { value: "antigravity", label: "Antigravity" },
 ];
-const AGENT_NAMES: Record<AgentId, string> = { claude: "Claude Code", codex: "Codex" };
+const AGENT_NAMES: Record<AgentId, string> = {
+  claude: "Claude Code",
+  codex: "Codex",
+  antigravity: "Antigravity",
+};
 const PLACEMENT_OPTIONS: Option<"external" | "builtin">[] = [
   { value: "external", label: "External agent" },
   { value: "builtin", label: "Built-in chat" },
@@ -129,7 +134,7 @@ export function AgentPicker({ value, onChange, options = AGENT_OPTIONS }: {
   options?: Option<AgentId>[];
 }) {
   return <Pick label="Agent" value={value} items={options} onChange={(next) => {
-    if (next === "claude" || next === "codex") onChange(next);
+    if (next === "claude" || next === "codex" || next === "antigravity") onChange(next);
   }} />;
 }
 
@@ -188,12 +193,13 @@ function FolderSection(props: {
   };
 
   const folderItems = useMemo(() => folders.map((f) => ({ value: f, label: shortFolder(f) })), [folders]);
-  // Sessions of both agents in one list, newest first, each tagged with its agent.
+  // Sessions of all agents in one list, newest first, each tagged with its agent.
   const sessions: TaggedSession[] = useMemo(() => {
     if (!props.verified || props.verified.path !== folder) return [];
     return [
-      ...props.verified.sessions.claude.map((x) => ({ ...x, agent: "claude" as AgentId })),
-      ...props.verified.sessions.codex.map((x) => ({ ...x, agent: "codex" as AgentId })),
+      ...(props.verified.sessions.claude ?? []).map((x) => ({ ...x, agent: "claude" as AgentId })),
+      ...(props.verified.sessions.codex ?? []).map((x) => ({ ...x, agent: "codex" as AgentId })),
+      ...(props.verified.sessions.antigravity ?? []).map((x) => ({ ...x, agent: "antigravity" as AgentId })),
     ].sort((x, y) => y.updatedAt - x.updatedAt);
   }, [props.verified, folder]);
   const showSessions = !!props.verified && props.verified.path === folder;
@@ -324,7 +330,7 @@ function SetupPanel({ onChatReady }: { onChatReady?: () => void } = {}) {
     picked.conversationId ? conversation.conversationId === picked.conversationId
       : conversation.mode === "native" && conversation.agent === picked.agent && conversation.sessionId === picked.id
   )) : undefined;
-  const pickedAvailable = !picked || !!indexedPicked || (!picked.conversationId && !!verified?.sessions[picked.agent].some((session) => session.id === picked.id));
+  const pickedAvailable = !picked || !!indexedPicked || (!picked.conversationId && !!verified?.sessions[picked.agent]?.some((session) => session.id === picked.id));
   const effectivePicked: PickedSession = indexedPicked
     ? { id: indexedPicked.conversationId, conversationId: indexedPicked.conversationId, mode: indexedPicked.mode, model: indexedPicked.model, agent: indexedPicked.agent, title: indexedPicked.title }
     : pickedAvailable ? picked : null;
@@ -348,7 +354,7 @@ function SetupPanel({ onChatReady }: { onChatReady?: () => void } = {}) {
             <div className="flex flex-col gap-x-1 gap-y-[var(--ds-vspace-1)]">
               <AgentPicker
                 onChange={(value) => { setPicked(null); actions.setSetting("agent", value); }}
-                options={AGENT_OPTIONS.map((option) => ({ ...option, label: `${option.label}${agents && !agents[option.value].installed ? " (not installed)" : ""}` }))}
+                options={AGENT_OPTIONS.map((option) => ({ ...option, label: `${option.label}${agents && !agents[option.value]?.installed ? " (not installed)" : ""}` }))}
                 value={effectiveAgent}
               />
               {!agents ? <p className="m-0 flex items-center gap-x-2 text-muted-foreground text-xs" role="status"><Spinner className="size-3 shrink-0" />Checking available agents…</p>

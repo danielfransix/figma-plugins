@@ -33,7 +33,7 @@ For substantial work, use independent sub-agents when they improve speed or qual
 ## Figlink capability findings
 
 - Keep reusable Figlink command and Figma Plugin API findings in [Figlink capability findings](figlink-by-danielfransix/figlink-codebase/docs/capability-findings.md), included in the checkout for forks without Notion access.
-- At each Figlink session's start, read relevant entries and review available chat history and tool results for new findings. Repeat before finishing. Follow the guide's verification and update instructions.
+- At each Figlink session's start, read the guide's Index, open only the matching entries, and review available chat history and tool results for new findings. Repeat before finishing. Follow the guide's verification and update instructions.
 
 ## Private context
 

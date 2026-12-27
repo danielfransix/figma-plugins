@@ -102,7 +102,7 @@ export type FolderCheck = {
   path: string;
   ok: boolean;
   error?: string;
-  sessions: { claude: Session[]; codex: Session[] };
+  sessions: { claude: Session[]; codex: Session[]; antigravity?: Session[] };
 };
 
 export type AttachmentSummary = { nodes: number; names: string[]; image: boolean };
@@ -265,8 +265,8 @@ export function defaultSettings(): Settings {
     placement: "external",
     transport: "cli",
     agent: "claude",
-    model: { claude: "sonnet", codex: "" },
-    effort: { claude: "", codex: "" },
+    model: { claude: "sonnet", codex: "", antigravity: "" },
+    effort: { claude: "", codex: "", antigravity: "" },
     permissionMode: "manual",
     folder: "",
     token: "",
@@ -287,7 +287,7 @@ function initialState(): ChatState {
     folders: [],
     folderChecking: false,
     folderCheck: null,
-    models: { claude: [], codex: [] },
+    models: { claude: [], codex: [], antigravity: [] },
     conversations: [],
     chatActivity: {},
     activeChat: null,
@@ -1071,7 +1071,7 @@ export function createChatStore(options?: StoreOptions) {
     } catch (err) {
       setState({
         folderChecking: false,
-        folderCheck: { path, ok: false, error: (err as Error).message, sessions: { claude: [], codex: [] } },
+        folderCheck: { path, ok: false, error: (err as Error).message, sessions: { claude: [], codex: [], antigravity: [] } },
       });
       return null;
     }
@@ -1549,7 +1549,7 @@ export function createChatStore(options?: StoreOptions) {
     return size;
   }
 
-  /** Make sure the agent has a model: Claude defaults to sonnet, Codex adopts the first listed model. */
+  /** Make sure the agent has a model: Claude defaults to sonnet; other agents adopt their first listed model. */
   async function ensureModel(agent: AgentId) {
     if (state.settings.model[agent]) return;
     if (agent === "claude") {

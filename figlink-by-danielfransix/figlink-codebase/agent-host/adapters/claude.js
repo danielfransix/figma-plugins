@@ -24,11 +24,7 @@ const MAX_RESULT = 4000;
 const HEAD_BYTES = 128 * 1024;
 const TAIL_BYTES = 128 * 1024;
 const EVIDENCE_TYPES = new Set(["init", "text", "tool_use", "tool_result", "usage", "done", "error", "subagent"]);
-const PUBLIC_MESSAGE_CHANNELS = new Set(["final", "commentary", "final_answer"]);
-
-function isPublicMessage(message) {
-  return [message.channel, message.phase].every((value) => value == null || value === "" || PUBLIC_MESSAGE_CHANNELS.has(value));
-}
+const { isPublicMessage } = history;
 
 function textDigest(text) {
   return createHash("sha256").update(String(text).replace(/\r\n/g, "\n").trim()).digest("hex");

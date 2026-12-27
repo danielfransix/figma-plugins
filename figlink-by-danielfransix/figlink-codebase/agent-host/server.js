@@ -25,7 +25,7 @@ function createServer(opts = {}) {
     log,
     getAdapter: adapters.getAdapter,
     detectAll: adapters.detectAll,
-    sessionAgents: opts.enableFake ? ["claude", "codex", "fake"] : ["claude", "codex"],
+    sessionAgents: opts.enableFake ? ["claude", "codex", "antigravity", "fake"] : ["claude", "codex", "antigravity"],
     comments: opts.comments || null, // test stub for lib/figma-comments.js
     getFigmaToken: opts.getFigmaToken || null, // test stub for lib/figma-token.js
     files: opts.files || createFiles({ stateDir: path.dirname(cfg.file) }),

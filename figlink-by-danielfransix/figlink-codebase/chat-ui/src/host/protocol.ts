@@ -1,6 +1,6 @@
 // Types for the Figlink agent host contract (see agent-host/PROTOCOL.md).
 
-export type AgentId = "claude" | "codex";
+export type AgentId = "claude" | "codex" | "antigravity";
 export type ChatMode = "native" | "managed";
 export type PendingSwitch = { operationId: string; agent: AgentId; model: string; status: "pending" };
 export type ConversationSummary = { conversationId: string; folder: string; mode: ChatMode; agent: AgentId; model: string; revision: number; title: string; status: string; updatedAt: number; sessionId?: string | null };
@@ -114,7 +114,7 @@ export type HistoryItem = (
 export type QueueItem = { messageId: string; text: string; displayText?: string; attachments?: number; attachmentDetails?: RestoredAttachment[]; context?: FileContext };
 
 export type AgentInfo = { installed: boolean; version?: string };
-export type AgentsInfo = { claude: AgentInfo; codex: AgentInfo };
+export type AgentsInfo = { claude: AgentInfo; codex: AgentInfo; antigravity?: AgentInfo };
 
 // Client to host
 
@@ -237,7 +237,7 @@ export type HostMessage =
       path: string;
       ok: boolean;
       error?: string;
-      sessions: { claude: Session[]; codex: Session[] };
+      sessions: { claude: Session[]; codex: Session[]; antigravity?: Session[] };
       reqId?: string;
     }
   | { type: "models"; agent: AgentId; models: Model[]; reqId?: string }

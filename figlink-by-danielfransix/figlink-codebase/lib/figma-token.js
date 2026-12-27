@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
+const { Writable } = require('stream');
 
 const ROOT = path.join(__dirname, '..');
 // FIGLINK_ENV_FILE lets tests point at a temp file.
@@ -39,7 +40,7 @@ function getFigmaToken() {
 
 async function validateFigmaToken(token, fetchImpl = fetch) {
   try {
-    const res = await fetchImpl('https://api.figma.com/v1/me', { headers: { 'X-Figma-Token': token } });
+    const res = await fetchImpl('https://api.figma.com/v1/me', { headers: { 'X-Figma-Token': token }, signal: AbortSignal.timeout(5000) });
     if (res.status === 200 || res.ok) {
       const me = await res.json().catch(() => ({}));
       return { ok: true, handle: me.handle, email: me.email };
@@ -61,7 +62,7 @@ function saveFigmaToken(token) {
     while (lines.length && lines[lines.length - 1] === '') lines.pop();
     lines.push(entry);
   }
-  fs.writeFileSync(file, lines.join('\n').replace(/\n*$/, '\n'));
+  fs.writeFileSync(file, lines.join('\n').replace(/\n*$/, '\n'), { mode: 0o600 }); // mode applies only when the file is created
   process.env.FIGMA_TOKEN = token;
 }
 
@@ -69,7 +70,7 @@ function promptHidden(question) {
   if (!process.stdin.isTTY) return Promise.resolve(null);
   return new Promise((resolve) => {
     let muted = false;
-    const out = { write: (s) => { if (!muted) process.stdout.write(s); return true; } };
+    const out = new Writable({ write(chunk, _enc, cb) { if (!muted) process.stdout.write(chunk); cb(); } });
     const rl = readline.createInterface({ input: process.stdin, output: out, terminal: true });
     rl.question(question, (answer) => { rl.close(); process.stdout.write('\n'); resolve(answer.trim()); });
     muted = true;
@@ -116,6 +117,7 @@ async function ensureFigmaToken({ interactive = true, fetchImpl } = {}) {
   if (token) {
     const v = await validateFigmaToken(token, fetchImpl);
     if (v.ok) return { ok: true };
+    if (v.status === 0) { console.log('  Could not reach Figma to check the saved token; keeping it.'); return { ok: false }; }
     if (!interactive || !process.stdin.isTTY) return { ok: false };
     console.log(`  Saved Figma token problem: ${v.message}`);
   } else if (!interactive || !process.stdin.isTTY) {

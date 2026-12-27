@@ -115,28 +115,6 @@ function ensureAgentDeps() {
 
 const PORT = parseInt(process.env.FIGLINK_PORT || '9001', 10);
 
-function killPortHolders(port) {
-  try {
-    if (process.platform === 'win32') {
-      const out = execSync(`netstat -ano`, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] });
-      const pids = new Set();
-      for (const line of out.split('\n')) {
-        if (!line.includes(`:${port} `) || !line.includes('LISTENING')) continue;
-        const parts = line.trim().split(/\s+/);
-        const pid = parts[parts.length - 1];
-        if (pid && /^\d+$/.test(pid) && pid !== '0') pids.add(pid);
-      }
-      for (const pid of pids) {
-        try { execSync(`taskkill /F /PID ${pid}`, { stdio: 'pipe' }); } catch (_) {}
-      }
-    } else {
-      execSync(`lsof -ti tcp:${port} | xargs kill -9`, { shell: true, stdio: 'pipe' });
-    }
-  } catch (_) {
-    // No process was using the port — nothing to do
-  }
-}
-
 function isPortInUse(port) {
   return new Promise((resolve) => {
     const sock = net.connect({ port, host: '127.0.0.1' });
@@ -177,23 +155,13 @@ let recentExits = [];
 let hostChangePending = false;
 
 async function startServer() {
-  if (serverProcess) {
-    serverProcess.removeAllListeners();
-    try { serverProcess.kill('SIGTERM'); } catch (_) {}
-  }
-
   if (await isPortInUse(PORT)) {
     if (await portHolderIsFiglink(PORT)) {
-      if (DEV_WATCH) {
-        log('yellow', `  [Watch] A Figlink relay already owns port ${PORT}; leaving it running. This launcher cannot auto-reload it.`);
-        return;
-      }
-      killPortHolders(PORT); // a previous Figlink server (or the child we just stopped)
-      await new Promise((r) => setTimeout(r, 300));
-    } else {
-      console.error(`\n  Port ${PORT} is in use by another program (not Figlink). Close it, then start Figlink again.`);
-      process.exit(1);
+      log('yellow', `  [Figlink] A Figlink relay is already running on port ${PORT}; reusing it. Stop it first to restart it from this launcher.`);
+      return;
     }
+    console.error(`\n  Port ${PORT} is in use by another program (not Figlink). Close it, then start Figlink again.`);
+    process.exit(1);
   }
 
   serverProcess = spawn(process.execPath, [SERVER_FILE], {

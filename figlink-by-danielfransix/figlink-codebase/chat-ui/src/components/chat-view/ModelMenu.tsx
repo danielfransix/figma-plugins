@@ -21,6 +21,7 @@ import { cn } from "@ds/lib/utils";
 import { AgentIcon } from "./AgentIcon.tsx";
 import {
   AGENT_LABELS,
+  AGENT_SHORT_LABELS,
   CLAUDE_FALLBACK_MODELS,
   CODEX_PERMISSION_NOTE,
   PERMISSION_ITEMS,
@@ -82,6 +83,7 @@ export function ModelMenu({ hasMessages, disabled = false, agentSwitchDisabled =
   const pendingSwitch = useStore((s) => s.activeChat?.pendingSwitch ?? null);
   const claudeModels = useStore((s) => s.models.claude);
   const codexModels = useStore((s) => s.models.codex);
+  const antigravityModels = useStore((s) => s.models.antigravity);
   const agents = useStore((s) => s.agents);
   const actions = chatActions();
 
@@ -98,8 +100,12 @@ export function ModelMenu({ hasMessages, disabled = false, agentSwitchDisabled =
   const [reloadError, setReloadError] = useState<string | null>(null);
 
   const agent = catalogAgent ?? activeAgent;
-  const models = agent === "claude" ? (claudeModels.length ? claudeModels : CLAUDE_FALLBACK_MODELS) : codexModels;
-  const activeModels = activeAgent === "claude" ? (claudeModels.length ? claudeModels : CLAUDE_FALLBACK_MODELS) : codexModels;
+  const modelsFor = (id: AgentId) =>
+    id === "claude" ? (claudeModels.length ? claudeModels : CLAUDE_FALLBACK_MODELS)
+      : id === "antigravity" ? antigravityModels
+      : codexModels;
+  const models = modelsFor(agent);
+  const activeModels = modelsFor(activeAgent);
   const model = agent === activeAgent ? activeModel : "";
   const current = models.find((item) => item.id === model);
   const efforts = current?.efforts ?? [];
@@ -167,7 +173,7 @@ export function ModelMenu({ hasMessages, disabled = false, agentSwitchDisabled =
   };
 
   const label = triggerLabel(activeModels, activeModel, effort);
-  const pendingModels = pendingSwitch?.agent === "codex" ? codexModels : claudeModels;
+  const pendingModels = pendingSwitch ? modelsFor(pendingSwitch.agent) : claudeModels;
   const pendingLabel = pendingSwitch ? AGENT_LABELS[pendingSwitch.agent] + " · " + modelLabel(pendingModels, pendingSwitch.model) : "";
 
   return (
@@ -188,12 +194,15 @@ export function ModelMenu({ hasMessages, disabled = false, agentSwitchDisabled =
               <>
                 <Tabs value={agent} onValueChange={(v) => chooseAgent(v as AgentId)}>
                   <TabsList size="sm" className="w-full" aria-label="Agent">
-                    {(["claude", "codex"] as AgentId[]).map((a) => (
-                      <TabsTab key={a} value={a} disabled={changing || !!pendingSwitch || (!!agents && !agents[a].installed)} className="flex-1 gap-x-1.5 gap-y-[calc(6px*var(--ds-vertical-space-scale,1.25))]" title={agents && !agents[a].installed ? `${AGENT_LABELS[a]} is not installed` : AGENT_LABELS[a]}>
-                        <AgentIcon agent={a} className="size-3.5" />
-                        <span className="text-xs">{AGENT_LABELS[a]}</span>
-                      </TabsTab>
-                    ))}
+                    {(["claude", "codex", "antigravity"] as AgentId[]).map((a) => {
+                      const installed = agents ? Boolean(agents[a]?.installed) : true;
+                      return (
+                        <TabsTab key={a} value={a} disabled={changing || !!pendingSwitch || !installed} className="min-w-0 flex-1 gap-x-1 px-1.5" title={!installed ? `${AGENT_LABELS[a]} is not installed` : AGENT_LABELS[a]}>
+                          <AgentIcon agent={a} className="size-3.5 shrink-0" />
+                          <span className="truncate text-xs">{AGENT_SHORT_LABELS[a]}</span>
+                        </TabsTab>
+                      );
+                    })}
                   </TabsList>
                 </Tabs>
                 <div className="relative min-w-0">
@@ -343,7 +352,7 @@ export function ModelMenu({ hasMessages, disabled = false, agentSwitchDisabled =
           <DialogHeader>
             <DialogTitle>Start a new chat?</DialogTitle>
             <DialogDescription>
-              {replacement ? AGENT_LABELS[replacement.agent] + " · " + modelLabel(replacement.agent === "claude" ? claudeModels : codexModels, replacement.model) : ""}. The current native session stays in your history.
+              {replacement ? AGENT_LABELS[replacement.agent] + " · " + modelLabel(modelsFor(replacement.agent), replacement.model) : ""}. The current native session stays in your history.
             </DialogDescription>
           </DialogHeader>
           {changeError && <p className="m-0 text-destructive-foreground text-xs" role="alert">{changeError}</p>}

@@ -44,7 +44,7 @@ figlink-codebase/
     adapters/codex.js             1C
     .state/                       gitignored; config.json holds token and remembered folders
   chat-ui/                        owner: 1E (scaffold), 1F (src/host), 2A (src/components)
-    package.json build.js tsconfig.json components.json
+    package.json build.js tsconfig.json
     src/main.tsx src/styles.css src/lib/utils.ts      1E
     src/host/{protocol.ts,client.ts,store.ts}         1F
     src/components/**                                 2A
@@ -344,3 +344,12 @@ Copy writes the reply's original Markdown to the clipboard. If the Clipboard API
 Fork accepts a completed, saved main-conversation reply with an authoritative journal anchor, including while later source work is still running. It copies the complete public journal through that reply into a new managed conversation, preserving source timestamps, attachments and provenance. Imported history without a complete journal boundary and incomplete or child replies cannot be forked. The new conversation has no provider session or active children; copied running children become historical unknown outcomes. It uses the selected reply's provider/model and conservative new-chat options. Its first user send delivers historical context through the ordinary handoff path. Copying history dispatches no provider turn or historical tool call; source runtime and subscriptions remain intact.
 
 Fork creation and its operation receipt commit together. Before requesting Fork, the UI saves its operation identity and reuses it after dropped responses or plugin reloads to prevent duplicates. It validates the returned source, anchor and destination, then explicitly attaches the new conversation. If opening fails after creation, retry opens that same saved fork. A delayed completion must not replace a different conversation the user has navigated to meanwhile.
+
+## Addendum (Antigravity): Google Antigravity via `agy acp`
+
+`agent` now also accepts `"antigravity"` (in `hello.ok.agents`, `folder.result.sessions`, `models.list`, `chat.start`, `chat.switch`, `chat.history`, and `conversation-store.js`). Clients treat `agents.antigravity` and `sessions.antigravity` as optional for backwards compatibility with older hosts.
+
+- Runtime: `agent-host/adapters/antigravity.js` spawns `agy acp --process-per-session` over JSON-RPC stdio (`usesExecutionGate: true`, `persistentRuntime: true`, `emitsEvidence: true`). `detect()` runs `agy --version`; `listModels()` runs `agy models` and groups effort-suffixed variants into `{ id, label, efforts }` while preserving non-suffixed models flat.
+- Transport and system prompt: in `mcp` transport, the host passes the capability-scoped execution gate URL in `session/new` `mcpServers` (`type: "http"`). In `cli` transport, the isolated worker inherits `FIGLINK_URL`. When `initialize` advertises `_meta.antigravity.systemPrompt.append`, `prompts/system.md` is passed via `_meta.antigravity.systemPrompt.append`; otherwise it falls back to a `<figlink_instructions>` prefix on the first turn.
+- Permissions and Steer: `manual`, `acceptEdits`, `auto`, `plan` map to ACP modes `default`, `accept-edits`, `auto`, `plan`; `bypassPermissions` launches with `--dangerously-skip-permissions`. Server-initiated `session/request_permission` calls forward as `permission.request` and answer via `permission.respond`. `abort()` sends `session/cancel` and waits for the in-flight `session/prompt` response (`stopReason: "cancelled"`) before confirming interruption.
+- Context budget and history: `getContextBudgetCapabilities()` reads reported `usage_update` (`size`, `used`) from ACP into `antigravityCapabilities()`. `listSessions()` and `readHistory()` use ACP `session/list` and `session/load`.

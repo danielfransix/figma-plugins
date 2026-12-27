@@ -65,21 +65,6 @@ test("saveUpload rejects over 25 MB and missing data", () => {
   } finally { fs.rmSync(stateDir, { recursive: true, force: true }); }
 });
 
-test("cleanOldUploads removes only old folders", () => {
-  const stateDir = tmp("figlink-up-");
-  try {
-    const f = createFiles({ stateDir });
-    const fresh = f.saveUpload({ name: "new.txt", data: b64("n") });
-    const old = f.saveUpload({ name: "old.txt", data: b64("o") });
-    const oldDir = path.dirname(old.path);
-    const past = new Date(Date.now() - 8 * 86400000);
-    fs.utimesSync(oldDir, past, past);
-    assert.strictEqual(f.cleanOldUploads(7), 1);
-    assert.ok(fs.existsSync(fresh.path));
-    assert.ok(!fs.existsSync(oldDir));
-  } finally { fs.rmSync(stateDir, { recursive: true, force: true }); }
-});
-
 test("pickFiles: windows command, paths, cancel, busy, error", async () => {
   const calls = [];
   const dir = tmp("figlink-pick-");
@@ -212,7 +197,6 @@ test("router: file.pick, file.upload and attachment round trip", async (t) => {
   const work = tmp("figlink-host-work-");
   let mode = "paths";
   const dialog = {
-    cleanOldUploads: () => 0,
     saveUpload: createFiles({ stateDir }).saveUpload,
     pickFiles: async () => (mode === "paths" ? { paths: ["/x/a.txt", "/x/b.png"] } : mode === "cancel" ? { paths: [], cancelled: true } : { paths: [], error: "A file dialog is already open" }),
   };

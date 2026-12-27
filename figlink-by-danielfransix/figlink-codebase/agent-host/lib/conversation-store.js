@@ -136,7 +136,7 @@ function createStore(options = {}) {
       const conversationId = validId(input.id || crypto.randomUUID());
       if (input.mode !== "managed" && input.mode !== "native") throw new Error("Conversation mode must be managed or native");
       if (typeof input.folder !== "string" || !input.folder) throw new Error("Conversation folder is required");
-      if (!["claude", "codex", "fake"].includes(input.agent)) throw new Error("Invalid conversation agent");
+      if (!["claude", "codex", "antigravity", "fake"].includes(input.agent)) throw new Error("Invalid conversation agent");
       if (typeof input.model !== "string") throw new Error("Conversation model must be a string");
       const now = new Date().toISOString();
       const bindingId = crypto.randomUUID();

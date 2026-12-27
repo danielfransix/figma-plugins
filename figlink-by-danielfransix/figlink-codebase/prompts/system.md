@@ -50,7 +50,7 @@ Figlink runs in both. Call `ping` before editing and read:
 
 `list_connected_files` returns `{ fileKey, name, editorType }` for every open file. Names can repeat, so always target a file by `fileKey`.
 
-Stickies, shapes with text and connectors work only in FigJam; Design files return an error and create no substitute. Sections work in both:
+Creating stickies, shapes with text and native connectors is available in FigJam. Creating sections works in both editors.
 
 ```bash
 node tools/figma.js create_sticky '{"text":"Idea","color":"YELLOW","x":0,"y":0}'
@@ -61,6 +61,20 @@ node tools/figma.js fit_section_to_content '{"sectionId":"1:9"}'
 ```
 
 Explain unavailable commands and why they cannot run in the current file. Do not recreate them from frames or lines unless the user asks.
+
+### Native Figma Specs
+
+When a user asks for a native Spec in Design or FigJam, check its availability in the connected plugin. If the plugin has no `figma.spec` API, tell the user before writing to the canvas: "I can't create a fresh native Spec through Figlink. Create one in Figma or FigJam and send me its link, then I can duplicate, position and connect it."
+
+If the user already supplied a Spec link, resolve it in the connected file and verify that it points to a `SPEC_BLOCK`. Use `clone_node` with its ID to make copies. A copy keeps the original document content. Explain that Figlink can change the layer name and placement, while the document text is edited in Figma. For a native Spec request, don't substitute shapes, frames or plain text.
+
+To bind an existing native `CONNECTOR` in Figma Design or FigJam, use the saved `attach_connector` operation. It supports native `SPEC_BLOCK` endpoints. Use the order requested by the user and pass IDs from the same page. The existing connector keeps its label and style.
+
+```bash
+node tools/bulk-operations.js --file <fileKey> attach_connector <connectorId> <startId> <endId> [startMagnet] [endMagnet]
+```
+
+Omit both magnets to choose facing edges along the dominant axis. Supply both to choose the anchors explicitly using `AUTO`, `TOP`, `RIGHT`, `BOTTOM`, or `LEFT`. Check the returned endpoints before reporting success.
 
 Read and write text in stickies, shapes and connectors with normal commands (`get_nodes`, `find_nodes` with `text`, `set_characters`).
 
@@ -93,12 +107,13 @@ Sections do not resize automatically. `fit_section_to_content` fits their childr
 | `create_style` / `apply_style` | figma.js | Create paint/text/effect/grid styles and apply them |
 | `list_fonts` | figma.js | Fonts available in this session, grouped by family |
 | `get_css` | figma.js | CSS for a node |
-| `create_sticky` / `create_shape_with_text` / `create_connector` | figma.js | Board objects. FigJam files only |
+| `create_sticky` / `create_shape_with_text` / `create_connector` | figma.js | Create board objects in FigJam |
+| `attach_connector` | bulk-operations.js | Attach an existing native connector to two layers in Design or FigJam |
 | `create_section` / `fit_section_to_content` | figma.js | Section around nodes; hug a section to its children |
 | `standardize <nodeId>` | process.js | Run full standardization on a frame |
 | `standardize-page` | process.js | Standardize all frames on current page |
 | `clean` | process.js | Wipe the temp/ folder |
-| `<frameNodeId> <outputDir>` | export.js | Find, rename, and export all image nodes from a frame to disk |
+| `<frameNodeId> <outputDir>` | export.js | Find and export all image nodes from a frame to disk (`--rename` also renames them in Figma) |
 
 ---
 

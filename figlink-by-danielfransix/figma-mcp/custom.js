@@ -51,7 +51,6 @@ module.exports = {
       // Which kind of file the link points at; compare with editorType from ping / list_connected_files.
       return { fileKey, nodeId, kind, editorType: kind === 'board' ? 'figjam' : kind === 'slides' ? 'slides' : 'figma' };
     },
-    local: true,
   },
 
   rename_node: { command: 'bulk_rename', map: (p) => ({ renames: p.items }) },

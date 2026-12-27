@@ -52,4 +52,12 @@ function finish(items, truncated) {
   return out;
 }
 
-module.exports = { MAX_ITEMS, MAX_TEXT, MAX_READ_BYTES, capText, validSessionId, readJsonl, finish };
+const PUBLIC_MESSAGE_CHANNELS = new Set(["final", "commentary", "final_answer"]);
+
+function isPublicMessage(message) {
+  // Older public message records have no channel/phase metadata. Explicit
+  // analysis, reasoning and unrecognized channels must never enter history.
+  return [message.channel, message.phase].every((value) => value == null || value === "" || PUBLIC_MESSAGE_CHANNELS.has(value));
+}
+
+module.exports = { isPublicMessage, MAX_ITEMS, MAX_TEXT, MAX_READ_BYTES, capText, validSessionId, readJsonl, finish };

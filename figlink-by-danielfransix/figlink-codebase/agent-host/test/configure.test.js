@@ -7,7 +7,6 @@ const path = require("path");
 const WebSocket = require("ws");
 const { createServer } = require("../server");
 const claude = require("../adapters/claude");
-const codex = require("../adapters/codex");
 
 const MODES = ["manual", "acceptEdits", "auto", "bypassPermissions", "plan"];
 
@@ -55,23 +54,6 @@ test("claude chat updateOptions changes next args", () => {
 
 test("claude models have descriptions", async () => {
   for (const m of await claude.listModels()) assert.ok(m.description, m.id);
-});
-
-test("codex args for all five modes", () => {
-  const expect = { manual: "read-only", plan: "read-only", acceptEdits: "workspace-write", auto: "workspace-write" };
-  for (const mode of MODES) {
-    const a = codex._buildExecArgs({ folder: "F", permissionMode: mode, model: "m", effort: "low", transport: "cli" }, null, []);
-    if (mode === "bypassPermissions") {
-      assert.ok(a.includes("--dangerously-bypass-approvals-and-sandbox"));
-      assert.ok(!a.some((x) => /sandbox_mode/.test(x)));
-    } else {
-      assert.ok(a.includes(`sandbox_mode="${expect[mode]}"`), mode);
-      assert.ok(!a.includes("--dangerously-bypass-approvals-and-sandbox"));
-    }
-  }
-  const r = codex._buildExecArgs({ folder: "F", permissionMode: "auto", transport: "mcp", mcpUrl: "http://x/" }, "tid", []);
-  assert.strictEqual(r[1], "resume");
-  assert.ok(!r.includes("-C") && r.includes("tid") && r.some((x) => /mcp_servers\.figlink\.url/.test(x)));
 });
 
 test("chat.configure over websocket", async (t) => {

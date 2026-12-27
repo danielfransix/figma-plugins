@@ -2,7 +2,7 @@
 const log = require("./logger");
 const folders = require("./folders");
 const { createConversationService } = require("./conversation-service");
-const HOST_VERSION = "1.1.0";
+const HOST_VERSION = require("../package.json").version;
 
 // Each authenticated socket owns only subscriptions. The context owns the
 // shared service so reconnecting does not cancel turns or discard queues.
@@ -54,7 +54,9 @@ function createRouter(ws, ctx) {
     async "folder.check"(m) {
       const r = folders.check(m.path);
       if (!r.ok) {
-        return reply(m.reqId, { type: "folder.result", path: String(m.path || ""), ok: false, error: r.error, sessions: { claude: [], codex: [] } });
+        const empty = {};
+        for (const id of ctx.sessionAgents) empty[id] = [];
+        return reply(m.reqId, { type: "folder.result", path: String(m.path || ""), ok: false, error: r.error, sessions: empty });
       }
       ctx.config.rememberFolder(r.path);
       const ids = ctx.sessionAgents;

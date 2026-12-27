@@ -32,7 +32,11 @@ export type SessionPickerProps = {
 
 const NEW_SESSION = "new-session";
 const NO_CONVERSATIONS: readonly ConversationSummary[] = [];
-const AGENT_NAMES: Record<AgentId, string> = { claude: "Claude Code", codex: "Codex" };
+const AGENT_NAMES: Record<AgentId, string> = {
+  claude: "Claude Code",
+  codex: "Codex",
+  antigravity: "Antigravity",
+};
 const sessionKey = (session: NonNullable<PickedSession>) => session.conversationId
   ? JSON.stringify(["conversation", session.conversationId])
   : JSON.stringify(["native", session.agent, session.id]);

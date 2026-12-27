@@ -353,7 +353,7 @@ my_new_command: async (params) => {
 },
 ```
 
-`ping` returns the table's keys as `commands`, so clients can check which commands the installed plugin build supports. To expose the command to MCP clients, add an entry to the matching file in `figma-mcp/ops/` (see `TECHNICAL_ARCHITECTURE.md`). Add a test in `tests/` that runs it through `tests/helpers/figma-mock.js`; `npm test` from the repository folder runs everything.
+`ping` returns the table's keys as `commands`, so clients can check which commands the installed plugin build supports. To expose the command to MCP clients, add an entry to the matching file in `figma-mcp/ops/` (see `TECHNICAL_ARCHITECTURE.md`). Add a test in `tests/` that runs it through `tests/helpers/figma-mock.js`; `npm test` from the repository folder runs everything. It also runs `.test.ts` files, so it needs Node 22.18 or newer (type stripping), even though the app itself runs on 22.13+.
 
 Save the file. `start.js` detects the change and broadcasts a `code_changed` notification — close and re-run the plugin in Figma, and the new command is available immediately. No server restart needed.
 

@@ -186,7 +186,7 @@ Figlink's core entry point coordinates startup and watches for changes.
 6. Calls `watchFiles()` — watches `link-server/` and `figma-plugin/`.
 
 **`startServer()`:**
-- Port comes from `FIGLINK_PORT` (default 9001). If the port is busy, `start.js` probes it with a `list_connected_files` request. Only a process that answers like Figlink is replaced (`netstat` + `taskkill` on Windows, `lsof` on Unix); anything else is left alone and `start.js` exits with an error.
+- Port comes from `FIGLINK_PORT` (default 9001). The Figma plugin window always connects to 9001, so changing it affects CLI/MCP only. If the port is busy, `start.js` probes it with a `list_connected_files` request. A process that answers like Figlink is reused, never killed, so starting the launcher twice does not interrupt running work; anything else on the port is left alone and `start.js` exits with an error.
 - Spawns `link-server/server.js` with `process.execPath` and `stdio: ['ignore', 'inherit', 'inherit', 'ipc']`.
 - Auto-restarts the server on unexpected exits (not on its own `SIGTERM`). A crash loop (4 exits within 15 s) stops restarting and reports the error.
 
@@ -567,12 +567,12 @@ The generated code:
 Exports image-fill nodes from a Figma frame to disk as PNG or SVG files.
 
 ```bash
-node tools/export.js <frameNodeId> <outputDir> [--format PNG|SVG] [--scale 2]
+node tools/export.js <frameNodeId> <outputDir> [--format PNG|SVG] [--scale 2] [--rename]
 ```
 
 **Workflow:**
 1. Sends `find_image_nodes` to find all nodes with image fills inside the target frame.
-2. Renames each to a clean URL slug (strips Figma-generated noise like `Gemini_Generated_Image_*`, deduplicates with counters). Instance sub-nodes (`I…;…` ID format) are assigned slugs but skipped for the Figma rename since they're component overrides.
+2. Slugs each node's current name into a unique file name (deduplicates with counters). With `--rename`, it also renames the nodes in Figma to those slugs; instance sub-nodes (`I…;…` ID format) are skipped for the Figma rename since they're component overrides.
 3. Creates the output directory if it doesn't exist.
 4. Sends `export_node` for each, writing the returned base64 to disk.
 
@@ -638,7 +638,7 @@ plugin code.js (selection, screenshot, storage)                            |
 - **Ports:** 9001 link server, 9002 agent host (`FIGLINK_AGENT_PORT`), 39399 MCP.
 - **Security:** binds to `127.0.0.1` only, origin guard, pairing token (stored in `agent-host/.state/config.json`, gitignored), and a limit on bad `hello` attempts.
 - **Protocol:** `agent-host/PROTOCOL.md` is the contract for the websocket messages and the plugin `chat/*` messages.
-- **Tests:** `agent-host/test/smoke.test.js` and `chat-ui/src/host/*.test.ts` run with `npm test`. The `*.manual.js` adapter scripts call real CLIs and are not part of it.
+- **Tests:** `agent-host/test/smoke.test.js` and `chat-ui/src/**/*.test.ts` run with `npm test`. The `*.manual.js` adapter scripts call real CLIs and are not part of it.
 - **Rebuild the chat UI:** `cd chat-ui && npm install && npm run build`.
 
 ---
@@ -761,7 +761,7 @@ figlink/
 3.  MCP server starts on http://localhost:39399
     → AI client (IDE or web) sends initialize request
     → StreamableHTTPServerTransport creates session (randomUUID)
-    → AI discovers 8 figma_* tools (100 actions)
+    → AI discovers 10 figma_* tools (109 actions)
 
 4.  User opens Figma and runs plugin (same as Native IDE step 2)
 

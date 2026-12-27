@@ -431,7 +431,7 @@ See [Figlink capability findings](figlink-codebase/docs/capability-findings.md) 
 | `FIGLINK_MCP_ALLOWED_HOSTS` | none | Extra Host names allowed without a token |
 | `FIGLINK_MCP_MAX_RESULT_CHARS` | `400000` | Longest text result before it is truncated with a hint |
 | `FIGLINK_URL` | `ws://localhost:9001` | Where the link server is |
-| `FIGLINK_PORT` | `9001` | Link server port |
+| `FIGLINK_PORT` | `9001` | Link server port for the launcher, CLI and MCP. The Figma plugin window always connects to 9001, so leave this unchanged if you use the plugin |
 | `FIGLINK_ALLOWED_ORIGINS` | none | Extra WebSocket origins the link server accepts |
 
 ## Figma Design, FigJam and multiple files
@@ -442,13 +442,26 @@ The same manifest runs in Design and FigJam. The bridge reports editor type and 
 | --- | --- | --- |
 | Supported node inspection, selection, sections, screenshots and exports | Yes | Yes |
 | Components, variants and creating/editing styles | Yes | Not available as Design operations |
-| Sticky notes, shapes with text and connectors | Not available | Yes |
+| Create sticky notes, shapes with text and connectors | Not available | Yes |
+| Attach an existing native connector to layers | Yes | Yes |
 
 Node types have different capabilities. Inspect them before applying a Design-specific operation to a board.
 
 Run the plugin in each target file. `list_connected_files` returns keys, names and types. Pass the intended `fileKey`; names are not unique. The bridge uses Figma's real key when available, otherwise a persistent FigLink id. Read-only files may get session-only ids; duplicates may get new FigLink ids to avoid collisions.
 
 If Figma does not expose the real key, a pasted link may need to be paired with the correct connected file. Give the assistant the intended file link and connected identity. Do not assume two files named Untitled are interchangeable.
+
+### Connect two layers with an existing arrow
+
+Select the native connector and both layers, then attach the selection to a Figlink chat. Tell Figlink which layer is the start and which is the end. For example, “Use this arrow to connect Spec 1 to Spec 2.” This works with native Spec blocks in Figma Design and with supported layers in FigJam. The original arrow keeps its label and style.
+
+From the `figlink-codebase` folder, you can also run the saved operation directly. Use the connector ID first, followed by the start and end layer IDs.
+
+```bash
+node tools/bulk-operations.js --file <fileKey> attach_connector <connectorId> <startId> <endId> [startMagnet] [endMagnet]
+```
+
+Figlink chooses the facing edges along the dominant axis by default. To set the anchors yourself, supply both magnets using `AUTO`, `TOP`, `RIGHT`, `BOTTOM`, or `LEFT`.
 
 ## Credentials and local data
 
@@ -458,6 +471,8 @@ If Figma does not expose the real key, a pasted link may need to be paired with 
 | Figma personal access token | Optional REST comment access | Your Figma account |
 | MCP token | Protect a configured MCP server, especially a tunnel | MCP launcher or your environment |
 | Claude Code/Codex login | Authorise the AI provider CLI | The provider's own sign-in flow |
+
+The link server listens on loopback only and accepts plugin registrations from the opaque `null` origin, because Figma plugin windows use it. While FigLink runs, a sandboxed page in your browser could therefore register as a plugin, so keep untrusted pages closed. A pairing-secret check for plugin registration is not implemented.
 
 Do not paste these tokens into chat messages, screenshots, issues or commits. The optional Figma token is saved in ignored `figlink-codebase/.env`; a shell `FIGMA_TOKEN` takes precedence. Comments can be read, added, replied to and deleted; the Figma REST comment API used here does not edit existing comment text.
 

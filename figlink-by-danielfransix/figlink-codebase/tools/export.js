@@ -2,11 +2,12 @@
 // Export image-fill nodes from a Figma frame to disk.
 //
 // Usage:
-//   node tools/export.js <frameNodeId> <outputDir> [--format PNG|JPG|SVG|PDF] [--scale 2] [--file <fileKey|figmaUrl>]
+//   node tools/export.js <frameNodeId> <outputDir> [--format PNG|JPG|SVG|PDF] [--scale 2] [--rename] [--file <fileKey|figmaUrl>]
 //   node tools/export.js 93:5077 "C:/path/to/assets"
 //   node tools/export.js 93:5077 "C:/path/to/assets" --format SVG
 //
-// Note: image nodes are renamed in the Figma file to clean, unique slugs before they are exported.
+// Files are named from each node's current name, slugged and made unique. Add --rename to also rename
+// the nodes in the Figma file to those slugs before exporting (off by default). Exits 1 if any export fails.
 
 const { sendCommand, takeFlag, toFileKey } = require('./lib/client');
 const fs = require('fs');
@@ -15,6 +16,8 @@ const path = require('path');
 // ─── Args ─────────────────────────────────────────────────────────────────────
 
 const args = process.argv.slice(2);
+const rename = args.includes('--rename');
+if (rename) args.splice(args.indexOf('--rename'), 1);
 let fileKey = null;
 try {
   fileKey = toFileKey(takeFlag(args, '--file'));
@@ -24,7 +27,7 @@ try {
 }
 
 if (args.length < 2 || args[0] === '--help') {
-  console.error('Usage: node tools/export.js <frameNodeId> <outputDir> [--format PNG|JPG|SVG|PDF] [--scale 2] [--file <fileKey|figmaUrl>]');
+  console.error('Usage: node tools/export.js <frameNodeId> <outputDir> [--format PNG|JPG|SVG|PDF] [--scale 2] [--rename] [--file <fileKey|figmaUrl>]');
   process.exit(1);
 }
 
@@ -86,7 +89,6 @@ function toSlug(name) {
 
     // Build a clean slug base from the current name, stripping Figma-generated noise
     let base = node.name
-      .replace(/^Gemini_Generated_Image_\S+/i, 'illustration')
       .replace(/^image$/i, 'illustration') // generic "Image" names
       .replace(/\s+\d+$/, '')
       .trim() || 'illustration';
@@ -99,12 +101,12 @@ function toSlug(name) {
 
     const newName = candidate;
 
-    if (!isInstanceSubNode && newName !== node.name) {
+    if (rename && !isInstanceSubNode && newName !== node.name) {
       await send('rename_node', { nodeId: node.id, name: newName });
       console.log(`\nRenamed: "${node.name}" → "${newName}"`);
-    } else if (isInstanceSubNode) {
+    } else if (rename && isInstanceSubNode) {
       console.log(`\nInstance node "${node.id}" → slug: "${newName}" (Figma rename skipped)`);
-    } else {
+    } else if (rename) {
       console.log(`\nKept name: "${node.name}"`);
     }
 
@@ -133,4 +135,5 @@ function toSlug(name) {
   }
 
   console.log(`\nDone. ${exported.length}/${imageNodes.length} file(s) saved to ${outputDir}`);
+  if (exported.length < imageNodes.length) process.exitCode = 1;
 })();

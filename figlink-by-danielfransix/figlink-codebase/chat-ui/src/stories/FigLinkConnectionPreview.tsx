@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ConnectionPanel } from "../components/setup/ConnectionPanel.tsx";
 import { AgentPicker, Segmented } from "../components/setup/SetupPanel.tsx";
 import type { ConnectionStatus } from "../host/client.ts";
+import type { AgentId } from "../host/protocol.ts";
 
 /** The actual connection presentation and setup choices, with local-only events. */
 export function FigLinkConnectionPreview({ state = "disconnected" }: {
@@ -10,7 +11,7 @@ export function FigLinkConnectionPreview({ state = "disconnected" }: {
   const [token, setToken] = useState("");
   const [override, setOverride] = useState<ConnectionStatus | null>(null);
   const [placement, setPlacement] = useState<"external" | "builtin">("builtin");
-  const [agent, setAgent] = useState<"claude" | "codex">("claude");
+  const [agent, setAgent] = useState<AgentId>("claude");
   const connection = override ?? (state === "autherror" ? "auth-failed" : state);
   const pairing = <ConnectionPanel
     connection={connection}

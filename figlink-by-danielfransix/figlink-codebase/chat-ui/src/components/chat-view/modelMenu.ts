@@ -1,7 +1,17 @@
 // Pure helpers for the composer's model / reasoning / permissions menu (unit-tested in modelMenu.test.ts).
 import type { AgentId, Model, PermissionMode, Transport } from "../../host/protocol.ts";
 
-export const AGENT_LABELS: Record<AgentId, string> = { claude: "Claude Code", codex: "Codex" };
+export const AGENT_LABELS: Record<AgentId, string> = {
+  claude: "Claude Code",
+  codex: "Codex",
+  antigravity: "Antigravity",
+};
+
+export const AGENT_SHORT_LABELS: Record<AgentId, string> = {
+  claude: "Claude",
+  codex: "Codex",
+  antigravity: "Antigravity",
+};
 
 export const PERMISSION_ITEMS: { value: PermissionMode; label: string; description: string }[] = [
   { value: "manual", label: "Ask first", description: "Ask before using tools that aren't already allowed." },

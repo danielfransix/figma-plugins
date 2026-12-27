@@ -53,7 +53,7 @@ export class FakeWebSocket implements WebSocketLike {
 export const HELLO_OK = {
   type: "hello.ok",
   hostVersion: "1.0.0",
-  agents: { claude: { installed: true, version: "2" }, codex: { installed: false } },
+  agents: { claude: { installed: true, version: "2" }, codex: { installed: false }, antigravity: { installed: true, version: "1.6.4" } },
   folders: ["C:/a"],
 };
 
@@ -129,7 +129,7 @@ export function standardHost(token = "good", opts?: { queue?: boolean }) {
           path: msg.path,
           ok: msg.path !== "bad",
           error: msg.path === "bad" ? "not a folder" : undefined,
-          sessions: { claude: [{ id: "s1", title: "Old", updatedAt: 1 }], codex: [] },
+          sessions: { claude: [{ id: "s1", title: "Old", updatedAt: 1 }], codex: [], antigravity: [] },
         });
         break;
       case "models.list":

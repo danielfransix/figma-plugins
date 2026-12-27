@@ -65,6 +65,21 @@ function claudeCapabilities({ model, runtime = {}, sessionExists = false } = {})
   };
 }
 
+function antigravityCapabilities({ model, runtime = {}, sessionExists = false } = {}) {
+  const reported = positive(runtime.contextWindowTokens);
+  return {
+    model, contextWindowTokens: reported || FALLBACK_CONTEXT_TOKENS,
+    ...(positive(runtime.maxOutputTokens) ? { maxOutputTokens: runtime.maxOutputTokens } : {}),
+    existingInputTokens: nonnegative(runtime.existingInputTokens) ?? (sessionExists ? undefined : 0),
+    existingContextKnown: runtime.existingInputTokens === 0 || !!positive(runtime.existingInputTokens) || !sessionExists,
+    source: reported ? runtime.source || "antigravity-acp-usage-update" : "conservative-fallback-unverified",
+    confidence: reported ? "reported" : "unknown",
+    requestMaxBytes: REQUEST_MAX_BYTES, requestMaxBytesSource: "figlink-serialization-safety",
+    hiddenOverheadTokens: runtime.includesNativeOverhead ? 0 : NATIVE_OVERHEAD_TOKENS,
+    canCountTokens: false,
+  };
+}
+
 // A byte-level upper bound for visible text avoids claiming an exact tokenizer
 // for native CLI authentication. Native system/tools/workspace overhead remains
 // unobservable, and images have separate provider accounting. Callers must keep
@@ -79,4 +94,4 @@ function measureVisibleRequest(text, { requestBytes, images = 0 } = {}) {
   };
 }
 
-module.exports = { codexCapabilities, claudeCapabilities, measureVisibleRequest, positive };
+module.exports = { codexCapabilities, claudeCapabilities, antigravityCapabilities, measureVisibleRequest, positive };

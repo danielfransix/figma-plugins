@@ -475,6 +475,74 @@ async function copyFoundations(sourceKey, batchSizeArg = '25', delayArg = '3000'
 
 
 const operations = {
+  attach_connector: async (...args) => {
+    if (!targetFileKey || ![3, 5].includes(args.length) || new Set(args.slice(0, 3)).size !== 3) {
+      throw new Error('Usage: --file <fileKey> attach_connector <connectorId> <startId> <endId> [startMagnet endMagnet]. Provide three distinct node IDs.');
+    }
+    const [connectorId, startId, endId, ...magnets] = args;
+    const directions = ['AUTO', 'TOP', 'RIGHT', 'BOTTOM', 'LEFT'];
+    if (magnets.some(magnet => !directions.includes(magnet))) {
+      throw new Error('Use AUTO, TOP, RIGHT, BOTTOM, or LEFT for each magnet.');
+    }
+
+    const attach = async (connectorId, startId, endId, magnets) => {
+      const [connector, start, end] = await Promise.all(
+        [connectorId, startId, endId].map(id => figma.getNodeByIdAsync(id)),
+      );
+      if (connector?.type !== 'CONNECTOR') throw new Error('Select an existing native connector.');
+
+      const pageOf = (node) => {
+        while (node && node.type !== 'PAGE') node = node.parent;
+        return node?.id;
+      };
+      const pageId = pageOf(connector);
+      const from = start?.absoluteBoundingBox;
+      const to = end?.absoluteBoundingBox;
+      if (!pageId || !from || !to || pageOf(start) !== pageId || pageOf(end) !== pageId) {
+        throw new Error('Select two layers on the same page as the connector.');
+      }
+      if (magnets.length === 0) {
+        const dx = to.x + to.width / 2 - (from.x + from.width / 2);
+        const dy = to.y + to.height / 2 - (from.y + from.height / 2);
+        if (dx === 0 && dy === 0) magnets = ['AUTO', 'AUTO'];
+        else if (Math.abs(dx) >= Math.abs(dy)) magnets = dx > 0 ? ['RIGHT', 'LEFT'] : ['LEFT', 'RIGHT'];
+        else magnets = dy > 0 ? ['BOTTOM', 'TOP'] : ['TOP', 'BOTTOM'];
+      }
+
+      const endpoints = {
+        connectorStart: { endpointNodeId: start.id, magnet: magnets[0] },
+        connectorEnd: { endpointNodeId: end.id, magnet: magnets[1] },
+      };
+      const original = { connectorStart: connector.connectorStart, connectorEnd: connector.connectorEnd };
+      const matches = (actual, expected) => actual.endpointNodeId === expected.endpointNodeId &&
+        actual.magnet === expected.magnet &&
+        actual.position?.x === expected.position?.x && actual.position?.y === expected.position?.y;
+      try {
+        for (const [key, value] of Object.entries(endpoints)) {
+          if (!matches(connector[key], value)) connector[key] = value;
+        }
+        for (const [key, value] of Object.entries(endpoints)) {
+          if (!matches(connector[key], value)) throw new Error('Figma did not attach both endpoints.');
+        }
+      } catch (error) {
+        for (const [key, value] of Object.entries(original)) {
+          try {
+            if (!matches(connector[key], value)) connector[key] = value;
+          } catch (_) {
+            // Restore the other endpoint even if Figma rejects this one.
+          }
+        }
+        if (Object.entries(original).some(([key, value]) => !matches(connector[key], value))) {
+          throw new Error('Could not restore both original endpoints. Inspect the connector in Figma. ' + error.message);
+        }
+        throw error;
+      }
+      return { connectorId, start: connector.connectorStart, end: connector.connectorEnd };
+    };
+    const code = '(' + attach.toString() + ')(...' + JSON.stringify([connectorId, startId, endId, magnets]) + ')';
+    console.log(JSON.stringify(await runFigmaCode(code, 15000), null, 2));
+  },
+
   /**
    * Expand all live vector strokes in an Outline catalog in paced batches.
    * Usage: --file <fileKey> expand_outline_catalog_strokes <sectionId>
@@ -1044,6 +1112,7 @@ const operations = {
       (async () => {
         await figma.loadAllPagesAsync();
         let count = 0;
+        let failed = 0;
         const filter = ${JSON.stringify(nodeTypeFilter)};
         const prop = ${JSON.stringify(property)};
         const varId = ${JSON.stringify(variableId)};
@@ -1196,30 +1265,21 @@ const operations = {
   replace_text: async (jsonMapPath) => {
     if (!fs.existsSync(jsonMapPath)) throw new Error('File not found: ' + jsonMapPath);
     const map = JSON.parse(fs.readFileSync(jsonMapPath, 'utf8'));
-    console.log(`Replacing text for ${Object.keys(map).length} nodes...`);
-    
-    const code = `
-      (async () => {
-        await figma.loadAllPagesAsync();
-        const map = ${JSON.stringify(map)};
-        let count = 0;
-        let notFound = [];
-        
-        for (const [id, newText] of Object.entries(map)) {
-          const n = figma.getNodeById(id);
-          if (n && n.type === 'TEXT') {
-            await Promise.all(n.getRangeAllFontNames(0, n.characters.length).map(figma.loadFontAsync));
-            n.characters = newText;
-            count++;
-          } else {
-            notFound.push(id);
-          }
-        }
-        return { modified: count, notFound: notFound.length };
-      })()
-    `;
-    const res = await runFigmaCode(code, 300000);
-    console.log('Result:', res);
+    const items = Object.entries(map).map(([nodeId, text]) => ({ nodeId, text: String(text) }));
+    console.log(`Replacing text for ${items.length} nodes...`);
+
+    // The plugin guards empty text, loads every font in the node and reports each item on its own.
+    const failed = [];
+    let modified = 0;
+    for (let i = 0; i < items.length; i += 100) {
+      const results = await send('bulk_set_characters', { items: items.slice(i, i + 100) }, 300000);
+      for (const r of results) {
+        if (r.ok) modified++; else failed.push(`${r.nodeId}: ${r.error}`);
+      }
+    }
+    console.log('Result:', { modified, failed: failed.length });
+    failed.forEach(f => console.log('  failed ' + f));
+    if (failed.length) process.exitCode = 1;
   },
 
   /**
@@ -1367,7 +1427,7 @@ const operations = {
                 for (const t of texts) {
                   const node = figma.getNodeById(t.id);
                   if (node && node.type === 'TEXT') {
-                    await Promise.all(node.getRangeAllFontNames(0, node.characters.length).map(figma.loadFontAsync));
+                    await Promise.all((node.characters.length > 0 ? node.getRangeAllFontNames(0, node.characters.length) : []).map(figma.loadFontAsync));
                     node.characters = t.chars;
                   }
                 }
@@ -1425,6 +1485,7 @@ const operations = {
       (async () => {
         await figma.loadAllPagesAsync();
         let count = 0;
+        let failed = 0;
         const filter = ${JSON.stringify(nodeTypeFilter)};
         const prop = ${JSON.stringify(property)};
         const val = ${JSON.stringify(value)};
@@ -1435,14 +1496,15 @@ const operations = {
             try {
               n[prop] = val;
               count++;
-            } catch (e) {}
+            } catch (e) { failed++; }
           }
         }
-        return { modified: count };
+        return { modified: count, failed };
       })()
     `;
     const res = await runFigmaCode(code, 300000);
     console.log('Result:', res);
+    if (res.failed) console.log(`${res.failed} node(s) rejected the value.`);
   },
 
   /**
